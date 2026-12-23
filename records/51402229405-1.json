@@ -1,0 +1,237 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-23T18:09:20.785Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51402229405",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51402229405",
+  "actor": "AlexisBalayre",
+  "commit_sha": "353ba1e6d3a90b4c39e62c252217eb81e1cce647",
+  "source": "pr",
+  "pr_number": 551,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff with new file-writing logic; the floor is opus at medium or high."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Symlink and trust-boundary handling in file creation; the floor is opus at high."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New tests for a new subcommand."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Convention and prose audit, including the templates and the worker-launch doc."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, about 488 changed lines."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One important finding to check against common::git."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "95",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "check-ignore-fails-open",
+      "description": "refuse_ignored treats a failed `git check-ignore` the same as 'nothing is ignored', so the ignored-file check passes silently whenever git cannot run.",
+      "body": "**Root cause:** `common::git` (`tools/hooks-rs/src/common.rs:406-419`) returns `None` on a spawn failure, on exit 1, and on any other non-zero exit, and it sends stderr to null. `git check-ignore` exits 0 when a path is ignored, 1 when none is, and 128 on a fatal error. `refuse_ignored` reads `None` as 'none ignored', so exit 128 and a failed spawn both get past it.\n\n**Inputs that reach it:**\n- The repository fails git's `safe.directory` ownership check (git exits 128).\n- `.git` is a gitfile pointing at a pruned or moved worktree admin dir. `run`'s only repository check is `Path::new(\".git\").exists()`, and every write step works without git.\n- `git` is not on `PATH`.\n\n**What goes wrong:** a `.gitignore` rule that hides `.claude/project.env`, `AGENTS.md`, a convention doc or a `.claude/rules/*` link goes unreported. init prints `created ...` for each file and exits 0. Those files then never reach a commit, clone or worktree, which is the outcome `refuse_ignored`'s doc comment says it exists to prevent.\n\n**Sibling code:** `template_sync::ignored` (`tools/hooks-rs/src/template_sync.rs:184-197`) already matches the exit code exactly (`Some(0)` ignored, `Some(1)` not ignored, anything else an error).\n\n**Fix:** run `check-ignore` so the exit code is visible. On 0, name the stdout paths and exit 1. On 1, pass. On anything else, print the git error and exit 1.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "74",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unbounded-follow-read",
+      "description": "link_rule reads docs/conventions/<area>.md with std::fs::read, which follows links and has no size cap, so a committed link to /dev/zero or a FIFO makes init grow memory without limit or hang; read it through the no-follow Dir instead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "77-78",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "symlink-by-path-toctou",
+      "description": "link_rule creates the rule link by path with std::os::unix::fs::symlink after parent() has discarded its no-follow Dir, so a concurrent swap of .claude/rules for a link could write outside the repo; use symlinkat on the Dir.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup_project.rs",
+      "line": "1",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-test-header",
+      "description": "The file name and `//!` header describe only the empty-repository case, but most tests cover existing files, links, ignored paths and bad arguments; a name like init.rs with a matching header would fit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "46-68, 121-129",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "single-purpose-param",
+      "description": "add_line's `is_there` fn parameter and its three closures can go: every caller matches the trimmed line with slashes trimmed against the line it adds, so add_line can compare that itself (about -9 +2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup_project.rs",
+      "line": "1",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "overlapping-test",
+      "description": "a_line_is_added_with_no_blank_line_before_it mostly overlaps files_already_there_get_only_the_missing_line; fold its empty-CLAUDE.md case into that test as one assertion (about -12 +2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "72-79, 133-139",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "single-caller-helper",
+      "description": "link_rule has one caller and exists only to feed the Option/transpose juggling; inline it into the `for area` loop with an `if lists_paths(...)` guard (about -6 +2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "91-100",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "single-caller-helper",
+      "description": "refuse_ignored has one caller at the end of run and could be inlined there. This stands apart from the important finding on the same function, which concerns its failure handling.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup_project.rs",
+      "line": "1",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "missing-edge-tests",
+      "description": "Untested cases: only one of the two ignore lines already present, .claude/rules itself being a link, a dangling AGENTS.md link, check-agent-config on the no-paths doc path, and a_file_that_cannot_be_created_is_an_error_not_kept failing when run as root.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "70",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "missing-why-comment",
+      "description": "report has no comment, yet its AlreadyExists to \"kept\" mapping is what makes init safe to re-run; a one-line note would carry that WHY.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The PR says `Part of #528`, but no ticket was read, so `requirements` did not run. I judged that fine for a partial-progress PR with no closing keyword."
+    },
+    {
+      "component": "quality",
+      "description": "The CI sandbox did not inject docs/conventions/testing.md, so quality judged the tests against core.md only."
+    },
+    {
+      "component": "orchestrator",
+      "description": "no adjudicator call returned before consolidating 1 important finding(s)"
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4296373,
+  "duration_ms": 139156,
+  "num_turns": 13,
+  "tokens": {
+    "input": 12,
+    "output": 8609,
+    "cache_read": 268219,
+    "cache_creation": 43789,
+    "total": 320629
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 56,
+      "output": 19457,
+      "cache_read": 604304,
+      "cache_creation": 135098,
+      "cost_usd": 0.6585409000000001
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 34,
+      "output": 15155,
+      "cache_read": 362952,
+      "cache_creation": 79054,
+      "cost_usd": 0.7710964
+    }
+  ],
+  "permission_denials": []
+}
