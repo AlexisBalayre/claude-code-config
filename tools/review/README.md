@@ -44,6 +44,7 @@ With `REVIEW_DISLIKE_LOGINS` set on the default branch, the poster marks each in
 with a hidden id (and, where its line is the only one of its kind in the file, a fingerprint), gives no two findings of a PR one id,
 and does not post or count one a listed login's 👎 has ruled a false positive, whichever PR of the repository the 👎 was given on, closed ones included, within the repository's newest 3000 review comments, the PR's own being read in full ([how it matches](../../docs/how-to/use-the-ci-review.md#rule-a-finding-a-false-positive)).
 `ready-check` reads the same marks ([`src/dislikes.utils.ts`](src/dislikes.utils.ts)).
+Weekly, `record-dislikes.script.ts` ([`claude-review-dislikes.yml`](../../.github/workflows/claude-review-dislikes.yml), no model) writes each such 👎 on a closed or merged PR to `dislikes/<comment id>.json` on `ci/review-metrics` ([what and when](../../docs/how-to/use-the-ci-review.md#record-the--on-closed-pull-requests)).
 
 ## Threat model, in short
 

@@ -74,6 +74,8 @@ gh variable set REVIEW_MAX_ROUNDS --body 1
 
 With `1`, a push is reviewed only while the PR has had no round. A value of `0`, or one that is not a whole number, counts as 5.
 
+A push never cancels a running review: it waits behind it, and a later push replaces the waiting run.
+
 ## Rule a finding a false positive
 
 Off by default. List the logins whose 👎 rules, separated by spaces or commas, in `.claude/project.env` on your default branch:
@@ -91,6 +93,31 @@ A listed login's 👎 on an inline finding then does two things:
 Each finding is ruled on its own. One that reads exactly like another of the same file on the PR, new or carried, gets a number after its description. When the earlier comments cannot be listed, every new finding gets the reviewed commit instead.
 
 Only inline comments can be ruled, and only those posted while the key is set. A finding the review lists in its summary, because no changed line anchors it, cannot be. Anything holding a listed login's GitHub token, an agent in a session included, can rule a finding wrong.
+
+## Record the 👎 on closed pull requests
+
+A 👎 given after a PR is merged or closed starts no round, and GitHub starts no workflow for a reaction. A second workflow reads them on a schedule. This template runs [its own](../../.github/workflows/claude-review-dislikes.yml); in your repository, save this as `.github/workflows/claude-review-dislikes.yml` on your default branch:
+
+```yaml
+name: Claude review dislikes
+on:
+  schedule:
+    - cron: "30 6 * * 1"
+  workflow_dispatch:
+jobs:
+  record:
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: AlexisBalayre/claude-code-config/.github/workflows/claude-review-dislikes.yml@<full commit sha> # <release tag>
+```
+
+- **What.** Each inline finding of a merged or closed PR with a 👎 from a login in `REVIEW_DISLIKE_LOGINS`, given before or after it closed, becomes one file, `dislikes/<comment id>.json`, on `ci/review-metrics`: the PR, the comment, the finding's file, id and text, and who gave the 👎 and when. With the key unset, nothing is recorded.
+- **When.** On your cron, here Mondays at 06:30 UTC, and on `gh workflow run claude-review-dislikes.yml`. A run from another branch is skipped.
+- **Once.** A file is never rewritten: a 👎 taken back, or one another login adds later, changes nothing.
+- **Limits.** Only inline comments posted while the key was set count, among the repository's newest 3000 review comments; the run warns when it stopped there. GitHub can delay a scheduled run, and turns a public repository's schedules off after 60 days without activity.
+
+Nothing reads these files yet.
 
 ## Optional files
 

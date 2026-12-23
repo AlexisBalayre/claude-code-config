@@ -89,7 +89,14 @@ function post({
   const reactors = Object.fromEntries(
     disliked.map(({ by = ["octo"], editor }, index) => [
       `node${index}`,
-      { editor: editor ? { login: editor } : null, reactions: { nodes: by.map((login) => ({ user: { login } })) } },
+      {
+        editor: editor ? { login: editor } : null,
+        body: "",
+        path: "a.ts",
+        url: "",
+        pullRequest: { state: "OPEN", closedAt: null },
+        reactions: { nodes: by.map((login) => ({ createdAt: "2026-01-01T00:00:00Z", user: { login } })) },
+      },
     ]),
   );
   writeFileSync(join(dir, "profile"), `${profile}\n`);

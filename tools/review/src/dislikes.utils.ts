@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { dislikeLogins } from "./opt-ins.utils";
 
 /**
  * A 👎 on an inline finding, from a login in `REVIEW_DISLIKE_LOGINS`, rules it a false
@@ -63,14 +64,20 @@ export interface Ruling {
 // The first line only: a finding's text can quote a marker further down.
 const MARKED = `.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("${MARKER_PREFIX}"))) | {node: .node_id, comment_id: .id, pr_number: (.pull_request_url | split("/") | last | tonumber), down:.reactions["-1"], marker: (.body | split("\\n")[0] | rtrimstr("\\r"))}`;
 const REACTORS =
-  "query($ids:[ID!]!){nodes(ids:$ids){... on PullRequestReviewComment{editor{login} reactions(content:THUMBS_DOWN,first:100){nodes{user{login}}}}}}";
+  "query($ids:[ID!]!){nodes(ids:$ids){... on PullRequestReviewComment{editor{login} body path url pullRequest{state closedAt} reactions(content:THUMBS_DOWN,first:100){nodes{createdAt user{login}}}}}}";
 
 const reactorsSchema = z.object({
   data: z.object({
     nodes: z.array(
       z.object({
         editor: z.object({ login: z.string() }).nullable(),
-        reactions: z.object({ nodes: z.array(z.object({ user: z.object({ login: z.string() }).nullable() })) }),
+        body: z.string(),
+        path: z.string(),
+        url: z.string(),
+        pullRequest: z.object({ state: z.enum(["OPEN", "CLOSED", "MERGED"]), closedAt: z.string().nullable() }),
+        reactions: z.object({
+          nodes: z.array(z.object({ createdAt: z.string(), user: z.object({ login: z.string() }).nullable() })),
+        }),
       }),
     ),
   }),
@@ -81,11 +88,21 @@ const PAGE_SIZE = 100;
 const MAX_PAGES = 30;
 export const MAX_COMMENTS = MAX_PAGES * PAGE_SIZE;
 
+/** The listed lines, parsed, each comment once: two listings, or two pages of one, can hold it. */
+function parseMarked(lines: string[]) {
+  const listed = lines.map((line) => {
+    const { marker, ...comment } = JSON.parse(line);
+    const [, id, fp] = MARKER.exec(marker) ?? [];
+    return { ...comment, id, fp: fp ?? null };
+  });
+  return [...new Map(listed.map((comment) => [comment.comment_id, comment])).values()];
+}
+
 /**
  * The marked lines of the repository's newest review comments, at most `MAX_COMMENTS` of them;
  * `truncated` when the last page read was full.
  */
-function newestMarked(repository: string, gh: Gh) {
+export function newestMarked(repository: string, gh: Gh) {
   const lines: string[] = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const query = `sort=created&direction=desc&per_page=${PAGE_SIZE}&page=${page}`;
@@ -94,41 +111,52 @@ function newestMarked(repository: string, gh: Gh) {
       .split("\n")
       .filter(Boolean);
     lines.push(...found);
-    if (Number(length) < PAGE_SIZE) return { lines, truncated: false };
+    if (Number(length) < PAGE_SIZE) return { marked: parseMarked(lines), truncated: false };
   }
-  return { lines, truncated: true };
+  return { marked: parseMarked(lines), truncated: true };
+}
+
+/**
+ * The marked comments a listed login gave a 👎, each with those reactions. A comment someone
+ * other than the bot edited rules nothing. Throws when GitHub cannot be read.
+ */
+export function ruledAmong(marked: ReturnType<typeof parseMarked>, logins: string[], gh: Gh) {
+  const candidates = marked.filter(({ down }) => down > 0);
+  const found = [];
+  for (let start = 0; start < candidates.length; start += 100) {
+    const batch = candidates.slice(start, start + 100);
+    const input = JSON.stringify({ query: REACTORS, variables: { ids: batch.map(({ node }) => node) } });
+    const { nodes } = reactorsSchema.parse(JSON.parse(gh(["api", "graphql", "--input", "-"], input))).data;
+    for (const [index, { node: _node, down: _down, ...comment }] of batch.entries()) {
+      const node = nodes[index];
+      const by = node.reactions.nodes.flatMap(({ createdAt, user }) =>
+        user && logins.includes(user.login.toLowerCase()) ? [{ login: user.login, at: createdAt }] : [],
+      );
+      if (!comment.id || by.length === 0 || (node.editor && node.editor.login !== "github-actions")) continue;
+      found.push({ comment, node, by });
+    }
+  }
+  return found;
+}
+
+/** The logins listed in the default branch's profile: the contents API with no `ref`. */
+export function listedLogins(repository: string, gh: Gh): string[] {
+  const content = gh(["api", `repos/${repository}/contents/.claude/project.env`, "--jq", ".content"]);
+  return dislikeLogins(Buffer.from(content, "base64").toString("utf8"));
 }
 
 /**
  * The findings a listed login ruled, and every marked one, ruled or not: those of the PR and of
- * the repository's newest comments. A comment someone other than the bot edited rules nothing.
- * Throws when GitHub cannot be read.
+ * the repository's newest comments. Throws when GitHub cannot be read.
  */
 export function rulings(repository: string, prNumber: number, logins: string[], gh: Gh) {
   const newest = newestMarked(repository, gh);
   // The PR's own in full: one left unread could lend its id to a new finding, or make a ruling unanimous.
   const comments = `repos/${repository}/pulls/${prNumber}/comments?per_page=${PAGE_SIZE}`;
   const own = gh(["api", "--paginate", comments, "--jq", MARKED]);
-  const listed = [...newest.lines, ...own.split("\n").filter(Boolean)].map((line) => {
-    const { marker, ...comment } = JSON.parse(line);
-    const [, id, fp] = MARKER.exec(marker) ?? [];
-    return { ...comment, id, fp: fp ?? null };
-  });
-  // Both listings can hold a comment, and a page moves when one is posted during the read.
+  const listed = [...newest.marked, ...parseMarked(own.split("\n").filter(Boolean))];
   const marked = [...new Map(listed.map((comment) => [comment.comment_id, comment])).values()];
-  const candidates = marked.filter(({ down }) => down > 0);
-  const found: Omit<Ruling, "unanimous">[] = [];
-  for (let start = 0; start < candidates.length; start += 100) {
-    const batch = candidates.slice(start, start + 100);
-    const input = JSON.stringify({ query: REACTORS, variables: { ids: batch.map(({ node }) => node) } });
-    const { nodes } = reactorsSchema.parse(JSON.parse(gh(["api", "graphql", "--input", "-"], input))).data;
-    for (const [index, { node: _node, down: _down, ...comment }] of batch.entries()) {
-      const { editor, reactions } = nodes[index];
-      const ruled = reactions.nodes.some(({ user }) => user && logins.includes(user.login.toLowerCase()));
-      if (!comment.id || !ruled || (editor && editor.login !== "github-actions")) continue;
-      found.push(comment);
-    }
-  }
+  const found: Omit<Ruling, "unanimous">[] = ruledAmong(marked, logins, gh).map(({ comment }) => comment);
   const key = ({ pr_number, id }: { pr_number: number; id?: string }) => `${pr_number} ${id}`;
   const ruledComments = new Set(found.map(({ comment_id }) => comment_id));
   const open = new Set(marked.filter(({ comment_id }) => !ruledComments.has(comment_id)).map(key));
