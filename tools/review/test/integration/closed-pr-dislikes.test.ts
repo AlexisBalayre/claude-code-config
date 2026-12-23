@@ -32,7 +32,7 @@ const finding = (area = "quality", tag = "important", description = "The name mi
 });
 
 /** A checkout whose metrics branch holds one record of PR 10 per list of findings. */
-function workspace(records: object[][]): string {
+function workspace(records: (object[] | null)[]): string {
   const repo = mkdtempSync(join(tmpdir(), "metrics-"));
   const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
   const git = (...args: string[]) =>
@@ -62,7 +62,7 @@ function record({
   refusal = "gh: Server Error (HTTP 500)",
   refusals = 99,
   lost = false,
-  records = [] as object[][],
+  records = [] as (object[] | null)[],
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "closed-pr-dislikes-"));
   const listed = comments.map(({ by = ["octo"], body = BODY, author = "github-actions[bot]" }, index) => ({
@@ -200,9 +200,10 @@ describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
     expect(run.puts).toEqual([]);
   });
 
-  it.each<[string, object[][]]>([
+  it.each<[string, (object[] | null)[]]>([
     ["the important finding the comment marks", [[finding()]]],
-    ["that finding, held by an earlier round's record only", [[finding()], []]],
+    ["that finding, beside a failed run's record", [[finding()], null]],
+    ["that finding, held by two rounds' records", [[finding()], [finding()]]],
     ["the important finding, not a nit worded the same", [[finding("perf", "nit"), finding()]]],
   ])("takes the area from %s", (_case, records) => {
     const run = record({ comments: [{}], records });
