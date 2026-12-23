@@ -473,8 +473,8 @@ function main(): void {
           refuted: summary.refuted_findings.length,
         }
       : null;
-  // A partial pass shows no score of its own, so its record holds none.
-  const scored = partial ? null : tally;
+  // Set once a summary comment shows the score: a partial pass or a fallback review shows none.
+  let scored: Tally | null = null;
 
   let posted = 0;
   let reviewPosted = false;
@@ -527,6 +527,7 @@ function main(): void {
         tally,
         counted: counted.length > 0 ? countedLine(sha, counted, at) : undefined,
       });
+      scored = partial ? null : tally;
     } catch {
       warn("could not write the summary comment; posting the verdict as a review");
       const body = [REVIEW_HEADING, "", ...lines, "", `<sub>[review run](${runUrl})</sub>`].join("\n");

@@ -168,9 +168,10 @@ describe("the retro's gate", () => {
 describe("the retro's evidence", () => {
   // The second cutoff is half a day after record 5: a day back takes it in, and leaves out record 4.
   it.each([
-    ["0", ["2.json", "4.json", "5.json", "6.json"], ["10.json", "11.json", "12.json"], ["3.json", "7.json"]],
-    [String(Number(epoch(5)) + 43_200), ["5.json", "6.json"], ["11.json"], ["7.json"]],
-  ])("holds the evidence of a retro dated %s", (since, records, prs, dislikes) => {
+    ["0", [3, 7], ["2.json", "4.json", "5.json", "6.json"], ["10.json", "11.json", "12.json"], ["3.json", "7.json"]],
+    [String(Number(epoch(5)) + 43_200), [3, 7], ["5.json", "6.json"], ["11.json"], ["7.json"]],
+    ["0", [], ["2.json", "4.json", "5.json", "6.json"], ["10.json", "11.json", "12.json"], []],
+  ])("holds the evidence of a retro dated %s, with 👎 on days %j", (since, days, records, prs, dislikes) => {
     const repo = checkout(
       [
         [2, 10],
@@ -179,7 +180,7 @@ describe("the retro's evidence", () => {
         [6, null],
       ],
       1,
-      [3, 7],
+      days,
     );
     // No files checked out: a runner's default branch holds no records/.
     const work = mkdtempSync(join(tmpdir(), "evidence-"));

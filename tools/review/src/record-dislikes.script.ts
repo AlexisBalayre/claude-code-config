@@ -31,7 +31,7 @@ function git(...args: string[]): string {
   return execFileSync("git", args, { cwd: process.env.GITHUB_WORKSPACE, encoding: "utf8", maxBuffer, stdio: "pipe" });
 }
 
-/** The one area the PR's run records give the finding a comment marks; null without one. */
+/** The one area the PR's run records give the finding a comment marks; null when they name none or more than one. */
 function areaOf(prNumber: number, id: string): ReviewerArea | null {
   const areas = new Set(
     storedRecords(String(prNumber), git, warn).flatMap(({ record }) =>
@@ -81,7 +81,11 @@ function append(endpoint: string, message: string, content: string): void {
       return;
     } catch (error) {
       // A write can land and lose its response: each retry would then be refused.
-      if (persisted(endpoint)) return;
+      try {
+        if (persisted(endpoint)) return;
+      } catch {
+        // Unreadable: try the write again, and report its own error.
+      }
       if (attempt === PUT_ATTEMPTS) throw error;
       execFileSync("sleep", [String(attempt)]);
     }
