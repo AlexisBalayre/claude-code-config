@@ -156,6 +156,16 @@ describe("a partial pass's commit status", () => {
     expect(partialPass(verdict(), [{ context: "claude-review", state }])).not.toContain('"context":"claude-review"');
   });
 
+  const postedFor = (pr: number) => [{ context: "claude-review", state: "success", target_url: `u?pr=${pr}` }];
+
+  it("is pending on a head whose status was posted for another PR", () => {
+    expect(partialPass(verdict(), postedFor(11))).toContain('"state":"pending","context":"claude-review"');
+  });
+
+  it("leaves a status posted for this PR", () => {
+    expect(partialPass(verdict(), postedFor(1))).not.toContain('"context":"claude-review"');
+  });
+
   it("writes none when the head's statuses cannot be read", () => {
     expect(partialPass(verdict(), null)).not.toContain('"context":"claude-review"');
   });

@@ -70,7 +70,7 @@ The comment opens with a confidence score out of 5, an impact tag, a merge verdi
 
 ## How many pushes it reviews
 
-A push is reviewed only while the PR has had fewer than 5 review rounds; after that a push leaves `claude-review` pending until a `@claude review` comment. A comment is always reviewed, and its round counts toward the 5, a partial one included. A round that errored does not count. To change the number, set a repository variable in your repository:
+A push is reviewed only while the PR has had fewer than 5 review rounds; after that a push leaves `claude-review` pending until a `@claude review` comment, unless the head already holds a verdict posted for this PR; another PR's verdict on a shared commit turns `pending`. A comment is always reviewed, and its round counts toward the 5, a partial one included. A round that errored does not count. To change the number, set a repository variable in your repository:
 
 ```bash
 gh variable set REVIEW_MAX_ROUNDS --body 1

@@ -18,7 +18,7 @@ import {
   workflowPath,
 } from "./preflight.utils";
 import { METRICS_REF, storedRecords } from "./prior-records.utils";
-import { isRebaseOnly, replayOnTrunk, successVerdict, verdictLink } from "./rebase-only.utils";
+import { isRebaseOnly, ownReviewState, replayOnTrunk, verdictLink } from "./rebase-only.utils";
 
 /**
  * Deterministic review preflight. Asserts the working
@@ -94,10 +94,10 @@ function headReviewState(sha: string): string | null {
   return headReview(sha)?.state ?? null;
 }
 
-/** The head's state if it is a `success` posted for this PR: a commit two PRs share carries one status. */
-function ownSuccessState(prNumber: string, sha: string): "success" | null {
+/** The head's state if it was posted for this PR: a commit two PRs share carries one status. */
+function ownHeadState(prNumber: string, sha: string): string | null {
   const status = gh("api", `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status?per_page=100`);
-  return successVerdict(JSON.parse(status), prNumber) === null ? null : "success";
+  return ownReviewState(JSON.parse(status || "null"), prNumber);
 }
 
 /** A `claude-review` status that leaves the head unreviewed, and says why. */
@@ -315,7 +315,7 @@ function main(): void {
   const spend =
     trigger === "comment"
       ? "review"
-      : pushDecision(records, budget, hold ? ownSuccessState(prNumber, headSha) : headReviewState(headSha), hold);
+      : pushDecision(records, budget, ownHeadState(prNumber, headSha), hold);
   if (spend === "keep") {
     process.stdout.write(`::notice::head ${headSha} already carries a review verdict; keeping it\n`);
     out("skip", "true");
