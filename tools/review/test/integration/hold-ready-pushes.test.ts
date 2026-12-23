@@ -25,7 +25,9 @@ describe("a push with REVIEW_HOLD_READY_PUSHES", { timeout: 90_000 }, () => {
 
   it.each([
     ["a PR with no round", {}],
-    ["a PR with a round", { reviewed: true }],
+    ["a PR whose only round errored", { reviewed: "errored" }],
+    ["a PR with a completed round", { reviewed: "completed" }],
+    ["a head another PR's review passed", { headState: "success", headPr: 2 }],
     ["a head whose review failed", { headState: "failure" }],
     ["a head with a pending status", { headState: "pending" }],
   ] satisfies [string, Run][])("is held, with no model review, on %s", (_label, options) => {

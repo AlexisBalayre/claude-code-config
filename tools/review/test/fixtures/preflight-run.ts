@@ -22,9 +22,11 @@ export interface Run {
   /** Files of the PR's base, when it is not the default branch. */
   base?: Record<string, string>;
   change?: (git: (...args: string[]) => void, write: (files: Record<string, string>) => void, work: string) => void;
-  /** A record of an earlier round of the PR. */
-  reviewed?: boolean;
+  /** A record of an earlier round of the PR: one that errored, or one that completed. */
+  reviewed?: "errored" | "completed";
   headState?: string;
+  /** The PR the head's `success` was posted for. */
+  headPr?: number;
   /** Origin has no `ci/review-metrics` yet. */
   noMetrics?: boolean;
   /**
@@ -35,7 +37,7 @@ export interface Run {
 }
 
 /** What the preflight does with PR 1: whether it skips, and the statuses it posts. */
-export function preflight({ trigger = "opened", main = {}, base, change, reviewed, headState, noMetrics, push }: Run) {
+export function preflight({ trigger = "opened", main = {}, base, change, reviewed, headState, headPr = 1, noMetrics, push }: Run) {
   const dir = mkdtempSync(join(tmpdir(), "preflight-"));
   const work = join(dir, "work");
   const git = (...args: string[]) => {
@@ -69,7 +71,7 @@ export function preflight({ trigger = "opened", main = {}, base, change, reviewe
   commit();
   git("push", "-q", "origin", "main", ...(noMetrics ? [] : ["main:ci/review-metrics"]));
   if (reviewed) {
-    storeRecord({ commit_sha: "0".repeat(40), is_error: true });
+    storeRecord({ commit_sha: "0".repeat(40), is_error: reviewed === "errored" });
     git("checkout", "-q", "main");
   }
   const baseRef = base ? "stack" : "main";
@@ -107,6 +109,7 @@ export function preflight({ trigger = "opened", main = {}, base, change, reviewe
   const log = join(dir, "gh.log");
   const status = headState ? `${headState}\\tno blocking issues` : "";
   const verdict = { context: "claude-review", state: "success", description: "no blocking issues", target_url: "u?pr=1" };
+  const headStatus = { statuses: headState ? [{ ...verdict, state: headState, target_url: `u?pr=${headPr}` }] : [] };
   writeFileSync(
     join(dir, "gh"),
     `#!/bin/sh
@@ -115,6 +118,7 @@ case "$*" in
   *headRefOid*) echo '{"headRefOid":"${head}"}' ;;
   *baseRefName*) echo '{"baseRefName":"${baseRef}"}' ;;
   *commits/${before || "none"}/status"?per_page=100") echo '${JSON.stringify({ statuses: [verdict] })}' ;;
+  *commits/${head}/status"?per_page=100") echo '${JSON.stringify(headStatus)}' ;;
   # One full page: the default 30 statuses could leave claude-review out.
   */commits/*/status"?per_page=100"*) printf '${status}\\n' ;;
 esac

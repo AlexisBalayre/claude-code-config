@@ -108,8 +108,8 @@ export function budgetDecision(
 }
 
 /**
- * What a push gets. With `REVIEW_HOLD_READY_PUSHES` set it buys no round: only a
- * `success` stands for a review, as a `failure` says to re-run, not how to ask.
+ * What a push gets. With `REVIEW_HOLD_READY_PUSHES` set it buys no round, and only
+ * a `success` stands for a review: a `failure` says to re-run, not how to ask.
  */
 export function pushDecision(
   records: PriorRecord[],

@@ -66,7 +66,7 @@ describe("a PR under REVIEW_SMALL_PR_LINES", { timeout: 90_000 }, () => {
     ["the key only on a base that is not the default branch", { main: {}, base: KEY }],
     ["as many lines as the key", { main: { ".claude/project.env": "REVIEW_SMALL_PR_LINES=2\n" } }],
     ["a request by comment", { trigger: "comment" }],
-    ["an earlier round", { reviewed: true }],
+    ["an earlier round", { reviewed: "errored" }],
     ["a verdict already on the head", { headState: "success" }],
     ["a failed verdict already on the head", { headState: "failure" }],
     ["no metrics branch", { noMetrics: true }],
