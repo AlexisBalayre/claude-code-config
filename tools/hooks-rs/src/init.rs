@@ -2,6 +2,7 @@
 //! already there.
 
 use crate::check_agent_config::lists_paths;
+use crate::common::git;
 use crate::nofollow::{Dir, Kind};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -87,6 +88,17 @@ fn say(path: &str, done: io::Result<&str>) {
     }
 }
 
+/// A file git ignores reaches no commit, clone or worktree, so the hooks there would run
+/// without it.
+fn refuse_ignored(paths: &[&str]) {
+    let args = [&["check-ignore", "--"], paths].concat();
+    if let Some(ignored) = git(".", &args) {
+        let ignored = ignored.replace('\n', ", ");
+        eprintln!("init: git ignores {ignored}: change the ignore rule so these can be committed");
+        exit(1)
+    }
+}
+
 pub fn run(args: &[String]) {
     if !args.is_empty() {
         eprintln!("init: usage: claude-hooks init");
@@ -102,17 +114,28 @@ pub fn run(args: &[String]) {
             parent(path).and_then(|(dir, name)| report(dir.create(name, text))),
         );
     }
-    let imports = |line: &str| line.trim() == "@AGENTS.md";
-    say("CLAUDE.md", add_line("CLAUDE.md", "@AGENTS.md", imports));
-    let ignores = |line: &str| line.trim().trim_matches('/') == ".claude/bin";
+    // Where AGENTS.md links to CLAUDE.md, the import would make the file import itself.
+    if std::fs::read_link("AGENTS.md").is_ok_and(|to| to.ends_with("CLAUDE.md")) {
+        say("CLAUDE.md", Ok("kept"));
+    } else {
+        let imports = |line: &str| line.trim() == "@AGENTS.md";
+        say("CLAUDE.md", add_line("CLAUDE.md", "@AGENTS.md", imports));
+    }
+    let bin = |line: &str| line.trim().trim_matches('/') == ".claude/bin";
+    say(".gitignore", add_line(".gitignore", ".claude/bin/", bin));
+    let worktrees = |line: &str| line.trim().trim_matches('/') == ".worktrees";
     say(
         ".gitignore",
-        add_line(".gitignore", ".claude/bin/", ignores),
+        add_line(".gitignore", ".worktrees/", worktrees),
     );
+    let mut committed: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    committed.push("CLAUDE.md".to_owned());
     for area in AREAS {
         let rule = format!(".claude/rules/{area}-conventions.md");
         if let Some(done) = link_rule(area, &rule).transpose() {
             say(&rule, done);
+            committed.push(rule);
         }
     }
+    refuse_ignored(&committed.iter().map(String::as_str).collect::<Vec<_>>());
 }

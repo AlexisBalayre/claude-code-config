@@ -3,7 +3,7 @@ mod common;
 
 use common::{isolated, Output, TempDir};
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 
 const CREATED: [&str; 6] = [
@@ -72,7 +72,7 @@ fn an_empty_repository_gets_every_file_and_passes_the_config_check() {
         assert!(!read(dir, path).is_empty(), "{path}");
     }
     assert_eq!(read(dir, "CLAUDE.md"), "@AGENTS.md\n");
-    assert_eq!(read(dir, ".gitignore"), ".claude/bin/\n");
+    assert_eq!(read(dir, ".gitignore"), ".claude/bin/\n.worktrees/\n");
     for area in AREAS {
         let doc = format!("../../docs/conventions/{area}.md");
         assert_eq!(rule(dir, area), Some(doc));
@@ -110,15 +110,74 @@ fn files_already_there_get_only_the_missing_line() {
     let out = init(dir);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(read(dir, "CLAUDE.md"), "# Mine\n@AGENTS.md\n");
-    assert_eq!(read(dir, ".gitignore"), "node_modules\n.claude/bin/\n");
+    let ignored = "node_modules\n.claude/bin/\n.worktrees/\n";
+    assert_eq!(read(dir, ".gitignore"), ignored);
     assert_eq!(read(dir, "docs/conventions/core.md"), "# My rules\n");
     // A doc with no `paths:` must have no rule.
     assert_eq!(rule(dir, "core"), None);
     assert!(rule(dir, "testing").is_some());
 
-    write(dir, ".gitignore", "/.claude/bin\n");
+    write(dir, ".gitignore", "/.claude/bin\n/.worktrees\n");
     assert_eq!(init(dir).code, 0);
-    assert_eq!(read(dir, ".gitignore"), "/.claude/bin\n");
+    assert_eq!(read(dir, ".gitignore"), "/.claude/bin\n/.worktrees\n");
+}
+
+#[test]
+fn a_line_is_added_with_no_blank_line_before_it() {
+    let tmp = repository("init-newline");
+    let dir = tmp.path();
+    write(dir, "CLAUDE.md", "");
+    write(dir, ".gitignore", "node_modules\n");
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(read(dir, "CLAUDE.md"), "@AGENTS.md\n");
+    let ignored = "node_modules\n.claude/bin/\n.worktrees/\n";
+    assert_eq!(read(dir, ".gitignore"), ignored);
+}
+
+#[test]
+fn a_claude_md_that_agents_md_links_to_gets_no_import_of_itself() {
+    let tmp = repository("init-linked-agents");
+    let dir = tmp.path();
+    write(dir, "CLAUDE.md", "# Both\n");
+    symlink("CLAUDE.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(read(dir, "CLAUDE.md"), "# Both\n");
+}
+
+#[test]
+fn a_file_git_ignores_is_named_and_refused() {
+    let tmp = repository("init-ignored");
+    let dir = tmp.path();
+    write(dir, ".gitignore", ".claude/*\n");
+    let out = init(dir);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    let named = "git ignores .claude/project.env, .claude/rules/core-conventions.md";
+    assert!(out.stderr.contains(named), "{}", out.stderr);
+}
+
+#[test]
+fn a_file_that_cannot_be_created_is_an_error_not_kept() {
+    let tmp = repository("init-unwritable");
+    let folder = tmp.path().join(".claude");
+    fs::create_dir(&folder).expect("make .claude");
+    let mode = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
+    mode(0o555).expect("lock the folder");
+    let out = init(tmp.path());
+    mode(0o755).expect("unlock the folder");
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(!out.stderr.contains("kept"), "{}", out.stderr);
+}
+
+#[test]
+fn an_argument_is_refused_and_nothing_is_written() {
+    let tmp = repository("init-argument");
+    let args = ["init", "--check"];
+    let out = run(tmp.path(), env!("CARGO_BIN_EXE_claude-hooks"), &args);
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    let left = fs::read_dir(tmp.path()).expect("list it").count();
+    assert_eq!(left, 1, "only .git");
 }
 
 #[test]
