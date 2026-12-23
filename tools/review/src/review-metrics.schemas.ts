@@ -222,7 +222,7 @@ export const metricsRecordSchema = z.object({
     .string()
     .nullable()
     .describe(
-      "Why the round is no verdict on the diff: the review step did not succeed, it left no structured output that matches the schema, a full review spawned no reviewer, or a spawned reviewer never returned. It also sets is_error; null when the record is a verdict.",
+      "Why the round is no verdict on the diff: the review step did not succeed, it left no structured output that matches the schema, a full review spawned no reviewer, a spawned reviewer never returned, or no read of the PR's title and body is known to have succeeded. It also sets is_error; null when the record is a verdict.",
     ),
   cost_usd: z.number().nullable(),
   duration_ms: z.number().int().nullable(),
