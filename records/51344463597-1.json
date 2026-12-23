@@ -1,0 +1,69 @@
+{
+  "schema_version": 15,
+  "timestamp": "2026-12-23T13:32:47.985Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51344463597",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51344463597",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8ccdc1e7f60b57909bc19d75e0dc8948125d624a",
+  "source": "pr",
+  "pr_number": 537,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "Lockfile-only version bump of serde; the roster floor of one reviewer, no code changed."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [],
+  "refuted_findings": [],
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.1794481,
+  "duration_ms": 19721,
+  "num_turns": 5,
+  "tokens": {
+    "input": 8,
+    "output": 1673,
+    "cache_read": 142123,
+    "cache_creation": 26713,
+    "total": 170517
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 2358,
+      "cache_read": 154471,
+      "cache_creation": 40131,
+      "cost_usd": 0.1794481
+    }
+  ],
+  "permission_denials": []
+}
