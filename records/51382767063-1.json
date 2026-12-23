@@ -1,0 +1,192 @@
+{
+  "schema_version": 15,
+  "timestamp": "2026-12-23T16:35:52.860Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51382767063",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51382767063",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4735456aee8dc1f17baeebdf61ab8065b40a4242",
+  "source": "pr",
+  "pr_number": 543,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": null,
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/bin/probe-sandbox.sh",
+      "line": "21, 38-40",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "diagnostics-leak-canonical-hostname",
+      "description": "The diagnostics print `getent ahosts` and `resolvectl query` output unfiltered. Both print the canonical name of api.github.com, which can be a private host name from the calling repo's runner. This breaks the change's own rule of 'this host's address and the name servers, no other line or name'.",
+      "body": "The comment at lines 33-35 promises that only api.github.com's address and the name servers reach the log, because other repositories call this workflow and their runners' files may name private hosts. The `/etc/hosts` awk keeps that promise, but two other commands in the same block do not:\n\n- `getent ahosts api.github.com` (`lookup()`, line 21; printed via `$before` and the second `lookup` call at lines 38-39) prints the canonical name on its first line. With the files backend that is the first name on the matching hosts line; with DNS it is the end of the CNAME chain. A self-hosted runner with `127.0.0.1 proxy.corp.internal api.github.com` logs `127.0.0.1 STREAM proxy.corp.internal`.\n- `resolvectl query api.github.com` (line 40) prints the CNAME target and link name.\n\nThis block runs only when the lookup answered loopback, which is the case where such an alias is likely, and Actions logs of public repos are public. The test \"prints the runner's lookup, and no other host or setting\" passes only because `getent` and `resolvectl` are stubbed with plain `echo`, so its `not.toContain(\"corp\")` never sees real output.\n\nFix: print the address column only from every source, and let the test run the real filter over stub output that contains a name.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/pin-and-probe.test.ts",
+      "line": "61-77",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-bash-timeout",
+      "description": "Test adequacy: no test fails if `export BASH_DEFAULT_TIMEOUT_MS=180000` in probe-sandbox.sh is deleted or lowered under the payload's 90 s of waits; the stand-in claude never reads its environment.",
+      "body": "The stand-in `claude` in `pin-and-probe.test.ts` never records its environment, so deleting or lowering the `BASH_DEFAULT_TIMEOUT_MS` export in `probe-sandbox.sh` leaves every test green, while the real probe would lose the payload's result to the Bash tool's 120 s default. Add a test in the style of \"starts claude with no project settings\": have the stand-in write `$BASH_DEFAULT_TIMEOUT_MS` to a file and assert it exceeds the payload's 90 s of waits plus margin.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/pin-and-probe.test.ts",
+      "line": "67",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-retry-pauses",
+      "description": "Test adequacy: the stand-in `sleep` is `exit 0`, so no test checks the pause values 15/30/45, that a pause happens, or that no sleep follows the fourth attempt.",
+      "body": "The `sleep: \"exit 0\"` stub in `probe` discards its arguments. Changing `for pause in 15 30 45 \"\"` in `probe-payload.sh` to `1 1 1 \"\"`, or dropping the `sleep` line, keeps every loopback test passing, though the retry would no longer outwait a real DNS fault. Make the stub record `$1` and assert `15\\n30\\n45\\n` in \"fails after four refused calls\", which also pins no sleep after the fourth refusal.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/bin/probe-payload.sh",
+      "line": "19-26",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "test-adequacy-gh-last",
+      "description": "Test adequacy: no test pins that the gh retry loop runs after the git-guard loop, so moving it back above leaves every test passing.",
+      "body": "The comment says gh runs last so a timeout in the waits cannot lose an earlier result, but with `sleep` stubbed and the payload run to completion, the git-guard lines are written whichever loop comes first. A test that kills the payload during the gh step (for example a gh stub that kills its parent shell) and asserts the git-guard and write results are still reported would pin the ordering.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/bin/probe-sandbox.sh",
+      "line": "19-23, 38-40",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "altitude-diagnostics",
+      "description": "The `lookup()` helper, the `before` snapshot and `resolvectl` are three views of one lookup; a single post-hoc `getent ahosts api.github.com` would cover it (about -6 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/bin/probe-sandbox.sh",
+      "line": "6-7, 41-42",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "altitude-probe-env-hooks",
+      "description": "`PROBE_HOSTS` and `PROBE_RESOLV` exist only for the redaction test; `getent ahosts` already reflects /etc/hosts, so the hosts awk and its hook could go if the diagnostics are trimmed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/pin-and-probe.test.ts",
+      "line": "125-189",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "altitude-duplicate-tests",
+      "description": "\"passes once gh gets through\" and \"fails after four refused calls\" exercise the same retry loop and could be one `it.each`, and the two \"still fails on the first claude call\" rows repeat the same count assertion.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/pin-and-probe.test.ts",
+      "line": "61",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "altitude-probe-params",
+      "description": "The new `extra` and `commands` parameters on the `probe` helper each have a single caller, the diagnostics test.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/bin/probe-sandbox.sh",
+      "line": "36-43",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-diagnostics-gate",
+      "description": "No test shows the diagnostics stay silent when gh never hits loopback, or asserts the 'refused as loopback at' header, so making the `grep -q '^loopback '` gate unconditional passes every test.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "review:review-adjudicator was not called although reviewers returned importants; the validator confirmed all four, and no reviewers disagreed on the same code."
+    },
+    {
+      "component": "quality",
+      "description": "docs/conventions/core.md and testing.md were not injected into the quality reviewer's context in this CI run, so it judged against the AGENTS.md summary rather than the full convention text."
+    },
+    {
+      "component": "orchestrator",
+      "description": "reviewer_tiers is missing"
+    },
+    {
+      "component": "orchestrator",
+      "description": "no adjudicator call returned before consolidating 4 important finding(s)"
+    }
+  ],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.2926074,
+  "duration_ms": 141262,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 10991,
+    "cache_read": 316280,
+    "cache_creation": 67471,
+    "total": 394756
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 42,
+      "output": 19622,
+      "cache_read": 443165,
+      "cache_creation": 146636,
+      "cost_usd": 0.7084170000000001
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 20,
+      "output": 14760,
+      "cache_read": 160252,
+      "cache_creation": 51372,
+      "cost_usd": 0.5841904
+    }
+  ],
+  "permission_denials": []
+}
