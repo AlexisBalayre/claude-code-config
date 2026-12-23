@@ -66,13 +66,13 @@ The workflow then takes a run whose author GitHub names an owner, a member or a 
 
 ## How many pushes it reviews
 
-A PR gets 5 review rounds from pushes; after that a push leaves `claude-review` pending until a `@claude review` comment. To change the number, set a repository variable in your repository:
+A push is reviewed only while the PR has had fewer than 5 review rounds; after that a push leaves `claude-review` pending until a `@claude review` comment. A comment is always reviewed, and its round counts toward the 5, a partial one included. A round that errored does not count. To change the number, set a repository variable in your repository:
 
 ```bash
 gh variable set REVIEW_MAX_ROUNDS --body 1
 ```
 
-With `1`, the first round is automatic and every later round waits for a comment. A value of `0`, or one that is not a whole number, counts as 5.
+With `1`, a push is reviewed only while the PR has had no round. A value of `0`, or one that is not a whole number, counts as 5.
 
 ## Rule a finding a false positive
 

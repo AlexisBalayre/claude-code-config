@@ -1,9 +1,9 @@
 mod common;
 
 use common::{
-    chunk, forge_graph_tree, forge_object, git, git_command, git_stdout, head_state, hook,
-    overwrite, path_with, plant_commondir, position, ready_pr, review, run, with_checks, write,
-    LeadRepo,
+    chunk, count_findings, forge_graph_tree, forge_object, git, git_command, git_stdout,
+    head_state, hook, overwrite, path_with, plant_commondir, position, ready_pr, review, run,
+    thread, with_checks, write, LeadRepo,
 };
 use serde_json::{json, Value};
 
@@ -397,6 +397,25 @@ fn counts_the_rounds_and_the_head_s_importants() {
         row.contains("| review r2, 3 important | ready FAIL [importants] |"),
         "{row}"
     );
+}
+
+#[test]
+fn leaves_a_ruled_false_positive_out_of_the_head_s_importants() {
+    let fixture = LeadRepo::new("board-ruled");
+    let [ruled, unruled] = ["1", "2"].map(|c| c.repeat(32));
+    let mut state = head_state("SUCCESS", "2 important finding(s)", &[]);
+    let threads = [thread(&ruled, &["octo"]), thread(&unruled, &[])];
+    let ids = [ruled.as_str(), unruled.as_str()];
+    count_findings(&mut state, &fixture.head, &fixture.head, &ids, &threads);
+    fixture.serve(&[ready_pr(1, &fixture.head)], &state);
+    let profile = json!({"text": "REVIEW_DISLIKE_LOGINS=\"octo\"\n"});
+    write(
+        &fixture.tmp.path().join("gh/profile.json"),
+        &profile.to_string(),
+    );
+    let row = fixture.row("#1 ");
+    // Round 2: the summary comment's round on top of the posted review.
+    assert!(row.contains("| review r2, 1 important |"), "{row}");
 }
 
 #[test]

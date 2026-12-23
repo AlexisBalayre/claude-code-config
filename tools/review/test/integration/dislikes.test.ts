@@ -432,6 +432,7 @@ describe("a listed login's 👎", { timeout: 30_000 }, () => {
     expect(run.status).toBe(0);
     expect(run.verdict).toBe("1 important finding(s)");
     expect(run.inline).toHaveLength(1);
+    expect(run.summary).not.toContain("👎 rulings were read from the newest 3000 review comments");
   });
 });
 

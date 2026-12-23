@@ -1,6 +1,8 @@
 mod common;
 
-use common::{head_state, hook, path_with, review, run, ReadyCheck, PR_HEAD};
+use common::{
+    count_findings, head_state, hook, path_with, review, run, summary, thread, ReadyCheck, PR_HEAD,
+};
 use serde_json::{json, Value};
 
 const OLD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -709,16 +711,6 @@ fn strips_line_separators_and_bidi_marks_from_a_title() {
 }
 
 /// The summary comment the poster edits each round, as `HEAD_STATE` lists it.
-fn summary(round: u64, at: &str, oid: &str) -> Value {
-    json!({
-        "author": {"__typename": "Bot", "login": "github-actions"},
-        "editor": {"login": "github-actions"},
-        "body": format!(
-            "<!-- claude-review-summary -->\n<!-- review-round:{{\"sha\":\"{oid}\",\"round\":{round},\"at\":\"{at}\"}} -->\n## Claude code review"
-        ),
-    })
-}
-
 #[test]
 fn reads_a_round_that_left_only_its_summary_comment() {
     for end in ["comments", "opening"] {
@@ -805,24 +797,10 @@ fn ignores_a_summary_record_the_poster_did_not_write_or_last_edit() {
     }
 }
 
-const RULED: &str = "1111111111111111";
-const UNRULED: &str = "2222222222222222";
+const RULED: &str = "11111111111111111111111111111111";
+const UNRULED: &str = "22222222222222222222222222222222";
 const LISTED: Option<&str> = Some("REVIEW_DISLIKE_LOGINS=\"Octo, hubot\" # who may rule\n");
 const ONE: &str = "1 important finding(s)";
-
-/// The bot's resolved inline comment on finding `id`, with a 👎 from each of `by`.
-fn thread(id: &str, by: &[&str]) -> Value {
-    let reactions: Vec<Value> = by
-        .iter()
-        .map(|login| json!({"user": {"login": login}}))
-        .collect();
-    json!({"isResolved": true, "comments": {"nodes": [{
-        "author": {"__typename": "Bot", "login": "github-actions"},
-        "editor": null,
-        "body": format!("<!-- review-finding:{{\"id\":\"{id}\",\"fp\":\"3333333333333333\"}} -->\n**important**"),
-        "reactions": {"nodes": reactions},
-    }]}})
-}
 
 /// A head with the status `description`, whose summary comment counts `ids` on `sha`.
 fn counted(
@@ -834,16 +812,7 @@ fn counted(
     profile: Option<&str>,
 ) -> ReadyCheck {
     let mut fixture = ReadyCheck::new(test).with_status("SUCCESS", description);
-    let mut comment = summary(1, "2026-10-29T10:00:00Z", PR_HEAD);
-    // Later than the fixture's own review round, which reads as one that fell back.
-    let record = json!({"sha": sha, "ids": ids, "at": "2026-10-29T10:00:01Z"});
-    comment["body"] = json!(format!(
-        "{}\n<!-- review-counted:{record} -->",
-        comment["body"].as_str().expect("a body")
-    ));
-    let pull = &mut fixture.state["data"]["repository"]["pullRequest"];
-    pull["comments"] = json!({"nodes": [comment]});
-    pull["reviewThreads"] = json!({"totalCount": threads.len(), "nodes": threads});
+    count_findings(&mut fixture.state, PR_HEAD, sha, ids, threads);
     if let Some(profile) = profile {
         let served = fixture.tmp.path().join("gh/profile.json");
         std::fs::write(served, json!({"text": profile}).to_string()).expect("the profile");
@@ -936,13 +905,18 @@ fn subtracts_from_a_kept_verdict_only_on_the_full_id_of_the_commit_it_names() {
 #[test]
 fn fails_a_kept_verdict_that_names_the_newest_round_by_a_prefix() {
     let shares_the_prefix = format!("{}{}", &OLD[..7], "f".repeat(33));
-    let mut fixture = ReadyCheck::new("rc-kept-grind").with_status(
-        "SUCCESS",
-        &format!("Verdict kept from {OLD}; no blocking issues"),
-    );
-    fixture.pr["reviews"] = json!([review("2026-10-29T10:00:00Z", &shares_the_prefix)]);
-    let rows = fixture.rows("review");
-    assert!(rows[0].starts_with("FAIL "), "{rows:?}");
+    for (named, last) in [(OLD, shares_the_prefix.as_str()), (&OLD[..7], OLD)] {
+        let mut fixture = ReadyCheck::new("rc-kept-grind").with_status(
+            "SUCCESS",
+            &format!("Verdict kept from {named}; no blocking issues"),
+        );
+        fixture.pr["reviews"] = json!([review("2026-10-29T10:00:00Z", last)]);
+        let rows = fixture.rows("review");
+        let want = format!(
+            "FAIL review: the status keeps the verdict of {named}, but the last round is on {last}; comment @claude review"
+        );
+        assert!(rows[0].starts_with(&want), "{rows:?}");
+    }
 }
 
 #[test]

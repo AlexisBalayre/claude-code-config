@@ -665,10 +665,16 @@ pub(crate) fn evaluate(
         Some((_, oid)) => {
             let last = if oid.is_empty() { "?" } else { sha7(oid) };
             let why = match kept_from {
-                Some(named) => format!(
-                    "the status keeps the verdict of {}, but the last round is on {last}; comment @claude review",
-                    sha7(named)
-                ),
+                Some(named) => {
+                    // Two commits can share 7 characters, and an older status names no more than
+                    // those: print both ids as recorded then, not the same one twice.
+                    let (named, last) = if sha7(named) == last {
+                        (named, oid.as_str())
+                    } else {
+                        (sha7(named), last)
+                    };
+                    format!("the status keeps the verdict of {named}, but the last round is on {last}; comment @claude review")
+                }
                 None => format!("last reviewed on {last}, but the head is {}", sha7(&head)),
             };
             (false, why)
