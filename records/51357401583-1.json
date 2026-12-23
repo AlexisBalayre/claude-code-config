@@ -1,0 +1,252 @@
+{
+  "schema_version": 15,
+  "timestamp": "2026-12-23T14:38:47.419Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51357401583",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51357401583",
+  "actor": "AlexisBalayre",
+  "commit_sha": "aa773288e4e3e9d769417ca82ac0188867a40128",
+  "source": "pr",
+  "pr_number": 541,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "mixed diff floor; subprocess/timeout lifecycle logic in a launch path, depth lens carried"
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "mixed diff floor; plugins run hooks and MCP servers outside the sandbox, install selection is a trust boundary"
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "new Rust logic with new tests; not a fix title"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "docs and security-model prose changed alongside code"
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "full review adding about 400 lines, under the 1,000-line opus threshold"
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "full review with ticket #528 read"
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1112",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "plugin-list-under-queue-lock",
+      "description": "`claude plugin list --json` (30s limit) now runs while the launch holds the queue lock, and other launches wait only QUEUE_WAIT = 30s for it, so one hung list makes a concurrent launch fail with 'still locked after 30 s'; the comment at line 56 ('a few seconds') is now stale. List before taking the lock, or keep PLUGIN_LIST_LIMIT well below QUEUE_WAIT.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/installed_plugins.rs",
+      "line": "69",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-concurrent-stdout-read",
+      "description": "Test adequacy: no test pins the concurrent stdout read; reading only after `child.wait()` would pass because every test prints a few bytes. A test emitting ~200 KB of valid JSON whitespace then `[]` would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1137",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-missing-install-warning",
+      "description": "Test adequacy: the branch where an enabled review/core/engineering plugin has no folder and no listed install (warn, launch continues) is untested; turning it into a refusal would pass the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "2164",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-list-cached-once",
+      "description": "Test adequacy: nothing asserts `claude plugin list` runs once per launch (lazy rows cache), and the user-row fallback plus core/engineering installs are not asserted end to end.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "2200",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-main-settings-not-json",
+      "description": "Test adequacy: the non-JSON refusal for the main checkout's settings.json is untested (only the worktree's is), and no negative case checks that main enabling only `review` with no worktree settings does not refuse.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/installed_plugins.rs",
+      "line": "89",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-install-path-edges",
+      "description": "Untested inputs for install_path/installed: a row with no `installPath`, a nonexistent main checkout, a disabled user row beside an enabled project row, a first id with no install falling through to the second, and a spawn failure of `claude`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/worker-launch.md",
+      "line": "24",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs-accuracy-list-refusal-conditional",
+      "description": "The doc says the launch exits 2 when the plugin list cannot be read, but the list is fetched only when an enabled plugin has no folder in the main checkout; say 'when it needs the list and it cannot be read'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/worker-launch.md",
+      "line": "24",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs-completeness-warn-not-refuse",
+      "description": "The doc omits that an enabled review/core/engineering plugin with no folder and no listed install only prints a warning and the worker starts without it, while guards refuses.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1121",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "altitude-warning-branch",
+      "description": "The 'no install of the {name} plugin to load' warning forces binding `ids` and an `is_empty` check for a state the docs never mention; dropping it shrinks the closure tail to one expression (about -5 +1), unless the lead needs the signal.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/installed_plugins.rs",
+      "line": "89",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "altitude-install-path-closures",
+      "description": "`wanted` is built twice and `here` clones `main` per row; a single pass preferring the project-matching row then falling back to the user row would be shorter (about -4 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/main.rs",
+      "line": "148",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unrelated-message-edits",
+      "description": "The `claude-hooks-setup` hint added to the main.rs, worker_launch.rs placeholder, worktree_create.rs and doc messages is unrelated to loading plugins from installs and could be its own change.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "correctness",
+      "description": "Could not confirm the shape of `claude plugin list --json` (id, scope, enabled, installPath, projectPath) or whether it behaves differently inside the lead's Claude Code session or sandbox; taken from the PR's own assumptions. One manual run by the author would settle it."
+    },
+    {
+      "component": "simplicity",
+      "description": "The simplicity reviewer did not Read an existing test file, so testing.md was not injected and its findings are source-level only."
+    },
+    {
+      "component": "quality",
+      "description": "The quality reviewer did not read the code between the template check and project_settings in worker_launch::run, so refusal ordering relative to worktree creation was verified only by the correctness reviewer."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7451180000000002,
+  "duration_ms": 172660,
+  "num_turns": 17,
+  "tokens": {
+    "input": 18,
+    "output": 10916,
+    "cache_read": 438268,
+    "cache_creation": 58518,
+    "total": 507720
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 52,
+      "output": 21650,
+      "cache_read": 639793,
+      "cache_creation": 165807,
+      "cost_usd": 0.7828778000000001
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 36,
+      "output": 20596,
+      "cache_read": 449281,
+      "cache_creation": 92064,
+      "cost_usd": 0.9622401999999999
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "cd /home/runner/work/claude-code-config/claude-code-config; gh issue view 528 --json title,body,author,comments | head -c 6000; git show refs/remotes/origin/main:.claude/review-manifest.md | head -c 3"
+    }
+  ]
+}
