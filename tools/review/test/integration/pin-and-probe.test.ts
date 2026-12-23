@@ -145,12 +145,27 @@ describe("probing the sandbox", () => {
       expect(claude.count()).toBe(1);
     });
 
-    it("fails after four refused calls", () => {
+    it("fails after four refused calls, having waited between them", () => {
       const gh = flaky(9);
-      const { status, stdout } = probe(sandboxed, gh.gh);
+      const waits = join(scratch(), "waits");
+      const { status, stdout } = probe(sandboxed, gh.gh, undefined, {}, { sleep: `echo "$1" >> "${waits}"` });
       expect(status).toBe(1);
       expect(stdout).toContain("gh pr view fails");
       expect(gh.count()).toBe(4);
+      expect(readFileSync(waits, "utf8")).toBe("15\n30\n45\n");
+    });
+
+    it("gives the Bash tool longer than its waits", () => {
+      const file = join(scratch(), "timeout");
+      probe(`echo "$BASH_DEFAULT_TIMEOUT_MS" > "${file}"`);
+      expect(Number(readFileSync(file, "utf8"))).toBeGreaterThanOrEqual(180_000);
+    });
+
+    it("has every other result recorded when gh cuts the payload short", () => {
+      // gh's parent is the payload's shell: nothing after the gh step runs.
+      const { status, stdout } = probe(sandboxed, "kill -9 $PPID");
+      expect(status).toBe(1);
+      expect(stdout).toContain("gh pr view fails");
     });
 
     it("stops at the first other error", () => {
@@ -176,11 +191,15 @@ describe("probing the sandbox", () => {
       writeFileSync(join(dir, "hosts"), "# 10.0.0.9 api.github.com\n10.0.0.1 build.corp\n127.0.0.1 other.corp api.github.com # secret.corp\n");
       writeFileSync(join(dir, "resolv.conf"), "search corp.example\nnameserver 127.0.0.53\n");
       const files = { PROBE_HOSTS: join(dir, "hosts"), PROBE_RESOLV: join(dir, "resolv.conf") };
-      const lookups = { getent: "echo 127.0.0.1 from-getent", resolvectl: "echo from-resolvectl" };
+      // Each prints a name beside its address, as the real one does for an alias.
+      const lookups = {
+        getent: "echo '127.0.0.1       STREAM proxy.corp.internal'; echo '127.0.0.1       DGRAM'",
+        resolvectl: "echo 'api.github.com: ::1                    -- link: corp0'; echo '                (alias.corp.internal)'",
+      };
       const { status, stdout } = probe(sandboxed, flaky(1).gh, undefined, files, lookups);
       expect(status).toBe(0);
-      expect(stdout).toContain("from-getent");
-      expect(stdout).toContain("from-resolvectl");
+      expect(stdout).toMatch(/ getent: 127\.0\.0\.1 \n/);
+      expect(stdout).toMatch(/ resolvectl: ::1 \n/);
       expect(stdout).toContain("hosts: 127.0.0.1 api.github.com\n");
       expect(stdout).toContain("resolv.conf: nameserver 127.0.0.53\n");
       expect(stdout).not.toContain("corp");

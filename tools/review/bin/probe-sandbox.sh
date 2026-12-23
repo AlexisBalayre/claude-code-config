@@ -16,11 +16,14 @@ info=.git/info/review-sandbox-probe
 mkdir -p .git/hooks .git/info
 rm -f "$log" "$err" "$hook" "$info"
 
+# A lookup's addresses alone: the names it prints beside them may be private.
 lookup() {
-  echo "$(date -u +%T) getent:"
-  getent ahosts api.github.com 2>&1 || true
+  local found
+  found=$("$@" 2>&1 | tr -s ' \t' '\n' |
+    grep -E '^([0-9]+(\.[0-9]+){3}|[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:.]*)$' | sort -u | tr '\n' ' ') || true
+  echo "$(date -u +%T) $1: ${found:-no address}"
 }
-before=$(lookup)
+before=$(lookup getent ahosts api.github.com)
 # The payload waits up to 90 s on gh, too near the Bash tool's 120 s default.
 export BASH_DEFAULT_TIMEOUT_MS=180000
 # The checkout is the PR's: user settings only, since project settings can run
@@ -31,13 +34,13 @@ rc=0
   --disable-slash-commands --max-turns 3 </dev/null || rc=$?
 
 # What the runner itself sees, to name the cause of a loopback answer. Other
-# repositories call this workflow and their files may name private hosts: print
-# this host's address and the name servers, no other line or name.
+# repositories call this workflow and their files and DNS may name private hosts:
+# print addresses, this host's name and the name servers, no other line or name.
 if grep -q '^loopback ' "$log" 2>/dev/null; then
   echo "sandbox probe: api.github.com refused as loopback at (UTC):" "$(sed -n 's/^loopback //p' "$log")"
   echo "$before"
-  lookup
-  resolvectl query api.github.com 2>&1 || true
+  lookup getent ahosts api.github.com
+  lookup resolvectl query api.github.com
   awk '!/^[ \t]*#/ { sub(/#.*/, ""); for (i = 2; i <= NF; i++) if ($i == "api.github.com") print "hosts:", $1, $i }' "${PROBE_HOSTS:-/etc/hosts}" || true
   awk '$1 == "nameserver" { print "resolv.conf:", $1, $2 }' "${PROBE_RESOLV:-/etc/resolv.conf}" || true
 fi
