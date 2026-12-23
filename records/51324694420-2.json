@@ -1,0 +1,69 @@
+{
+  "schema_version": 15,
+  "timestamp": "2026-12-23T12:09:16.958Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51324694420",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51324694420",
+  "actor": "AlexisBalayre",
+  "commit_sha": "3366cfb40afe3d93ec75956740c3d698d94414bb",
+  "source": "pr",
+  "pr_number": 530,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "4-line version pin and plugin version bump with no logic; the roster needs at least one reviewer"
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [],
+  "refuted_findings": [],
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.23843,
+  "duration_ms": 18078,
+  "num_turns": 5,
+  "tokens": {
+    "input": 6,
+    "output": 1466,
+    "cache_read": 82919,
+    "cache_creation": 43715,
+    "total": 128106
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 10,
+      "output": 2074,
+      "cache_read": 95275,
+      "cache_creation": 57028,
+      "cost_usd": 0.23843
+    }
+  ],
+  "permission_denials": []
+}
