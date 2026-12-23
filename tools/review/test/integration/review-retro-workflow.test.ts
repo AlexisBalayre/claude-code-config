@@ -48,14 +48,22 @@ function commit(repo: string, day: number): void {
   git(repo, ["commit", "-q", "--allow-empty", "-m", "c"], { GIT_COMMITTER_DATE: date(day) });
 }
 
-/** A checkout whose metrics branch holds its `init` commit, then one record per `[day, pr_number]`. */
-function checkout(records: [number, number | null][] | null, initDay = 1): string {
+/**
+ * A checkout whose metrics branch holds its `init` commit, then one record per `[day, pr_number]`
+ * and one dislike per day of `dislikes`.
+ */
+function checkout(records: [number, number | null][] | null, initDay = 1, dislikes: number[] = []): string {
   const repo = mkdtempSync(join(tmpdir(), "retro-"));
   git(repo, ["init", "-q", "-b", "main"]);
   commit(repo, initDay);
   if (records === null) return repo;
-  for (const [day, pr_number] of records) {
-    write(join(repo, `records/${day}.json`), JSON.stringify({ pr_number }));
+  const files: [number, string, number | null][] = [
+    ...records.map(([day, pr]): [number, string, number | null] => [day, `records/${day}.json`, pr]),
+    ...dislikes.map((day): [number, string, number] => [day, `dislikes/${day}.json`, 99]),
+  ];
+  // In day order: the cutoff stops git's walk at the first commits older than it.
+  for (const [day, path, pr_number] of files.sort(([a], [b]) => a - b)) {
+    write(join(repo, path), JSON.stringify({ pr_number }));
     commit(repo, day);
   }
   git(repo, ["update-ref", "refs/remotes/origin/ci/review-metrics", "HEAD"]);
@@ -160,15 +168,19 @@ describe("the retro's gate", () => {
 describe("the retro's evidence", () => {
   // The second cutoff is half a day after record 5: a day back takes it in, and leaves out record 4.
   it.each([
-    ["0", ["2.json", "4.json", "5.json", "6.json"], ["10.json", "11.json", "12.json"]],
-    [String(Number(epoch(5)) + 43_200), ["5.json", "6.json"], ["11.json"]],
-  ])("holds the records of a retro dated %s, their PRs and the earlier retros", (since, records, prs) => {
-    const repo = checkout([
-      [2, 10],
-      [4, 12],
-      [5, 11],
-      [6, null],
-    ]);
+    ["0", ["2.json", "4.json", "5.json", "6.json"], ["10.json", "11.json", "12.json"], ["3.json", "7.json"]],
+    [String(Number(epoch(5)) + 43_200), ["5.json", "6.json"], ["11.json"], ["7.json"]],
+  ])("holds the evidence of a retro dated %s", (since, records, prs, dislikes) => {
+    const repo = checkout(
+      [
+        [2, 10],
+        [4, 12],
+        [5, 11],
+        [6, null],
+      ],
+      1,
+      [3, 7],
+    );
     // No files checked out: a runner's default branch holds no records/.
     const work = mkdtempSync(join(tmpdir(), "evidence-"));
     git(work, ["clone", "-q", "--no-checkout", repo, "."]);
@@ -180,6 +192,7 @@ describe("the retro's evidence", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(readdirSync(join(work, ".review-retro/records")).sort()).toEqual(records);
     expect(readdirSync(join(work, ".review-retro/prs")).sort()).toEqual(prs);
+    expect(readdirSync(join(work, ".review-retro/dislikes")).sort()).toEqual(dislikes);
     expect(JSON.parse(readFileSync(join(work, ".review-retro/retro-prs.json"), "utf8"))).toHaveLength(1);
   });
 });

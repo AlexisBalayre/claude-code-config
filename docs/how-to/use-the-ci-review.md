@@ -129,12 +129,12 @@ jobs:
     uses: AlexisBalayre/claude-code-config/.github/workflows/claude-review-dislikes.yml@<full commit sha> # <release tag>
 ```
 
-- **What.** Each inline finding of a merged or closed PR with a 👎 from a login in `REVIEW_DISLIKE_LOGINS`, given before or after it closed, becomes one file, `dislikes/<comment id>.json`, on `ci/review-metrics`: the PR, the comment, the finding's file, id and text, and who gave the 👎 and when. With the key unset, nothing is recorded.
+- **What.** Each inline finding of a merged or closed PR with a 👎 from a login in `REVIEW_DISLIKE_LOGINS`, given before or after it closed, becomes one file, `dislikes/<comment id>.json`, on `ci/review-metrics`: the PR, the comment, the finding's file, id, reviewer area and text, and who gave the 👎 and when. With the key unset, nothing is recorded.
 - **When.** On your cron, here Mondays at 06:30 UTC, and on `gh workflow run claude-review-dislikes.yml`. A run from another branch is skipped.
 - **Once.** A file is never rewritten: a 👎 taken back, or one another login adds later, changes nothing.
 - **Limits.** Only inline comments posted while the key was set count, among the repository's newest 3000 review comments; the run warns when it stopped there. GitHub can delay a scheduled run, and turns a public repository's schedules off after 60 days without activity.
 
-Nothing reads these files yet.
+The weekly review retro (`review-retro.yml`) reads these files and counts each as a false positive against its finding's reviewer area.
 
 ## Optional files
 
