@@ -4661,17 +4661,28 @@ fn a_token_source_that_gives_no_token_stops_the_launch() {
     write(&fixture.root.join("two"), "fake-one fake-two\n");
     write(&fixture.root.join("dir/inside"), "");
     write(&fixture.root.join("big"), &"a".repeat(4097));
-    for (value, reason) in [
+    // No whitespace, and still no token: a byte order mark would reach `gh` with it.
+    write(&fixture.root.join("bom"), "\u{feff}fake-one");
+    let mut cases = vec![
         (at("missing"), "No such file"),
         (at("empty"), "it is empty"),
         (at("blank"), "it is empty"),
         (at("two"), "more than one word"),
+        (at("bom"), "more than one word"),
         (at("dir"), "not a regular file"),
         (at("big"), "larger than 4096 bytes"),
         ("relative/token".to_owned(), "absolute or ~/ path"),
         // A token pasted in the key's place must not be printed back.
         (FAKE_TOKEN.to_owned(), "absolute or ~/ path"),
-    ] {
+    ];
+    // A path that is UTF-8 until its link is resolved. macOS refuses to make such a name.
+    if cfg!(target_os = "linux") {
+        let target = fixture.root.join(OsStr::from_bytes(b"tok\xff"));
+        std::fs::write(&target, FAKE_TOKEN).expect("write the token");
+        symlink(&target, fixture.root.join("odd")).expect("link to the token");
+        cases.push((at("odd"), "its path is not UTF-8"));
+    }
+    for (value, reason) in cases {
         fixture.project_env(&format!("WORKER_GH_TOKEN_FILE=\"{value}\"\n"));
         let out = fixture.launch(&["w5-1"]);
         refused(&fixture, &out);
