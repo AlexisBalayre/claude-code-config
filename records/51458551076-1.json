@@ -1,0 +1,219 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-23T23:02:12.745Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51458551076",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51458551076",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b228c22e06b3237db0689073ee041a89c45c955f",
+  "source": "pr",
+  "pr_number": 569,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Whole-change pass on a mixed diff over 15 files that changes merge-gating logic."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Depth lens over status queries, preflight step ordering, re-runs and outside callers."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Floor for a mixed diff; the Rust merge gate and the label and retarget workflows."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Floor for a mixed diff; the preflight paths that carry or post verdicts."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Fix PR changing testable source in Rust, TypeScript and workflows."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Changes docs, comments and workflows."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review adding code, under 1,000 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #555 read."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "506, 650-651, 720",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "foreign-message-covers-unnamed-link",
+      "description": "`foreign = !own && state == SUCCESS` also covers a success with a null link or one without `?pr=`. The `claude-review` and `importants` rows then say \"posted for another PR\". The declared behaviour (such a success no longer passes) is right, but the stated reason is not known to be true. The TypeScript side makes this distinction in `namesAnotherPr`. A head with a verdict from an older copy of the tooling sends its reader looking for a second PR that does not exist. Wording such as \"not posted for this PR\" would be true in both cases. The new test `passes_no_success_posted_for_another_pr` pins the current text for the null and link-less cases.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "199",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "partial-record-blocks-recarry",
+      "description": "The new rebase-carry guard also matches partial records: after a carry, a `@claude review quick` on that head, then a re-run of the original push run, the verdict is no longer re-carried for free and the run can buy an unneeded model review (never a wrong verdict).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "281-285",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "carry-guard-ignores-fetch-failure",
+      "description": "The rebase carry runs even when the `ci/review-metrics` fetch failed, unlike the small-PR skip; if this PR's record for the head were missing locally and another PR's status covered its own, a re-run could carry a clean verdict over this PR's findings (needs several failures at once).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/preflight.utils.ts",
+      "line": "170-180",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "verdict-reuse-ignores-base-change",
+      "description": "A PR retargeted to a wider base can regain a `claude-review` success without the newly exposed code being reviewed: the incremental and carry paths never check that the base is still the one the prior round reviewed. Storing the reviewed base ref in each record and requiring it to match would close this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "512, 547",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-green-status-comment",
+      "description": "The comments \"A green status is the bot's verdict, which no comment overrides\" and \"What lets the review's three lines pass without a green status\" are now inaccurate: a green status posted for another PR can be overridden by `/approve`. Say \"a success posted for this PR\" (line 15 of `plugins/guards/docs/commands/ready-check.md` could take the same wording).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/README.md",
+      "line": "42",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "readme-omits-duplicate-pending",
+      "description": "The preflight's row says same-SHA retriggers skip but omits that the preflight now first posts a pending status when the head's non-pending `claude-review` status was posted for another PR (`dropForeignVerdict`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "90-103",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "single-caller-own-review-state",
+      "description": "`ownReviewState` and the `combinedStatus` wrapper can be folded into `headReview` and `ownHeadState` (exporting `postedFor`), and the new `ownReviewState` tests dropped since other tests cover the same matching: about -12/+3 source and -21/+1 test lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "195-202, 285",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "record-guard-at-call-site",
+      "description": "Moving the \"head already has a record\" check to the call site lets `carryOverVerdict` keep its one-line body without the new `records` parameter and closure: about -9/+4 lines, same pushes refused.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.3390054,
+  "duration_ms": 134094,
+  "num_turns": 23,
+  "tokens": {
+    "input": 14,
+    "output": 15573,
+    "cache_read": 430457,
+    "cache_creation": 80200,
+    "total": 526244
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 64,
+      "output": 40225,
+      "cache_read": 1246509,
+      "cache_creation": 357019,
+      "cost_usd": 1.5398764
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 46,
+      "output": 28696,
+      "cache_read": 684625,
+      "cache_creation": 417620,
+      "cost_usd": 2.7991289999999998
+    }
+  ],
+  "permission_denials": []
+}
