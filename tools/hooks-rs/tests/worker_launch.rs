@@ -4544,3 +4544,158 @@ fn a_dangling_link_in_place_of_a_template_refuses_instead_of_falling_back() {
     assert_ne!(out.code, 0, "{}", out.text());
     assert_eq!(fixture.started_in(), "", "claude started");
 }
+
+const FAKE_TOKEN: &str = "fake-worker-token-0123";
+
+/// Claude that records the GitHub variables it was started with, then runs as `CLAUDE` does.
+fn recording_github(fixture: &Fixture) {
+    let record =
+        "#!/bin/sh\nprintf '%s\\n' \"$GH_TOKEN\" \"$GH_CONFIG_DIR\" > \"$FAKE/github.env\"";
+    let claude = CLAUDE.replacen("#!/bin/sh", record, 1);
+    executable(&fixture.root.join("bin/claude"), &claude);
+}
+
+/// Every regular file under `dir`, with its text.
+fn texts(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("list a directory") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            found.extend(texts(&path));
+        } else if path.is_file() {
+            let bytes = std::fs::read(&path).expect("read a file");
+            found.push((path, String::from_utf8_lossy(&bytes).into_owned()));
+        }
+    }
+    found
+}
+
+#[test]
+fn a_worker_gets_the_token_of_the_named_file_and_nothing_written_holds_it() {
+    for (test, home) in [("token-abs", false), ("token-home", true)] {
+        let fixture = Fixture::new(test);
+        fixture.worktree("issue-1");
+        recording_github(&fixture);
+        let file = fixture.root.join("home/token");
+        write(&file, &format!("{FAKE_TOKEN}\n"));
+        let value = if home {
+            "~/token".to_owned()
+        } else {
+            file.display().to_string()
+        };
+        fixture.project_env(&format!("WORKER_GH_TOKEN_FILE=\"{value}\"\n"));
+        let out = fixture.launch(&["w5-1"]);
+        assert_eq!(out.code, 0, "{}", out.text());
+        let config = fixture.work.join("gh-config");
+        assert_eq!(
+            fixture.record(&fixture.root.join("github.env")),
+            format!("{FAKE_TOKEN}\n{}\n", config.display())
+        );
+        assert_eq!(
+            texts(&config),
+            [(config.join("config.yml"), "version: \"1\"\n".to_owned())]
+        );
+        assert!(!out.text().contains(FAKE_TOKEN), "{}", out.text());
+        let logs = ["tmux.log", "claude.args"].map(|name| fixture.root.join(name));
+        let logs = logs.map(|path| (path.clone(), fixture.record(&path)));
+        for (path, text) in texts(&fixture.work).into_iter().chain(logs) {
+            assert!(!text.contains(FAKE_TOKEN), "{}", path.display());
+        }
+    }
+}
+
+#[test]
+fn the_token_file_and_the_gh_config_are_write_denied() {
+    let fixture = Fixture::new("token-denies");
+    fixture.worktree("issue-1");
+    let file = fixture.root.join("real-token");
+    write(&file, FAKE_TOKEN);
+    let link = fixture.root.join("linked-token");
+    symlink(&file, &link).expect("link to the token");
+    fixture.project_env(&format!("WORKER_GH_TOKEN_FILE=\"{}\"\n", link.display()));
+    let settings = fixture.settings(&["w5-1"]);
+    let denied = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
+    let rules = strings(&settings["permissions"]["deny"]);
+    for path in [&file, &link, &fixture.work.join("gh-config")] {
+        let path = path.display().to_string();
+        assert!(denied.contains(&path), "{path}");
+        assert!(rules.contains(&format!("Edit(/{path})")), "{path}");
+    }
+}
+
+#[test]
+fn an_empty_token_file_key_leaves_the_launch_as_it_was() {
+    let fixture = Fixture::new("token-unset");
+    fixture.worktree("issue-1");
+    recording_github(&fixture);
+    let launched = |project: &str| {
+        fixture.project_env(project);
+        let mut command = fixture.command(&["w5-1"]);
+        command
+            .env("GH_TOKEN", "inherited")
+            .env_remove("GH_CONFIG_DIR");
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 0, "{}", out.text());
+        let settings = fixture.record(&fixture.work.join("launch/w5-1.settings.json"));
+        let window = fixture
+            .tmux_log()
+            .into_iter()
+            .rfind(|line| line.contains("new-window"));
+        let github = fixture.record(&fixture.root.join("github.env"));
+        (settings, window, github)
+    };
+    let unset = launched("");
+    assert_eq!(launched("WORKER_GH_TOKEN_FILE=\"\"\n"), unset);
+    assert_eq!(unset.2, "inherited\n\n");
+    assert!(!unset.1.expect("a window").contains("GH_TOKEN"));
+    assert!(!fixture.work.join("gh-config").exists());
+}
+
+#[test]
+fn a_token_source_that_gives_no_token_stops_the_launch() {
+    let fixture = Fixture::new("token-refused");
+    let at = |name: &str| fixture.root.join(name).display().to_string();
+    write(&fixture.root.join("empty"), "");
+    write(&fixture.root.join("blank"), " \n\n");
+    write(&fixture.root.join("two"), "fake-one fake-two\n");
+    write(&fixture.root.join("dir/inside"), "");
+    for (value, reason) in [
+        (at("missing"), "No such file"),
+        (at("empty"), "it is empty"),
+        (at("blank"), "it is empty"),
+        (at("two"), "more than one word"),
+        (at("dir"), "not a regular file"),
+        ("relative/token".to_owned(), "absolute or ~/ path"),
+        // A token pasted in the key's place must not be printed back.
+        (FAKE_TOKEN.to_owned(), "absolute or ~/ path"),
+    ] {
+        fixture.project_env(&format!("WORKER_GH_TOKEN_FILE=\"{value}\"\n"));
+        let out = fixture.launch(&["w5-1"]);
+        refused(&fixture, &out);
+        let text = out.text();
+        assert!(text.contains("WORKER_GH_TOKEN_FILE"), "{text}");
+        assert!(text.contains(reason), "{value}: {text}");
+        assert!(!text.contains(FAKE_TOKEN), "{text}");
+        assert!(!text.contains("fake-one"), "{text}");
+        assert!(!fixture.repo.join(".worktrees/issue-1").exists());
+        assert!(!fixture.work.exists());
+    }
+}
+
+#[test]
+fn an_mcp_config_leaves_the_gh_variables_to_the_token_file() {
+    let fixture = Fixture::new("token-mcp");
+    fixture.worktree("issue-1");
+    let file = fixture.root.join("token");
+    write(&file, FAKE_TOKEN);
+    let mcp = r#"{"mcpServers":{"t":{"command":"x","args":["${GH_TOKEN}","${GH_CONFIG_DIR}","${KEY}"]}}}"#;
+    fixture.project_env(&format!(
+        "WORKER_MCP_CONFIG='{mcp}'\nWORKER_GH_TOKEN_FILE=\"{}\"\n",
+        file.display()
+    ));
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(
+        settings["sandbox"]["credentials"]["envVars"],
+        json!([{"name": "KEY", "mode": "deny"}])
+    );
+}
