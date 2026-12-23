@@ -1,0 +1,183 @@
+{
+  "schema_version": 15,
+  "timestamp": "2026-12-23T13:54:21.347Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51348177719",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51348177719",
+  "actor": "AlexisBalayre",
+  "commit_sha": "132878b620bdea9ae78c8c31a1d2ffb5738e27a8",
+  "source": "pr",
+  "pr_number": 538,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality",
+    "qa",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality",
+    "qa",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "mixed diff floor: correctness on opus; trust-sensitive verdict logic in the CI poster"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "manifest default; docs, SKILL prose and schema text changed"
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "manifest default; fix PR with new integration tests"
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "~314 changed lines, under the 1000-line opus gate"
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "manifest default; ticket #529 read"
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "three test-adequacy importants, none on a trust boundary"
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/review-completeness.utils.ts",
+      "line": "46",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-executionlog-non-array",
+      "description": "Test adequacy: executionLog's rejection of valid JSON that is not an array (`{}`, `\"x\"`) is untested.",
+      "body": "**Test adequacy.** `executionLog` parses the log with `z.array(z.unknown())` so a log that is valid JSON but not an array returns `null`. No test covers it: the existing cases use arrays or unparseable text, which reaches the `catch`. Replacing the body with `JSON.parse(...) as unknown[]` passes every test, yet a log of `{}` or `\"x\"` would then throw in `unreadPrReason` (`for ... of`) and `usageLimitReason` (`.map`), crashing the poster and the metrics script.\n\nAdd a case in `tools/review/test/integration/unread-pr.test.ts` (for example `it.each` over `{}`, `\"x\"` and `not json`) asserting `noVerdictReason(..., \"success\", path)` is `null`. A poster-level case with the `{}` file would also pin the new warning branch.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-completeness.utils.ts",
+      "line": "91",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "test-adequacy-inert-regex",
+      "description": "Test adequacy: the INERT regex's escape alternative and its comment lookbehind have no test that fails when they are removed.",
+      "body": "**Test adequacy.** Two of `INERT`'s alternatives are unpinned. (1) Dropping `\\\\.` still passes every test: no case has a backslash escape other than line continuation, which `commandParts` flattens before `INERT` runs. With it dropped, `gh pr view 1 --json title,body -q .a\\\"b; git rev-parse HEAD` opens a phantom string and hides the `;`, so the call counts as proven. (2) Replacing the lookbehind `(?<![^\\s;&|()])` with a bare `#.*` passes too, since every `#` in the tests starts a line or follows a space. `... -q .a#b; git rev-parse HEAD` would then have its `;` masked as a comment.\n\nAdd two rows to the \"is no verdict when\" table in `tools/review/test/integration/unread-pr.test.ts`: an escaped quote that hides no `;`, and a `#` inside a word that starts no comment. Both expect the incomplete reason.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "427",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "test-adequacy-warning-guard",
+      "description": "Test adequacy: the `stepOutcome === \"success\"` guard on the new no-readable-log warning is unpinned.",
+      "body": "**Test adequacy.** Both warning tests in `unread-pr.test.ts` run with `REVIEW_STEP_OUTCOME: \"success\"`. Dropping the `stepOutcome === \"success\"` condition would make the poster warn on every failed or cancelled step with no log (the normal usage-limit case), and no test would fail. Add a case that runs the poster with `REVIEW_STEP_OUTCOME: \"failure\"` and an absent execution file and asserts stdout lacks `no readable execution log`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-completeness.utils.ts",
+      "line": "90-107, 125-140",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "altitude-yagni",
+      "description": "The shell tokenizer (INERT, commandParts, the proven flag, about 22 lines) guards chained forms the CI allowlist already refuses; matching only a bare single `gh pr view` would delete it, though the PR deliberately chose the stricter log reading.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "427-429",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "altitude-yagni",
+      "description": "The no-readable-log warning parses the execution log a second time only to print a warning; the PR declares it intentional, so it is a keep-or-cut choice.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-completeness.utils.ts",
+      "line": "125-140",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "commandparts-background-ampersand",
+      "description": "A single `&` is not a separator, so `gh pr view <n> --json title,body & wait` counts as a proven read even if gh failed; a false pass rather than a false red, and not a form the orchestrator is expected to issue.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "no adjudicator call returned before consolidating 3 important finding(s)"
+    }
+  ],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.3462444,
+  "duration_ms": 183787,
+  "num_turns": 14,
+  "tokens": {
+    "input": 14,
+    "output": 11454,
+    "cache_read": 323779,
+    "cache_creation": 54984,
+    "total": 390231
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 68,
+      "output": 25800,
+      "cache_read": 699357,
+      "cache_creation": 187371,
+      "cost_usd": 0.8789751999999997
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 18,
+      "output": 11702,
+      "cache_read": 181261,
+      "cache_creation": 39381,
+      "cost_usd": 0.4672692
+    }
+  ],
+  "permission_denials": []
+}
