@@ -61,7 +61,6 @@ struct Rules {
     locked: Vec<PathBuf>,
     /// Unreadable whatever `open` says.
     hidden: Vec<PathBuf>,
-    checkout: PathBuf,
 }
 
 fn real(path: impl AsRef<Path>) -> PathBuf {
@@ -146,25 +145,42 @@ fn live_secrets(checkout: &Path) -> Vec<PathBuf> {
     hidden
 }
 
+/// Make `dir`, a folder the branch writes and this run also reaches outside the sandbox. A link
+/// there, or on the way there below the checkout, may be the branch's and lead anywhere.
+fn own_dir(dir: &Path, checkout: &Path) -> Result<PathBuf, String> {
+    // A trailing slash would make the check follow the link.
+    let dir: PathBuf = dir.components().collect();
+    let planted = dir
+        .ancestors()
+        .take_while(|path| *path == dir || path.starts_with(checkout))
+        .find(|path| path.symlink_metadata().is_ok_and(|meta| !meta.is_dir()));
+    if let Some(path) = planted {
+        return Err(format!("{} is a link or a file: delete it", path.display()));
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    Ok(real(dir))
+}
+
 /// The branch's `CARGO_HOME`: kept beside the build directory, since a new one each run would
 /// build every dependency again. What could make a later run's cargo run something else goes.
-fn cargo_home(checkout: &Path, scratch: &Path) -> PathBuf {
+fn cargo_home(checkout: &Path, scratch: &Path) -> Result<PathBuf, String> {
     let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
     let kept = target
         .as_deref()
-        .filter(|dir| dir.is_absolute())
         .and_then(Path::parent)
+        // Inside the checkout it would leave the tree dirty.
+        .filter(|dir| dir.is_absolute() && !dir.starts_with(checkout))
         .map(|dir| dir.join("cargo-home"))
         .or_else(|| Some(agent_work(checkout.to_str()?)?.join("verify-cargo-home")));
-    let dir = kept
-        .filter(|dir| std::fs::create_dir_all(dir).is_ok())
-        .unwrap_or_else(|| scratch.join("cargo"));
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = match kept.map(|dir| own_dir(&dir, checkout)).transpose()? {
+        Some(dir) if dir.is_dir() => dir,
+        _ => own_dir(&scratch.join("cargo"), checkout)?,
+    };
     for name in ["config", "config.toml", "env"] {
         let _ = std::fs::remove_file(dir.join(name));
     }
     let _ = std::fs::remove_dir_all(dir.join("bin"));
-    real(dir)
+    Ok(dir)
 }
 
 struct Folders<'a> {
@@ -214,9 +230,7 @@ fn rules(
         folders.cargo.to_path_buf(),
     ];
     if let Some(target) = std::env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty()) {
-        let target = checkout.join(target);
-        let _ = std::fs::create_dir_all(&target);
-        writable.push(real(target));
+        writable.push(own_dir(&checkout.join(target), &checkout)?);
     }
     let mut locked = vec![checkout.join(".git")];
     locked.extend(git_dirs.iter().map(real));
@@ -239,7 +253,6 @@ fn rules(
         writable,
         locked,
         hidden,
-        checkout,
     })
 }
 
@@ -306,11 +319,12 @@ fn profile(rules: &Rules) -> String {
     if !rules.locked.is_empty() {
         text += &format!("(deny file-write*{})\n", subpaths(&rules.locked));
     }
-    // A checkout moved aside could be replaced by one with its own .git.
-    text += &format!(
-        "(deny file-write-unlink (literal {}))\n",
-        quoted(&rules.checkout)
-    );
+    // A writable folder moved or removed could come back as a link, which a later run would follow,
+    // or as a checkout with its own .git.
+    let roots = rules.writable.iter().fold(String::new(), |text, path| {
+        text + " (literal " + &quoted(path) + ")"
+    });
+    text += &format!("(deny file-write-unlink{roots})\n");
     text += "(deny network-outbound (remote unix-socket))
 (allow network-outbound (remote unix-socket (literal \"/private/var/run/mDNSResponder\")))
 ";
@@ -504,19 +518,20 @@ pub fn enter(
     }
     let tool = tool()?;
     let scratch = scratch_dir("chv")?;
-    let cargo = cargo_home(checkout, &scratch);
-    let folders = Folders {
-        scratch: &scratch,
-        cargo: &cargo,
+    let build = || -> Result<Vec<String>, String> {
+        for name in ["home", "tmp"] {
+            std::fs::create_dir(scratch.join(name)).map_err(|error| error.to_string())?;
+        }
+        let cargo = cargo_home(checkout, &scratch)?;
+        let folders = Folders {
+            scratch: &scratch,
+            cargo: &cargo,
+        };
+        let words = prefix(tool, &rules(checkout, git_dirs, live, &folders)?, &folders)?;
+        canaries(&words, &scratch)?;
+        Ok(words)
     };
-    let built = ["home", "tmp"]
-        .iter()
-        .try_for_each(|name| std::fs::create_dir(scratch.join(name)))
-        .map_err(|error| error.to_string())
-        .and_then(|()| rules(checkout, git_dirs, live, &folders))
-        .and_then(|rules| prefix(tool, &rules, &folders))
-        .and_then(|words| canaries(&words, &scratch).map(|()| words));
-    match built {
+    match build() {
         Ok(words) => {
             let name = if cfg!(target_os = "macos") {
                 "seatbelt"

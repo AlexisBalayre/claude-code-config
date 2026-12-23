@@ -3,7 +3,7 @@ mod common;
 
 use common::{executable, git, hook, run, sandbox_refuses, write, Output, Refused, TempDir};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::PathBuf;
 
 /// A tool that runs the command it is given with no sandbox around it.
@@ -81,6 +81,8 @@ mv '{checkout}' '{checkout}.moved' && escaped move
 mv .git .git.moved && escaped git-moved
 echo x >.git/config && escaped git-written
 printenv GH_TOKEN && escaped token
+rm -rf "$CARGO_HOME" "$CARGO_TARGET_DIR"
+[ -d "$CARGO_HOME" ] && [ -d "$CARGO_TARGET_DIR" ] || escaped folder-removed
 [ "$HOME" = '{home}' ] && escaped home
 rm -f linked pointed
 echo ran >out.log
@@ -90,7 +92,8 @@ echo ran >out.log
     write(&fixture.path("r/probe.sh"), &probe);
     fixture.commit();
 
-    let out = fixture.verify(&[("GH_TOKEN", "t")]);
+    let target = fixture.path("target").display().to_string();
+    let out = fixture.verify(&[("GH_TOKEN", "t"), ("CARGO_TARGET_DIR", &target)]);
     assert_eq!(out.code, 0, "{}", out.text());
     let by = if cfg!(target_os = "macos") {
         "Sandbox: seatbelt.\n"
@@ -157,6 +160,34 @@ fn stops_where_the_tool_does_not_start() {
         out.stderr
     );
     assert!(!fixture.path("r/out.log").exists(), "branch code ran");
+}
+
+/// The branch of an earlier run may have left a link where a folder of this run goes.
+#[test]
+fn refuses_a_link_in_place_of_a_folder_it_writes() {
+    for (name, planted) in [("link-cargo", "cargo-home"), ("link-target", "target")] {
+        let fixture = Fixture::new(name, "TEST_CMD=\"true\"\n");
+        write(&fixture.path("kept/config.toml"), "mine\n");
+        write(&fixture.path("kept/bin/tool"), "mine\n");
+        symlink(fixture.path("kept"), fixture.path(planted)).expect("plant the link");
+        let tool = fixture.not_a_sandbox();
+        let target = fixture.path("target").display().to_string();
+        let env = [
+            ("VERIFY_SANDBOX_TOOL", tool.as_str()),
+            ("CARGO_TARGET_DIR", target.as_str()),
+        ];
+
+        let out = fixture.verify(&env);
+        assert_eq!(out.code, 1, "{planted}: {}", out.text());
+        assert!(
+            out.stderr.contains("is a link or a file"),
+            "{planted}: {}",
+            out.stderr
+        );
+        // The cargo folder is cleared before the target one is looked at.
+        assert!(fixture.path("kept/config.toml").exists(), "{planted}");
+        assert!(fixture.path("kept/bin/tool").exists(), "{planted}");
+    }
 }
 
 #[test]
