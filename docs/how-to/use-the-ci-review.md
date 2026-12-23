@@ -88,7 +88,7 @@ Off by default. Set the key in `.claude/project.env` on your default branch:
 REVIEW_HOLD_READY_PUSHES="true"
 ```
 
-A push to a ready PR then starts no model review, before the first round too: the new head gets a pending `claude-review` status that says to comment `@claude review`. Opening a PR and marking it ready are reviewed as before, so a PR put back to draft is reviewed when it is marked ready again. A push that only rebases, or only fixes the minors of a clean round, still keeps its verdict, as does a head already reviewed for this PR; another PR's `success` on a shared commit turns `pending`. A small PR under `REVIEW_SMALL_PR_LINES` with no round keeps its `Not reviewed (small)` status. Two limits:
+A push to a ready PR then starts no model review, before the first round too: the new head gets a pending `claude-review` status that says to comment `@claude review`. Opening a PR and marking it ready are reviewed as before, so a PR put back to draft is reviewed when it is marked ready again. A push that only rebases, or only fixes the minors of a clean round, still keeps its verdict, as does a head whose `success` for this PR already stands (a reviewed head left `failure` is held); another PR's `success` on a shared commit turns `pending`. A small PR under `REVIEW_SMALL_PR_LINES` with no round keeps its `Not reviewed (small)` status. Two limits:
 
 - A push still cancels an `@claude review` run that is waiting, and nothing then reviews the new head until you post the comment again.
 - A push that lands while a review is starting can stop that run, and the new head is held: comment again.

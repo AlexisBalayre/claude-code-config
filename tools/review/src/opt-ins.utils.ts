@@ -43,7 +43,7 @@ export function dislikeLogins(profile: string): string[] {
 
 /**
  * Whether `REVIEW_HOLD_READY_PUSHES` holds a push to a ready PR for a comment:
- * only `true` does, and null is a value this reader cannot take.
+ * only `true` does, and null when the value cannot be read.
  */
 export function holdReadyPushes(profile: string): boolean | null {
   const value = setting(profile, "REVIEW_HOLD_READY_PUSHES");

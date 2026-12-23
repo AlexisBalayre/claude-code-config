@@ -54,6 +54,7 @@ function pullRequest() {
     join(dir, "gh"),
     `#!/bin/sh
 dir="${dir}"
+case "$*" in \${REFUSE_WRITES:-no-write}) cat > /dev/null; exit 1 ;; esac
 case "$*" in *issues/1/comments*--input*|*issues/comments/7*--input*) cat > "$dir/written"; exit ;; esac
 case "$*" in *--input*) cat > /dev/null ;; esac
 case "$*" in *--paginate*) ;; *) echo '{}'; exit ;; esac
@@ -199,6 +200,18 @@ describe("the score at the top of the summary comment", () => {
     expect(run.header[1]).toContain("not reviewed at this head");
     expect(run.body).not.toContain("safe to merge");
     expect(run.record.confidence_score).toBeNull();
+  });
+
+  it.each([
+    ["a fallback review without it", "*issues*--input*"],
+    ["nothing at all", "*--input*"],
+  ])("records no score when the summary comment is refused and the round posts %s", (_label, refused) => {
+    const pr = pullRequest();
+    pr.round(verdict({ confidence_score: 5, impact: "low" }));
+    pr.push();
+    const run = pr.round(verdict({ confidence_score: 4, impact: "high" }), { REFUSE_WRITES: refused });
+    // The count tells a written hand-off from a missing one, which would read null too.
+    expect(run.record).toMatchObject({ confidence_score: null, impact: null, comments_posted_actual: 0 });
   });
 
   it("holds the score to 3 once a partial pass finds a blocking finding, on later passes too", () => {
