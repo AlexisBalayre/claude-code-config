@@ -40,4 +40,5 @@ Per-area rules. Read the one for the area you are changing.
 - [explanation/security-model.md](explanation/security-model.md): trust boundaries, authn/authz, secrets, input validation (the `core:security-reviewer` spec)
 - [explanation/claude-code-practices.md](explanation/claude-code-practices.md): the Claude Code practices this setup is built on, each with its why and where it is applied
 - [adr/](adr/README.md) — how to record a decision, plus the template
+- [agents/](agents/issue-tracker.md): the issue tracker, triage labels and domain docs, as the engineering skills read them
 - [glossary.md](glossary.md) — shared vocabulary
