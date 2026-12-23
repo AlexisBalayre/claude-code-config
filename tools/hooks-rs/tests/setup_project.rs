@@ -579,16 +579,38 @@ fn a_set_up_repository_has_working_guards() {
         let out = run(&dir, &format!("{}/{bin}", dir.display()), args);
         assert_eq!(out.code, 0, "{args:?}: {}", out.stderr);
     }
-    git(&dir, &["switch", "-q", "main"]);
-    git(&dir, &["merge", "-q", "--ff-only", "set-up"]);
+
+    // pre-commit keeps local-only files out, pre-push wants a green verify run.
+    write(&dir, "docs/scratch/note.md", "local\n");
+    git(&dir, &["add", "-f", "docs/scratch/note.md"]);
     let commit = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
-    let commit = [
-        &commit[..],
-        &["commit", "--allow-empty", "-m", "on the trunk"],
-    ]
-    .concat();
+    let commit = [&commit[..], &["commit", "-m", "a note"]].concat();
     let out = run(&dir, "git", &commit);
-    assert_ne!(out.code, 0, "a commit on the trunk passed: {}", out.stderr);
+    let said = out.stdout + &out.stderr;
+    assert_ne!(out.code, 0, "{said}");
+    assert!(said.contains("which is local-only"), "{said}");
+
+    git(at, &["init", "-q", "--bare", "remote.git"]);
+    let out = run(&dir, "git", &["push", "../remote.git", "set-up"]);
+    let said = out.stdout + &out.stderr;
+    assert_ne!(out.code, 0, "{said}");
+    assert!(said.contains("no green verify run"), "{said}");
+
+    // A push to the trunk is refused before git runs.
+    let input = serde_json::json!({
+        "tool_name": "Bash",
+        "cwd": dir,
+        "tool_input": {"command": "git push origin main"},
+    });
+    let mut guard = isolated(&format!("{}/{bin}", dir.display()));
+    guard
+        .arg("git-safety")
+        .current_dir(&dir)
+        .env("CLAUDE_PROJECT_DIR", &dir);
+    let out = common::run(&mut guard, &input.to_string());
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    let refused = "never push directly to main";
+    assert!(out.stderr.contains(refused), "{}", out.stderr);
 }
 
 #[test]
