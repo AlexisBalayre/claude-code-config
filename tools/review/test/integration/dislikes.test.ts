@@ -89,7 +89,14 @@ function post({
   const reactors = Object.fromEntries(
     disliked.map(({ by = ["octo"], editor }, index) => [
       `node${index}`,
-      { editor: editor ? { login: editor } : null, reactions: { nodes: by.map((login) => ({ user: { login } })) } },
+      {
+        editor: editor ? { login: editor } : null,
+        body: "",
+        path: "a.ts",
+        url: "",
+        pullRequest: { state: "OPEN", closedAt: null },
+        reactions: { nodes: by.map((login) => ({ createdAt: "2026-01-01T00:00:00Z", user: { login } })) },
+      },
     ]),
   );
   writeFileSync(join(dir, "profile"), `${profile}\n`);
@@ -432,6 +439,7 @@ describe("a listed login's 👎", { timeout: 30_000 }, () => {
     expect(run.status).toBe(0);
     expect(run.verdict).toBe("1 important finding(s)");
     expect(run.inline).toHaveLength(1);
+    expect(run.summary).not.toContain("👎 rulings were read from the newest 3000 review comments");
   });
 });
 

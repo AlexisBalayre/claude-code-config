@@ -90,8 +90,9 @@ jq -c "$2" "$dir/listed"
     },
   });
   const calls = readFileSync(join(dir, "gh.log"), "utf8").split("\n").filter(Boolean);
-  const sent = (pattern: RegExp): string[] =>
-    calls.filter((call) => pattern.test(call)).map((call) => JSON.parse(call.slice(call.indexOf("--input - ") + 10)).body);
+  const payloads = (pattern: RegExp): { body: string; commit_id?: string }[] =>
+    calls.filter((call) => pattern.test(call)).map((call) => JSON.parse(call.slice(call.indexOf("--input - ") + 10)));
+  const sent = (pattern: RegExp): string[] => payloads(pattern).map(({ body }) => body);
   return {
     status: result.status,
     head,
@@ -100,6 +101,7 @@ jq -c "$2" "$dir/listed"
     created: sent(/--method POST repos\/owner\/repo\/issues\/1\/comments /),
     edited: sent(/--method PATCH repos\/owner\/repo\/issues\/comments\/7 /),
     reviews: sent(/--method POST repos\/owner\/repo\/pulls\/1\/reviews /),
+    reviewCommits: payloads(/--method POST repos\/owner\/repo\/pulls\/1\/reviews /).map(({ commit_id }) => commit_id),
   };
 }
 
@@ -217,6 +219,17 @@ describe("the review's one summary comment", () => {
     expect(run.calls.join("\n")).toContain('"description":"1 important finding(s)"');
   });
 
+  // With no `commit_id` GitHub takes the newest commit, which a push during the run makes another.
+  it("posts the batch of inline comments on the reviewed commit", () => {
+    const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks")])) });
+    expect(run.reviewCommits).toEqual([run.head]);
+  });
+
+  it("names no commit on a review when the run has no sha", () => {
+    const run = post({ REVIEW_COMMIT_SHA: "", REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks")])) });
+    expect(run.reviewCommits).toEqual([undefined]);
+  });
+
   it("lists a finding whose inline comment GitHub refused both ways", () => {
     const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks")])) }, [], "pulls/1/(reviews|comments)");
     expect(run.created[0]).toContain("with no line in this diff to anchor to");
@@ -244,6 +257,8 @@ describe("the review's one summary comment", () => {
     expect(run.reviews).toHaveLength(1);
     expect(run.reviews[0].startsWith("## Claude code review\n")).toBe(true);
     expect(run.reviews[0]).toContain("No issues found.");
+    // `ready-check` reads this review's commit as the round's reviewed head.
+    expect(run.reviewCommits).toEqual([run.head]);
     expect(run.status).toBe(0);
   });
 

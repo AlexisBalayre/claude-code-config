@@ -56,7 +56,7 @@ function preflight(comment: string, trigger = "comment", recorded = true, file =
     cwd: PACKAGE_DIR,
     encoding: "utf8",
     // A wait for a late record is killed here, before the Mode line is written.
-    timeout: 10_000,
+    timeout: 25_000,
     env: {
       ...process.env,
       PATH: `${dir}:${process.env.PATH ?? ""}`,

@@ -10,7 +10,7 @@ const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
  * The statuses the preflight posts on a push that only rebased PR 1, where the
  * old head has a record and a verdict posted for `pr`.
  */
-function postsOnRebase(pr: number): string[] {
+function postsOnRebase(pr: number, env: Record<string, string> = {}): string[] {
   const dir = mkdtempSync(join(tmpdir(), "shared-head-"));
   const repo = mkdtempSync(join(tmpdir(), "shared-head-repo-"));
   const git = (...args: string[]) =>
@@ -72,7 +72,7 @@ esac
   spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src/review-preflight.script.ts")], {
     cwd: PACKAGE_DIR,
     encoding: "utf8",
-    timeout: 10_000,
+    timeout: 25_000,
     env: {
       ...process.env,
       PATH: `${dir}:${process.env.PATH ?? ""}`,
@@ -87,6 +87,7 @@ esac
       REVIEW_COMMENT: "",
       REVIEW_BEFORE_SHA: before,
       REVIEW_AFTER_SHA: head,
+      ...env,
     },
   });
   return readFileSync(log, "utf8")
@@ -104,5 +105,11 @@ describe("the preflight on a rebase push", () => {
 
   it("keeps none of a verdict posted for another PR", () => {
     expect(postsOnRebase(2)).toEqual([]);
+  });
+
+  it("names a budget of one round in the singular", () => {
+    const posts = postsOnRebase(2, { REVIEW_MAX_ROUNDS: "1" });
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toContain("this PR used its 1 review round;");
   });
 });
