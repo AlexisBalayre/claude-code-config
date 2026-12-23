@@ -1,0 +1,132 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-23T18:50:17.498Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51410791609",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51410791609",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4813ebd5be8894f1c5d46d23db009ea9ea2b6978",
+  "source": "pr",
+  "pr_number": 563,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs-only content in practice (CLAUDE.md and docs/); quality is the one area gated in, and a full round needs at least one reviewer."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "docs/agents/triage-labels.md",
+      "line": "15",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "leftover-template-text",
+      "description": "The closing line 'Edit the \"Label in our tracker\" column to match whatever vocabulary you actually use.' is leftover template text; the mapping is settled (identity), so drop it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/agents/domain.md",
+      "line": "21",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "false-example-reference",
+      "description": "The example 'Contradicts ADR-0007 (event-sourced orders)' reads as a real cross-reference, but docs/adr/ holds only 0001-0005 and no such decision; use a placeholder. Lines 9 and 15 also name /domain-modeling as a bare slash command, though docs/adr/README.md says it is the plugin's skill 'when installed'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/agents/domain.md",
+      "line": "14",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "prose-accuracy",
+      "description": "'synonyms the glossary explicitly avoids' describes a format docs/glossary.md does not have (it is still a placeholder with no avoid column); drop 'explicitly avoids'.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/agents/issue-tracker.md",
+      "line": "14-16, 29-35, 41-50",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Altitude / YAGNI",
+      "description": "The file carries inactive upstream boilerplate (the Wayfinding section with wayfinder:* labels this repo lacks, the full 'when set to yes' PR-triage commands while the flag is 'no', and the italic template note); trim unless the skills need them verbatim.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/README.md",
+      "line": "43",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs-placement",
+      "description": "The new docs/agents/ bullet sits under 'Reference and explanation' though it is skill configuration, and the folder table at the top of docs/README.md has no agents/ row.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "Could not verify the PR body's claim that the four missing triage labels exist on the repository: gh api is denied and gh issue view does not list repo labels."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.23617580000000005,
+  "duration_ms": 38610,
+  "num_turns": 7,
+  "tokens": {
+    "input": 6,
+    "output": 2917,
+    "cache_read": 105387,
+    "cache_creation": 32225,
+    "total": 140535
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 18,
+      "output": 5332,
+      "cache_read": 201098,
+      "cache_creation": 45749,
+      "cost_usd": 0.23617580000000005
+    }
+  ],
+  "permission_denials": []
+}
