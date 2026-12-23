@@ -348,6 +348,21 @@ fn the_checked_in_prices_cover_the_current_models() {
 }
 
 #[test]
+fn the_checked_in_prices_charge_opus_5_6_fast_mode() {
+    let session = Session::new("s", "main", "topic");
+    // A different count for each rate, so no two rates can trade places unnoticed.
+    let mut fast = usage([1_000_000, 2_000_000, 3_000_000, 4_000_000, 5_000_000]);
+    fast["speed"] = json!("fast");
+    let record = session.answer("1", "2026-12-01", "claude-opus-5-6", fast);
+    let out = retro("shipped-fast", &[("a.jsonl", &[record])], None);
+
+    assert_eq!(
+        table(&out, "month")[1],
+        "2026-12\tother\tclaude-opus-5-6\t1\t1000000\t5000000\t2000000\t3000000\t4000000\t277.60\t1.60\t0"
+    );
+}
+
+#[test]
 fn a_link_before_any_branch_claims_no_entry() {
     let session = Session::new("s", "main", "");
     let records = [
