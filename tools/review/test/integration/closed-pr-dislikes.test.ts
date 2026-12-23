@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -23,11 +23,36 @@ interface Comment {
   author?: string;
 }
 
+/** A finding as a run record of the PR holds it. */
+const finding = (area = "quality", tag = "important", description = "The name misleads.") => ({
+  file: "a.ts",
+  description,
+  area,
+  tag,
+});
+
+/** A checkout whose metrics branch holds one record of PR 10 per list of findings. */
+function workspace(records: object[][]): string {
+  const repo = mkdtempSync(join(tmpdir(), "metrics-"));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, env, stdio: "pipe" });
+  git("init", "-q");
+  mkdirSync(join(repo, "records"));
+  records.forEach((findings, run) =>
+    writeFileSync(join(repo, `records/${run}.json`), JSON.stringify({ pr_number: 10, findings }, null, 2)),
+  );
+  git("add", "-A");
+  git("commit", "-q", "--allow-empty", "-m", "c");
+  git("update-ref", "refs/remotes/origin/ci/review-metrics", "HEAD");
+  return repo;
+}
+
 /**
  * Runs the script with `gh` stubbed: `profile` is the default branch's project.env, null when it
  * has none, and `stored` the comment ids already recorded. Calls are logged as `<arguments>`, a
  * PUT's body goes to `puts`, and calls matching `refuse` fail with `refusal`. With `lost`, a
- * PUT is committed and then fails.
+ * PUT is committed and then fails. `records` are PR 10's on the metrics branch.
  */
 function record({
   comments = [] as Comment[],
@@ -37,6 +62,7 @@ function record({
   refusal = "gh: Server Error (HTTP 500)",
   refusals = 99,
   lost = false,
+  records = [] as object[][],
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "closed-pr-dislikes-"));
   const listed = comments.map(({ by = ["octo"], body = BODY, author = "github-actions[bot]" }, index) => ({
@@ -106,6 +132,7 @@ esac
         ...process.env,
         PATH: `${dir}:${process.env.PATH ?? ""}`,
         GITHUB_REPOSITORY: "owner/repo",
+        GITHUB_WORKSPACE: workspace(records),
         REFUSE: refuse,
         REFUSAL: refusal,
         REFUSALS: String(refusals),
@@ -120,7 +147,7 @@ esac
     const { branch, content } = JSON.parse(line);
     return { branch, record: dislikeRecordSchema.parse(JSON.parse(Buffer.from(content, "base64").toString("utf8"))) };
   });
-  return { status: result.status, calls, puts, queries: lines("queries") };
+  return { status: result.status, stdout: result.stdout, calls, puts, queries: lines("queries") };
 }
 
 describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
@@ -171,6 +198,27 @@ describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
     const run = record({ comments: [comment] });
     expect(run.status).toBe(0);
     expect(run.puts).toEqual([]);
+  });
+
+  it.each<[string, object[][]]>([
+    ["the important finding the comment marks", [[finding()]]],
+    ["that finding, held by an earlier round's record only", [[finding()], []]],
+    ["the important finding, not a nit worded the same", [[finding("perf", "nit"), finding()]]],
+  ])("takes the area from %s", (_case, records) => {
+    const run = record({ comments: [{}], records });
+    expect(run.puts[0]!.record.area).toBe("quality");
+    expect(run.stdout).not.toContain("::warning::");
+  });
+
+  it.each<[string, object[][]]>([
+    ["no record of the PR", []],
+    ["no finding worded as the comment's", [[finding("quality", "important", "Another defect.")]]],
+    ["records that disagree", [[finding()], [finding("perf")]]],
+  ])("records no area, and warns, with %s", (_case, records) => {
+    const run = record({ comments: [{}], records });
+    expect(run.status).toBe(0);
+    expect(run.puts[0]!.record.area).toBeNull();
+    expect(run.stdout).toContain("::warning::no reviewer area for comment 1");
   });
 
   it("leaves a file already there as it is", () => {

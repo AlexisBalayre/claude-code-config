@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { listedLogins, MAX_COMMENTS, newestMarked, ruledAmong } from "./dislikes.utils";
-import { dislikeRecordSchema } from "./review-metrics.schemas";
+import { z } from "zod";
+import { findingId, listedLogins, MAX_COMMENTS, newestMarked, ruledAmong } from "./dislikes.utils";
+import { storedRecords } from "./prior-records.utils";
+import { dislikeRecordSchema, reviewerAreaSchema, type ReviewerArea } from "./review-metrics.schemas";
 
 /**
  * Records the 👎 a login in `REVIEW_DISLIKE_LOGINS` left on a finding of a closed or merged PR,
@@ -12,6 +14,36 @@ import { dislikeRecordSchema } from "./review-metrics.schemas";
 const BRANCH = "ci/review-metrics";
 const TEXT_CAP = 2000;
 const PUT_ATTEMPTS = 5;
+
+// Only an important is posted: a nit can share its file and description.
+const postedSchema = z.object({
+  file: z.string().nullable(),
+  description: z.string(),
+  area: reviewerAreaSchema,
+  tag: z.literal("important"),
+});
+
+const warn = (message: string) => process.stdout.write(`::warning::${message}\n`);
+
+/** The script runs from a copy of the tooling: the metrics branch is in the workspace's clone. */
+function git(...args: string[]): string {
+  const maxBuffer = 256 * 1024 * 1024;
+  return execFileSync("git", args, { cwd: process.env.GITHUB_WORKSPACE, encoding: "utf8", maxBuffer, stdio: "pipe" });
+}
+
+/** The one area the PR's run records give the finding a comment marks; null without one. */
+function areaOf(prNumber: number, id: string): ReviewerArea | null {
+  const areas = new Set(
+    storedRecords(String(prNumber), git, warn).flatMap(({ record }) =>
+      (Array.isArray(record.findings) ? record.findings : []).flatMap((finding: unknown) => {
+        const { data } = postedSchema.safeParse(finding);
+        return data && findingId(data.file, data.description) === id ? [data.area] : [];
+      }),
+    ),
+  );
+  const [area] = areas;
+  return areas.size === 1 ? area! : null;
+}
 
 function gh(args: string[], input?: string): string {
   const maxBuffer = 256 * 1024 * 1024;
@@ -63,13 +95,15 @@ function main(repository: string): void {
     return;
   }
   const { marked, truncated } = newestMarked(repository, gh);
-  if (truncated) process.stdout.write(`::warning::only the newest ${MAX_COMMENTS} review comments were read\n`);
+  if (truncated) warn(`only the newest ${MAX_COMMENTS} review comments were read`);
   let recorded = 0;
   for (const { comment, node, by } of ruledAmong(marked, listed, gh)) {
     const { state, closedAt } = node.pullRequest;
     if (state === "OPEN") continue;
     const endpoint = `repos/${repository}/contents/dislikes/${comment.comment_id}.json`;
     if (persisted(endpoint)) continue;
+    const area = areaOf(comment.pr_number, comment.id);
+    if (area === null) warn(`no reviewer area for comment ${comment.comment_id}`);
     const record = dislikeRecordSchema.parse({
       schema_version: 1,
       timestamp: new Date().toISOString(),
@@ -81,6 +115,7 @@ function main(repository: string): void {
       comment_url: node.url,
       file: node.path,
       finding_id: comment.id,
+      area,
       fingerprint: comment.fp,
       text: node.body.split("\n").slice(1).join("\n").trim().slice(0, TEXT_CAP),
       disliked_by: by,

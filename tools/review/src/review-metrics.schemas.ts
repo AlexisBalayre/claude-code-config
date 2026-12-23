@@ -260,6 +260,8 @@ export const dislikeRecordSchema = z.object({
   comment_url: z.string(),
   file: z.string(),
   finding_id: z.string(),
+  // The reviewer that raised it, from the PR's run records; null when they name none.
+  area: reviewerAreaSchema.nullable(),
   fingerprint: z.string().nullable(),
   // The comment as posted, marker line aside, cut to 2000 characters. Untrusted: it quotes the PR.
   text: z.string(),
