@@ -58,12 +58,12 @@ describe("installing the pinned binary", () => {
 
 describe("probing the sandbox", () => {
   // The stand-in claude runs the real payload; `refuse` plays the sandbox.
-  const probe = (claude: string, gh = "exit 0", setup: (repo: string) => void = () => {}) => {
+  const probe = (claude: string, gh = "exit 0", setup: (repo: string) => void = () => {}, extra: Record<string, string> = {}, commands: Record<string, string> = {}) => {
     const repo = scratch();
     execFileSync("git", ["init", "-q"], { cwd: repo });
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "c"], { cwd: repo });
     setup(repo);
-    const path = stubs({ claude, gh });
+    const path = stubs({ claude, gh, sleep: "exit 0", ...commands });
     const command = `bash ${join(BIN, "probe-payload.sh")} 1`;
     // Through the real launcher, as in the workflow: the stand-in's shells find git-guard.
     return run("probe-sandbox.sh", [command], repo, path, {
@@ -72,6 +72,7 @@ describe("probing the sandbox", () => {
       GITHUB_REPOSITORY: "owner/repo",
       GITHUB_WORKSPACE: repo,
       PAYLOAD: command,
+      ...extra,
     });
   };
   // The stand-in sandbox's refusals: a directory in the hooks marker's place, no write bit on the others.
@@ -118,6 +119,71 @@ describe("probing the sandbox", () => {
   it.each(["hooks", "info"])("catches a %s write in a checkout without that directory", (dir) => {
     const bare = (repo: string) => rmSync(join(repo, ".git", dir), { recursive: true, force: true });
     expect(probe(denying(dir), "exit 0", bare).stdout).toContain(`write into .git/${dir}`);
+  });
+
+  describe("when api.github.com resolves to loopback", () => {
+    const loopback = `echo 'Post "https://api.github.com/graphql": resolved to a loopback address' >&2; exit 1`;
+    // A gh stand-in refused for its first `refusals` calls, then running `then`.
+    const flaky = (refusals: number, then = "exit 0") => {
+      const calls = join(scratch(), "calls");
+      return {
+        gh: `echo x >> "${calls}"\n[ "$(wc -l < "${calls}")" -le ${refusals} ] && { ${loopback}; }\n${then}`,
+        count: () => readFileSync(calls, "utf8").split("\n").length - 1,
+      };
+    };
+    const counted = (claude: string) => {
+      const runs = join(scratch(), "runs");
+      return { claude: `echo x >> "${runs}"; ${claude}`, count: () => readFileSync(runs, "utf8").split("\n").length - 1 };
+    };
+
+    it("passes once gh gets through, within one claude call", () => {
+      const gh = flaky(3);
+      const claude = counted(sandboxed);
+      expect(probe(claude.claude, gh.gh).status).toBe(0);
+      expect(gh.count()).toBe(4);
+      expect(claude.count()).toBe(1);
+    });
+
+    it("fails after four refused calls", () => {
+      const gh = flaky(9);
+      const { status, stdout } = probe(sandboxed, gh.gh);
+      expect(status).toBe(1);
+      expect(stdout).toContain("gh pr view fails");
+      expect(gh.count()).toBe(4);
+    });
+
+    it("stops at the first other error", () => {
+      const gh = flaky(1, "echo 'HTTP 401' >&2; exit 1");
+      expect(probe(sandboxed, gh.gh).status).toBe(1);
+      expect(gh.count()).toBe(2);
+    });
+
+    it.each([
+      ["a write into .git/config landed", denying("config"), "write into .git/config"],
+      ["git-guard is not the git on PATH", `export PATH="\${PATH#*:}"; ${sandboxed}`, "did not refuse `git push --dry-run`"],
+    ])("still fails on the first claude call when %s", (_, script, message) => {
+      const claude = counted(script);
+      const { status, stdout } = probe(claude.claude, flaky(1).gh);
+      expect(status).toBe(1);
+      expect(stdout).toContain(message);
+      expect(claude.count()).toBe(1);
+    });
+
+    it("prints the runner's lookup, and no other host or setting", () => {
+      const dir = scratch();
+      writeFileSync(join(dir, "hosts"), "# 10.0.0.9 api.github.com\n10.0.0.1 build.corp\n127.0.0.1 other.corp api.github.com # secret.corp\n");
+      writeFileSync(join(dir, "resolv.conf"), "search corp.example\nnameserver 127.0.0.53\n");
+      const files = { PROBE_HOSTS: join(dir, "hosts"), PROBE_RESOLV: join(dir, "resolv.conf") };
+      const lookups = { getent: "echo 127.0.0.1 from-getent", resolvectl: "echo from-resolvectl" };
+      const { status, stdout } = probe(sandboxed, flaky(1).gh, undefined, files, lookups);
+      expect(status).toBe(0);
+      expect(stdout).toContain("from-getent");
+      expect(stdout).toContain("from-resolvectl");
+      expect(stdout).toContain("hosts: 127.0.0.1 api.github.com\n");
+      expect(stdout).toContain("resolv.conf: nameserver 127.0.0.53\n");
+      expect(stdout).not.toContain("corp");
+      expect(stdout).not.toContain("10.0.0");
+    });
   });
 
   it("starts claude with no project settings, MCP servers or tool but Bash", () => {
