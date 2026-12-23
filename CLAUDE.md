@@ -6,3 +6,17 @@
 - MCP results do not fire rules. Before your first edit in an area, Read one existing file there with the Read tool; the "read 2-3 similar files" rule already asks for this.
 - The `Stop` hook runs the formatter and the lint on the dirty source files of the session's checkout or worktree, except in a worker session. Typecheck and tests run in `.claude/bin/claude-hooks verify`.
 - `/simplify` applies the Altitude audit's cuts.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub issues of this repository, through `gh`; external PRs are not triaged. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single context: `docs/glossary.md` and `docs/adr/`. See `docs/agents/domain.md`.
