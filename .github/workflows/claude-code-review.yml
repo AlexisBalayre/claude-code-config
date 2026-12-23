@@ -3,7 +3,7 @@
 # a structured record, and a poster script renders that record to the PR (the
 # model itself has no write channel, and runs in a job with read scopes only).
 # Each run's record is appended to the `ci/review-metrics` orphan branch for the
-# `tooling` skill's retro mode to mine.
+# `review-retro` skill to mine.
 #
 # Setup for your repo (App install, secret, metrics branch): the commands live
 # once, under "The CI review pipeline" in README.md.
