@@ -175,7 +175,7 @@ Mark a PR that removes or renames a file adopters copy with `!` and say what to 
 gh workflow run template-release.yml --ref main -f version=template-v1.3.0
 ```
 
-It pushes the tag and nothing else: no GitHub release or notes, so `releases/latest` stays on the `claude-hooks` binary. It refuses a run from another branch, a version that is not `template-vX.Y.Z` or whose tag exists, a trunk whose `claude-hooks next-version` still has a binary to release, and a crate that changed since the last `vX.Y.Z` tag. Run `release.yml` first in those two cases.
+The tag is one commit on top of the trunk's, holding the files of `skeleton/` in place of this repository's own docs, so a copy receives blank ones. It pushes the tag and nothing else: no GitHub release or notes, so `releases/latest` stays on the `claude-hooks` binary. It refuses a run from another branch, a version that is not `template-vX.Y.Z` or whose tag exists, a trunk whose `claude-hooks next-version` still has a binary to release, and a crate that changed since the last `vX.Y.Z` tag. Run `release.yml` first in those two cases.
 
 ### Plugin releases
 

@@ -1,12 +1,12 @@
-# Project
+# claude-code-config
 
-<!-- TODO(adapt): replace the heading with the project name and write 1-2 sentences on what it is, its stack, and its shape (single package, monorepo, services). Run /core:adapt-to-project to fill every TODO(adapt) in this repo. -->
+A Claude Code configuration, shipped two ways: a marketplace of plugins (`plugins/`: skills, agents, hooks) and template files a copy takes (workflows, `tools/`, `setup.sh`, settings, docs). One repository, two programs: `claude-hooks`, the Rust binary behind the hooks and the lead and worker sessions (`tools/hooks-rs/`), and the CI review's TypeScript scripts (`tools/review/`).
 
 Instructions for AI coding agents, whatever the tool. Tool-specific layers build on this file: Claude Code adds `CLAUDE.md` and `.claude/`, Cursor adds `.cursor/`.
 
 ## Role
 
-<!-- TODO(adapt): the expertise to bring, e.g. "Expert Python / FastAPI engineer working in a strict-convention service". -->
+Engineer of agent tooling: Rust on the standard library, TypeScript, GitHub Actions and the Claude Code plugin format. What runs here guards other sessions and other repositories, so treat every input a worker or a PR can write as hostile.
 
 **Core rule:** Before creating or modifying code, read 2-3 similar files in the same directory and match their patterns exactly.
 
@@ -31,8 +31,6 @@ Hooks and `.claude/settings.json` are the mechanical layer under all five. Chang
 | Core | any source file | `docs/conventions/core.md` |
 | Testing | test files and test directories | `docs/conventions/testing.md` |
 
-<!-- TODO(adapt): add one row per area with its own rules (e.g. API, database, frontend), each with a matching docs/conventions/<area>.md and .claude/rules/<area>-conventions.md. -->
-
 `docs/README.md` (Diátaxis-structured) covers anything outside these areas; shared vocabulary lives in `docs/glossary.md`: a skill that reads or writes a `GLOSSARY.md` uses that file.
 
 ## Layout
@@ -56,11 +54,20 @@ Build the smallest thing that works; the obligation lives in `docs/conventions/c
 
 ## Key commands
 
-Lint, typecheck, test and install commands live in `.claude/project.env` (`LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD`, `INSTALL_CMD`).
+Lint, typecheck, test and install commands live in `.claude/project.env` (`LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD`, `INSTALL_CMD`). They are empty here: `verify` picks the checks from the paths a branch changes.
 
-<!-- TODO(adapt): list the commands an agent needs beyond those (dev server, integration tests, codegen, migrations) and any gotcha (services that must be up, env files). -->
+| Area | Commands |
+| --- | --- |
+| `tools/hooks-rs` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, each from that directory or with `--manifest-path` |
+| `tools/review` | `pnpm --dir tools/review typecheck`, `pnpm --dir tools/review test` |
 
-- **Before a push:** commit, then run `.claude/bin/claude-hooks verify`. It runs lint, typecheck and tests on the committed tree and stamps it green; the pre-push hook (`claude-hooks pre-push`) refuses a tree without that stamp.
+- **Before a push:** commit, then run `.claude/bin/claude-hooks verify`. It runs those checks on the committed tree and stamps it green; the pre-push hook (`claude-hooks pre-push`) refuses a tree without that stamp.
 - **Heavy commands** (a whole-repo typecheck or test run outside verify): `.claude/bin/claude-hooks gate-lock <cmd>`, so parallel worktrees take turns instead of starving each other; `GATE_SLOTS` in `.claude/project.env` sets how many run at once (default 1).
-- **Formatting and lint:** run the lint command before handing work back. (Claude Code only: don't run it manually; its `Stop` hook formats and lints the files you touched. A worker session's hook does neither, so a worker runs both itself.)
-- **After cloning:** `bash setup.sh` installs the git hooks.
+- **Formatting and lint:** run the lint command before handing work back. (Claude Code only: don't run it manually; its `Stop` hook formats and lints the files you touched. A worker session's hook does neither, so a worker runs both itself. With the commands empty, run `rustfmt --edition 2021` on the Rust files you changed.)
+- **After cloning:** `bash setup.sh` installs the git hooks and the binary. Rerun it when a `source-check` warning says the binary and `tools/hooks-rs` differ.
+
+## Gotchas
+
+- A change under `plugins/<name>/`, its `docs/` aside, must raise that plugin's `version`; a new skill or agent also goes in `.claude-plugin/shipped.txt` (`claude-hooks check-plugins`).
+- No added line may hold an em or en dash (`claude-hooks check-dashes`).
+- `AGENTS.md`, the conventions, the architecture, the security model and the glossary have a twin under `skeleton/`, which template releases ship in their place. Edit the twin only to change what a copy receives.
