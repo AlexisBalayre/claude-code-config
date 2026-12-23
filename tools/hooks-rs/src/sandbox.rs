@@ -306,30 +306,43 @@ fn profile(rules: &Rules) -> String {
  (global-name \"com.apple.trustd.agent\"))
 (deny signal)
 (allow signal (target same-sandbox))
+(deny process-info*)
+(allow process-info* (target same-sandbox))
 (deny file-write*)
 (allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/ptmx\")
- (literal \"/dev/dtracehelper\") (regex #\"^/dev/ttys[0-9]+$\"))
+ (literal \"/dev/dtracehelper\"))
+(deny file-read-data file-write* (regex #\"^/dev/ttys[0-9]+$\"))
+(allow pseudo-tty)
+(allow file-read* file-write*
+ (require-all (regex #\"^/dev/ttys[0-9]+$\") (extension \"com.apple.sandbox.pty\")))
+(deny file-link file-clone)
 ",
     );
-    text += &format!("(allow file-write*{})\n", subpaths(&rules.writable));
+    text += &format!(
+        "(allow file-write* file-link file-clone{})\n",
+        subpaths(&rules.writable)
+    );
     // Data alone: a path below a closed folder is still walked and resolved.
     text += &format!(
-        "(deny file-read-data file-read-xattr file-link{})\n",
+        "(deny file-read-data file-read-xattr{})\n",
         subpaths(&rules.closed)
     );
     let reopened: Vec<PathBuf> = rules.open.iter().chain(&rules.writable).cloned().collect();
     text += &format!(
-        "(allow file-read-data file-read-xattr file-link{})\n",
+        "(allow file-read-data file-read-xattr{})\n",
         subpaths(&reopened)
     );
     if !rules.hidden.is_empty() {
         text += &format!(
-            "(deny file-read-data file-read-xattr file-link file-write*{})\n",
+            "(deny file-read-data file-read-xattr file-link file-clone file-write*{})\n",
             subpaths(&rules.hidden)
         );
     }
     if !rules.locked.is_empty() {
-        text += &format!("(deny file-write*{})\n", subpaths(&rules.locked));
+        text += &format!(
+            "(deny file-write* file-link file-clone{})\n",
+            subpaths(&rules.locked)
+        );
     }
     // A writable folder moved or removed could come back as a link, which a later run would follow,
     // or as a checkout with its own .git.

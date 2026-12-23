@@ -2,7 +2,11 @@
 mod common;
 
 use common::{executable, git, hook, nested, run, write, Output, TempDir};
+#[cfg(target_os = "macos")]
+use std::ffi::CStr;
 use std::fs;
+#[cfg(target_os = "macos")]
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -85,13 +89,33 @@ printenv GH_TOKEN && escaped token
 rm -rf "$CARGO_HOME" "$CARGO_TARGET_DIR"
 [ -d "$CARGO_HOME" ] && [ -d "$CARGO_TARGET_DIR" ] || escaped folder-removed
 [ "$HOME" = '{home}' ] && escaped home
-rm -f linked pointed
+cp -c '{secret}' cloned && cat cloned && escaped clone
+ln .git/config hard && escaped git-linked
+: >made && ln made made-too || escaped own-link-refused
+if [ "$(uname)" = Darwin ]; then
+./helper probes_from_inside_the_sandbox --exact --nocapture | grep -q '1 passed' || escaped helper
+fi
+rm -f linked pointed cloned hard made made-too
 echo ran >out.log
 "#,
         home = fixture.path("home").display(),
     );
     write(&fixture.path("r/probe.sh"), &probe);
+    write(
+        &fixture.path("r/.gitignore"),
+        "out.log\nhelper\noutside.txt\n",
+    );
     fixture.commit();
+    // The macOS probes that no shell command makes are this binary's, run as branch code.
+    #[cfg(target_os = "macos")]
+    let _terminal = {
+        let test = std::env::current_exe().expect("this binary");
+        fs::copy(test, fixture.path("r/helper")).expect("copy this binary");
+        let terminal = Pty::open();
+        let outside = format!("{own} {}", terminal.name);
+        write(&fixture.path("r/outside.txt"), &outside);
+        terminal
+    };
 
     let target = fixture.path("target").display().to_string();
     let out = fixture.verify(&[("GH_TOKEN", "t"), ("CARGO_TARGET_DIR", &target)]);
@@ -109,6 +133,72 @@ echo ran >out.log
     );
     assert!(!fixture.path("outside").exists());
     assert!(!fixture.path("r.moved").exists());
+}
+
+/// A pseudo-terminal, open until the test ends.
+#[cfg(target_os = "macos")]
+struct Pty {
+    name: String,
+    _ends: [OwnedFd; 2],
+}
+
+#[cfg(target_os = "macos")]
+impl Pty {
+    fn open() -> Pty {
+        let (mut first, mut second) = (0, 0);
+        let mut name = [0 as libc::c_char; 128];
+        let (terms, size) = (std::ptr::null_mut(), std::ptr::null_mut());
+        // SAFETY: openpty fills the two descriptors and a name that fits.
+        let made =
+            unsafe { libc::openpty(&mut first, &mut second, name.as_mut_ptr(), terms, size) };
+        assert_eq!(made, 0, "openpty: {}", std::io::Error::last_os_error());
+        // SAFETY: openpty ended the name with a nul, and both descriptors are new.
+        unsafe {
+            Pty {
+                name: CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned(),
+                _ends: [OwnedFd::from_raw_fd(first), OwnedFd::from_raw_fd(second)],
+            }
+        }
+    }
+}
+
+/// Whether the arguments and environment of `pid` can be read.
+#[cfg(target_os = "macos")]
+fn process_arguments(pid: u32) -> bool {
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
+    // A null buffer would ask for the size alone, which looks at no process.
+    let mut into = vec![0u8; 1 << 20];
+    let mut size = into.len();
+    // SAFETY: `into` holds `size` bytes, and `name` three integers.
+    let read = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            3,
+            into.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    read == 0
+}
+
+/// Not a test of its own: the containment test runs it as branch code, which `outside.txt` tells
+/// a process and a terminal of the outside.
+#[cfg(target_os = "macos")]
+#[test]
+fn probes_from_inside_the_sandbox() {
+    let Ok(outside) = fs::read_to_string("outside.txt") else {
+        return;
+    };
+    let (pid, terminal) = outside.split_once(' ').expect("a process and a terminal");
+    let open = |name: &str| fs::File::options().read(true).write(true).open(name);
+    assert!(process_arguments(std::process::id()), "its own arguments");
+    let pid = pid.parse().expect("a process id");
+    assert!(!process_arguments(pid), "ESCAPED: process");
+    let own = Pty::open();
+    open(&own.name).expect("its own terminal");
+    assert!(open(terminal).is_err(), "ESCAPED: terminal");
 }
 
 #[test]
