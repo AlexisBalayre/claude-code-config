@@ -1,0 +1,145 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-23T22:44:13.102Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51455454087",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51455454087",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6727be10ceb17c288a05497a48191b40e8aa2273",
+  "source": "pr",
+  "pr_number": 567,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Mixed diff floor; a small const change plus a new shipped skill, with the depth lens over 12 files."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff floor; the diff loosens the shipping guard and publishes a new skill."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The plugin check source and its test changed."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A new ADR, a new skill and several docs changed."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/engineering/skills/obsidian-vault/SKILL.md",
+      "line": "25",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "backlink-pattern-misses-link-forms",
+      "description": "The Backlinks pattern matches only links whose target is the bare, regex-safe, same-case title followed directly by `]]`, `|` or `#`. Valid wikilinks in other forms are silently missed, so the agent reports an incomplete backlink list, or none, as complete.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "3",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-skill-count",
+      "description": "The headline still says \"11 skills\" (README.md:3, a line the diff leaves untouched). With `engineering/skills/obsidian-vault` added, `git show HEAD:.claude-plugin/shipped.txt` lists 12 `*/skills/*` entries: core 5, engineering 2, guards 2, review 3. The PR updates the engineering row in the table (line 148, 1 to 2) but not this total. Change it to \"12 skills\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/move-to-the-plugins.md",
+      "line": "67",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "obsidian-vault-env-setup-undocumented",
+      "description": "The new row tells an adopter to delete `.claude/skills/obsidian-vault/` in favour of `engineering:obsidian-vault`. The old copy told users to put `OBSIDIAN_VAULT` in `.env` and source it before use; the new skill only reads the environment variable and never mentions `.env`. A user who follows the row and starts Claude Code without exporting the variable is asked for the path each time. This fails safe (it asks, it does not write to a wrong place), but the row or the plugin README could say to set `OBSIDIAN_VAULT` in the shell or in the settings `env` block.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "20",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-installed-binary-refuses-skill",
+      "description": "`verify` runs `check-agent-config` with the installed binary (`current_exe`, tools/hooks-rs/src/verify.rs), and `check_plugins::problems` scans the whole head tree, not the diff. Once this merges, a contributor to this repository whose `.claude/bin/claude-hooks` predates the change gets a red `verify` on every branch that contains it, with `obsidian-vault must never ship in a plugin`, until they reinstall the binary. The PR body shows the trunk's binary refusing the skill but gives no reinstall step; one line under Merge danger would cover it. CI is unaffected because it builds the binary from the checked-out tree, and the `source-check` hook exists to warn about a stale binary.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7342662999999998,
+  "duration_ms": 139088,
+  "num_turns": 15,
+  "tokens": {
+    "input": 8,
+    "output": 12707,
+    "cache_read": 155737,
+    "cache_creation": 67157,
+    "total": 235609
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 30,
+      "output": 21634,
+      "cache_read": 389506,
+      "cache_creation": 168742,
+      "cost_usd": 0.7779411
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 24,
+      "output": 10102,
+      "cache_read": 223921,
+      "cache_creation": 141881,
+      "cost_usd": 0.9563252
+    }
+  ],
+  "permission_denials": []
+}
