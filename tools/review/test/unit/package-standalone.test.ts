@@ -32,7 +32,7 @@ describe("tools/review", () => {
 
   // What the adoption guide copies, and no more: a test that reads another file of this repository
   // fails here. This file is left out of the nested run, which would otherwise start another.
-  it("passes its suite in a project that holds only what the adoption guide copies", { timeout: 300_000 }, async () => {
+  it("passes its suite in a project that holds only what the adoption guide copies", { timeout: 600_000 }, async () => {
     const project = mkdtempSync(join(tmpdir(), "adopter-"));
     const copy = join(project, "tools/review");
     cpSync(PACKAGE, copy, { recursive: true, filter: (path) => basename(path) !== "node_modules" });

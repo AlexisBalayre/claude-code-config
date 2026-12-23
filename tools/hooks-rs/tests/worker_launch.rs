@@ -1599,6 +1599,8 @@ fn the_check_is_skipped_only_where_it_cannot_judge() {
         ("sign-glob", "WORKER_ALLOWED_READS=\"~/.ssh/*\"\n"),
         ("sign-rel", "WORKER_ALLOWED_READS=\"keys/k\"\n"),
         ("sign-git", "WORKER_EXCLUDED_COMMANDS=\"g*\"\n"),
+        // Split on spaces, so the last entry is a lone `*`.
+        ("sign-env-push", "WORKER_EXCLUDED_COMMANDS=\"git push *\"\n"),
     ] {
         let fixture = Fixture::new(test);
         ssh_signing(&fixture, ".ssh");
@@ -1720,6 +1722,13 @@ fn only_an_excluded_command_that_may_commit_turns_the_check_off() {
     ssh_signing(&fixture, ".ssh");
     fixture.project_env("WORKER_EXCLUDED_COMMANDS=\"gitleaks:* git\"\n");
     refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
+
+    let template = "repo/.claude/worker/worker-settings.json";
+    let excluded = json!({"excludedCommands": ["git clone *", "git ls-remote:*"]});
+    let fixture = signing_with_settings("sign-t-clone", template, excluded);
+    refused_unsigned(&fixture, &["w5-1"], &[".ssh/k"]);
+    let excluded = json!({"excludedCommands": ["*"]});
+    launched_with_settings("sign-t-star", template, excluded, false);
 
     if sandbox_refuses(Refused::ClaudeSettings) {
         return;

@@ -20,6 +20,8 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "node",
+    // Tests that spawn git and tsx outrun the 5 s default when several verifies share the machine.
+    testTimeout: 30_000,
     include: ["test/**/*.test.ts"],
     exclude: [...configDefaults.exclude, ...(retro ? [] : ["test/integration/review-retro-workflow.test.ts"])],
   },

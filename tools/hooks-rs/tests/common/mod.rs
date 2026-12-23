@@ -595,6 +595,51 @@ pub fn head_state(state: &str, description: &str, resolved: &[bool]) -> serde_js
     }}})
 }
 
+/// The bot's summary comment, as GitHub lists it, for a round posted `at` on `oid`.
+pub fn summary(round: u64, at: &str, oid: &str) -> serde_json::Value {
+    serde_json::json!({
+        "author": {"__typename": "Bot", "login": "github-actions"},
+        "editor": {"login": "github-actions"},
+        "body": format!(
+            "<!-- claude-review-summary -->\n<!-- review-round:{{\"sha\":\"{oid}\",\"round\":{round},\"at\":\"{at}\"}} -->\n## Claude code review"
+        ),
+    })
+}
+
+/// The bot's resolved inline comment on finding `id`, with a 👎 from each of `by`.
+pub fn thread(id: &str, by: &[&str]) -> serde_json::Value {
+    let reactions: Vec<_> = by
+        .iter()
+        .map(|login| serde_json::json!({"user": {"login": login}}))
+        .collect();
+    let fp = "3".repeat(32);
+    serde_json::json!({"isResolved": true, "comments": {"nodes": [{
+        "author": {"__typename": "Bot", "login": "github-actions"},
+        "editor": null,
+        "body": format!("<!-- review-finding:{{\"id\":\"{id}\",\"fp\":\"{fp}\"}} -->\n**important**"),
+        "reactions": {"nodes": reactions},
+    }]}})
+}
+
+/// Give a `head_state` reply the inline `threads` and a summary comment on `head` that counts
+/// `ids` on `sha`.
+pub fn count_findings(
+    state: &mut serde_json::Value,
+    head: &str,
+    sha: &str,
+    ids: &[&str],
+    threads: &[serde_json::Value],
+) {
+    let mut comment = summary(1, "2026-10-29T10:00:00Z", head);
+    // Later than `ready_pr`'s review round, which reads as one that fell back.
+    let record = serde_json::json!({"sha": sha, "ids": ids, "at": "2026-10-29T10:00:01Z"});
+    let body = comment["body"].as_str().expect("a body");
+    comment["body"] = format!("{body}\n<!-- review-counted:{record} -->").into();
+    let pull = &mut state["data"]["repository"]["pullRequest"];
+    pull["comments"] = serde_json::json!({"nodes": [comment]});
+    pull["reviewThreads"] = serde_json::json!({"totalCount": threads.len(), "nodes": threads});
+}
+
 /// Give a `head_state` reply the check runs of `rollup`, every one of them listed.
 pub fn with_checks(mut state: serde_json::Value, rollup: serde_json::Value) -> serde_json::Value {
     let total = rollup.as_array().map_or(0, Vec::len);

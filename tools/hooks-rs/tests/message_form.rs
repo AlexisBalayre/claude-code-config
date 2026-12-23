@@ -100,6 +100,17 @@ fn a_withdrawal_removes_the_senders_own_request_and_no_other() {
     assert!(!file(&own).exists());
     // Already closed: a repeated message passes.
     assert_eq!(withdraw(&own), "allow");
+
+    // A record that does not parse names no worker, so no one may remove it.
+    write(&file(&own), "not json\n");
+    assert_eq!(withdraw(&own), "deny");
+    assert!(file(&own).is_file());
+
+    // Ids are taken in order: the sender's own is removed before another's denies the message.
+    write(&file(&own), "{\"worker\": \"w-1\"}\n");
+    assert_eq!(withdraw(&format!("{own} id={other}")), "deny");
+    assert!(!file(&own).exists());
+    assert!(file(&other).is_file());
 }
 
 #[test]
