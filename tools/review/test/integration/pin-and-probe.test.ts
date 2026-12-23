@@ -153,6 +153,9 @@ describe("probing the sandbox", () => {
       expect(stdout).toContain("gh pr view fails");
       expect(gh.count()).toBe(4);
       expect(readFileSync(waits, "utf8")).toBe("15\n30\n45\n");
+      // The default lookup stubs print nothing.
+      expect(stdout).toMatch(/ getent: no address\n/);
+      expect(stdout).toMatch(/ resolvectl: no address\n/);
     });
 
     it("gives the Bash tool longer than its waits", () => {
