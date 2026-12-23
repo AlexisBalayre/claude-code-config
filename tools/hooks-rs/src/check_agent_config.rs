@@ -52,7 +52,7 @@ fn names_in(dir: &str, suffix: &str) -> Vec<String> {
 
 /// Whether the frontmatter lists a path: a `- ` item between an opening `---` on line 1 and the
 /// closing one.
-fn lists_paths(doc: &str) -> bool {
+pub fn lists_paths(doc: &str) -> bool {
     let mut lines = doc.lines();
     lines.next() == Some("---")
         && lines
