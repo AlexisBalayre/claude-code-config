@@ -33,6 +33,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
           # Through env, never inline in the script: a branch name is PR text.
           BASE_FROM: ${{ github.event.changes.base.ref.from }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -42,13 +43,14 @@ jobs:
             echo "::error::a fork PR's token cannot set the claude-review status; its old verdict stays until its next full review"
             exit 1
           fi
-          # A verdict written after the retarget stands. The run is created when
+          # A verdict this PR posted after the retarget stands; its link names
+          # the PR, as another PR can share the commit. The run is created when
           # the edit lands, before it queues; statuses carry whole seconds, so
           # one from the retarget's own second counts as older.
           RETARGETED_AT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .created_at)
           export RETARGETED_AT
           existing=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/statuses?per_page=100" \
-            --jq '[.[] | select(.context == "claude-review" and .created_at > env.RETARGETED_AT)][0].state // empty')
+            --jq '[.[] | select(.context == "claude-review" and .created_at > env.RETARGETED_AT and ((.target_url // "") | endswith("?pr=" + env.PR)))][0].state // empty')
           if [ -n "$existing" ]; then
             echo "::notice::the head has a claude-review status since the retarget ($existing); leaving it"
             exit 0
@@ -58,4 +60,4 @@ jobs:
           ref=$(printf '%s' "$BASE_FROM" | LC_ALL=C tr -c '[:print:]' '?')
           ref=${ref:0:40}
           gh api --method POST "repos/${GITHUB_REPOSITORY}/statuses/${SHA}" -f state=pending -f context=claude-review \
-            -f description="base changed from ${ref}; comment @claude review full" -f target_url="$RUN_URL" > /dev/null
+            -f description="base changed from ${ref}; comment @claude review full" -f target_url="${RUN_URL}?pr=${PR}" > /dev/null

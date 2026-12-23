@@ -7,6 +7,8 @@ const absent = (workflow: string) => !existsSync(new URL(`../../.github/workflow
 const optional = [
   ["review-retro.yml", "test/integration/review-retro-workflow.test.ts"],
   ["claude-review-dislikes.yml", "test/integration/closed-pr-dislikes.test.ts"],
+  ["pr-state-labels.yml", "test/integration/pr-state-labels-workflow.test.ts"],
+  ["claude-review-base-change.yml", "test/integration/base-change-workflow.test.ts"],
 ];
 
 // Self-contained (no shared factory): this package rides along in repos that

@@ -115,6 +115,27 @@ describe("the preflight on a rebase push", () => {
   });
 });
 
+describe("the preflight on a head this PR already reviewed", () => {
+  const again = (headState: string, headPr: number | null) => preflight({ reviewed: "head", headState, headPr });
+
+  it.each(["success", "failure"])("marks the head pending when its %s was posted for another PR", (state) => {
+    const { skip, posts } = again(state, 2);
+    expect(skip).toBe(true);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toContain("state=pending");
+    expect(posts[0]).toContain("another PR's verdict; comment @claude review");
+    expect(posts[0]).toContain("?pr=1");
+  });
+
+  it.each([
+    ["a success posted for this PR", "success", 1],
+    ["a status whose link names no PR", "success", null],
+    ["another PR's pending status", "pending", 2],
+  ] as const)("leaves %s alone", (_name, headState, headPr) => {
+    expect(again(headState, headPr)).toMatchObject({ skip: true, posts: [] });
+  });
+});
+
 describe("the preflight on a push past the budget", () => {
   const overBudget = (headState: string, headPr: number) =>
     preflight({ trigger: "synchronize", reviewed: "completed", headState, headPr, env: { REVIEW_MAX_ROUNDS: "1" } });

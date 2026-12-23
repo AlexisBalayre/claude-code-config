@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { type HeadReview, keepVerdict, minorOnlyPush, minorRanges, parseHeadReview } from "./kept-verdict.utils";
+import { keepVerdict, minorOnlyPush, minorRanges } from "./kept-verdict.utils";
 import { holdReadyPushes, smallPrLines } from "./opt-ins.utils";
 import {
   decideMode,
@@ -18,7 +18,15 @@ import {
   workflowPath,
 } from "./preflight.utils";
 import { METRICS_REF, storedRecords } from "./prior-records.utils";
-import { isRebaseOnly, ownReviewState, replayOnTrunk, verdictLink } from "./rebase-only.utils";
+import {
+  type HeadReview,
+  headStatus,
+  isRebaseOnly,
+  namesAnotherPr,
+  ownReviewState,
+  replayOnTrunk,
+  verdictLink,
+} from "./rebase-only.utils";
 
 /**
  * Deterministic review preflight. Asserts the working
@@ -80,24 +88,18 @@ function headRefOid(prNumber: string): string {
 }
 
 // The combined status lists each context once, at its latest state.
-function headReview(sha: string): HeadReview | null {
-  const line = gh(
-    "api",
-    `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status?per_page=100`,
-    "--jq",
-    '.statuses[] | select(.context == "claude-review") | .state + "\\t" + (.description // "")',
-  );
-  return parseHeadReview(line);
+function combinedStatus(sha: string): unknown {
+  const status = gh("api", `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status?per_page=100`);
+  return JSON.parse(status || "null");
 }
 
-function headReviewState(sha: string): string | null {
-  return headReview(sha)?.state ?? null;
+function headReview(sha: string): HeadReview | null {
+  return headStatus(combinedStatus(sha));
 }
 
 /** The head's state if it was posted for this PR: a commit two PRs share carries one status. */
 function ownHeadState(prNumber: string, sha: string): string | null {
-  const status = gh("api", `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status?per_page=100`);
-  return ownReviewState(JSON.parse(status || "null"), prNumber);
+  return ownReviewState(combinedStatus(sha), prNumber);
 }
 
 /** A `claude-review` status that leaves the head unreviewed, and says why. */
@@ -121,7 +123,7 @@ function postPending(prNumber: string, sha: string, description: string): void {
 /**
  * Leaves a PR under `REVIEW_SMALL_PR_LINES` unreviewed, with a pending status
  * that only `ready-check` accepts, and only with the key set. A head that holds
- * a verdict keeps it, and any doubt reviews.
+ * a verdict posted for this PR keeps it, and any doubt reviews.
  */
 function skipSmallPr(prNumber: string, headSha: string, mergeBase: string): boolean {
   const defaultBranch = process.env.REVIEW_DEFAULT_BRANCH;
@@ -134,7 +136,7 @@ function skipSmallPr(prNumber: string, headSha: string, mergeBase: string): bool
       numstatZ: diff("--numstat"),
     });
     if (lines === null) return false;
-    const state = headReviewState(headSha);
+    const state = ownHeadState(prNumber, headSha);
     if (state === "success" || state === "failure") return false;
     postPending(prNumber, headSha, `Not reviewed (small): ${lines} changed lines`);
     process.stdout.write(`::notice::${lines} changed lines, under REVIEW_SMALL_PR_LINES; no model review of ${headSha}\n`);
@@ -142,6 +144,20 @@ function skipSmallPr(prNumber: string, headSha: string, mergeBase: string): bool
   } catch {
     warn("could not size the PR against REVIEW_SMALL_PR_LINES; reviewing it");
     return false;
+  }
+}
+
+/**
+ * On a head this PR already reviewed, another PR's verdict may have replaced
+ * its own: mark the head pending, so that verdict does not stand for this PR.
+ */
+function dropForeignVerdict(prNumber: string, sha: string): void {
+  try {
+    const review = headReview(sha);
+    if (review === null || review.state === "pending" || !namesAnotherPr(review.link, prNumber)) return;
+    postPending(prNumber, sha, "Not reviewed: the head's status was another PR's verdict; comment @claude review");
+  } catch {
+    warn("could not replace another PR's claude-review verdict on the head");
   }
 }
 
@@ -303,6 +319,7 @@ function main(): void {
 
   if (decision.kind === "skip-duplicate") {
     process.stdout.write(`::notice::head ${headSha} already reviewed (${decision.priorPath}); nothing new to review\n`);
+    dropForeignVerdict(prNumber, headSha);
     out("skip", "true");
     return;
   }

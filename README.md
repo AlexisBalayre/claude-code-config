@@ -232,7 +232,7 @@ asks for a depth or areas. The validator runs on Sonnet at medium effort, raised
 
 A quick or area-restricted review is partial: the next review diffs from the last complete one,
 so what it skipped is covered then; comment `@claude review` for a complete pass now. A partial
-pass never sets the `claude-review` status, whatever its outcome. The Claude
+pass gives no verdict on `claude-review`: at most it leaves a pending status. The Claude
 GitHub App reacts 👀 to any `@claude` mention on its own, and the review adds its verdict as a
 reaction when it ends: 🚀 (no important findings), 👍 (no important findings from a partial review),
 👎 (important findings posted), or 😕

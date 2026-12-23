@@ -149,6 +149,42 @@ fn gh_lines_follow_an_open_prs_heading() {
     assert!(call.starts_with(want), "gh was called with {call:?}");
 }
 
+/// The `--jq` program the hook hands `gh`, run by `jq` on what `gh pr list` would answer.
+#[test]
+fn the_pr_line_reads_no_review_status_posted_for_another_pr() {
+    let fixture = Fixture::new("gh-jq");
+    run(&mut fixture.hook_with_gh(""), "{}");
+    let call = std::fs::read_to_string(fixture.root.join("gh.log")).expect("the gh call");
+    let (_, program) = call.split_once("--jq ").expect("a --jq program");
+    let pr = |number: u64, link: serde_json::Value| {
+        json!({"number": number, "headRefName": "feature/x", "headRefOid": "abc1234def",
+               "statusCheckRollup": [{"context": "claude-review", "state": "SUCCESS", "targetUrl": link}]})
+    };
+    let prs = json!([
+        pr(1, json!("u?pr=1")),
+        pr(2, json!("u?pr=1")),
+        pr(1, json!("u?pr=11")),
+        pr(1, json!(null)),
+    ]);
+    let listed = fixture.root.join("prs.json");
+    std::fs::write(&listed, prs.to_string()).expect("write the PR list");
+    let mut jq = Command::new("jq");
+    jq.args(["-r", program.trim_end()]).arg(&listed);
+    let out = run(&mut jq, "");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let states: Vec<_> = out
+        .stdout
+        .lines()
+        .filter_map(|line| line.rsplit_once("review: ").map(|(_, state)| state))
+        .collect();
+    assert_eq!(
+        states,
+        ["SUCCESS", "none", "none", "none"],
+        "{}",
+        out.stdout
+    );
+}
+
 #[test]
 fn gh_printing_nothing_leaves_out_the_open_prs_heading() {
     let fixture = Fixture::new("gh-empty");

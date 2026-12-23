@@ -23,6 +23,14 @@ describe("a PR under REVIEW_SMALL_PR_LINES", { timeout: 90_000 }, () => {
     expect(run.posts[0]).toContain("target_url=https://github.com/o/r/actions/runs/1?pr=1");
   });
 
+  it.each(["success", "failure"])("gets that status over a %s posted for another PR", (headState) => {
+    const run = preflight({ headState, headPr: 2 });
+    expect(run.skip).toBe(true);
+    expect(run.posts).toHaveLength(1);
+    expect(run.posts[0]).toContain("description=Not reviewed (small): 2 changed lines ");
+    expect(run.posts[0]).toContain("?pr=1");
+  });
+
   it("counts no line of any lockfile name, at the root or nested", () => {
     const stems = "yarn bun deno Cargo poetry uv pdm pixi Pipfile Gemfile composer mix Podfile pubspec flake";
     const names = ["package-lock.json", "pnpm-lock.yaml", "go.sum", ...stems.split(" ").map((stem) => `${stem}.lock`)];
