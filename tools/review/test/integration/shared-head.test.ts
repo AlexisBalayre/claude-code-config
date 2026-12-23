@@ -134,6 +134,28 @@ describe("the preflight on a head this PR already reviewed", () => {
   ] as const)("leaves %s alone", (_name, headState, headPr) => {
     expect(again(headState, headPr)).toMatchObject({ skip: true, posts: [] });
   });
+
+  it("skips and posts nothing when the head's status cannot be read", () => {
+    expect(preflight({ reviewed: "head", statusBody: "not json" })).toMatchObject({ skip: true, posts: [] });
+  });
+
+  it("carries no verdict over it when a rebase push is replayed", () => {
+    const { skip, posts } = preflight({ trigger: "synchronize", push: "rebase", reviewed: "head", headState: "failure", headPr: 2 });
+    expect(skip).toBe(true);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toContain("state=pending");
+    expect(posts[0]).toContain("another PR's verdict");
+  });
+});
+
+describe("the preflight on a rebase push to a head another PR posted on", () => {
+  it("carries this PR's verdict when it has not reviewed the head", () => {
+    const { skip, posts } = preflight({ trigger: "synchronize", push: "rebase", headState: "failure", headPr: 2 });
+    expect(skip).toBe(true);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toContain("state=success");
+    expect(posts[0]).toContain("?pr=1");
+  });
 });
 
 describe("the preflight on a push past the budget", () => {

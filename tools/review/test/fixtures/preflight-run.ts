@@ -27,6 +27,8 @@ export interface Run {
   headState?: string;
   /** The PR the head's status was posted for; null for a status whose link names none. */
   headPr?: number | null;
+  /** What gh answers for the head's status, in place of the one built from `headState`. */
+  statusBody?: string;
   /** Origin has no `ci/review-metrics` yet. */
   noMetrics?: boolean;
   /**
@@ -38,7 +40,7 @@ export interface Run {
 }
 
 /** What the preflight does with PR 1: whether it skips, and the statuses it posts. */
-export function preflight({ trigger = "opened", main = {}, base, change, reviewed, headState, headPr = 1, noMetrics, push, env }: Run) {
+export function preflight({ trigger = "opened", main = {}, base, change, reviewed, headState, headPr = 1, statusBody, noMetrics, push, env }: Run) {
   const dir = mkdtempSync(join(tmpdir(), "preflight-"));
   const work = join(dir, "work");
   const git = (...args: string[]) => {
@@ -124,7 +126,7 @@ case "$*" in
   *baseRefName*) echo '{"baseRefName":"${baseRef}"}' ;;
   *commits/${before || "none"}/status"?per_page=100") echo '${JSON.stringify({ statuses: [verdict] })}' ;;
   # One full page: the default 30 statuses could leave claude-review out.
-  *commits/${head}/status"?per_page=100") echo '${JSON.stringify(headStatus)}' ;;
+  *commits/${head}/status"?per_page=100") echo '${statusBody ?? JSON.stringify(headStatus)}' ;;
 esac
 `,
   );

@@ -188,10 +188,17 @@ function priorRecords(prNumber: string): PriorRecord[] {
  * and skip the paid round. The description names the old head and ends with its
  * count text (`keptDescription`): the state labels and ready-check parse the
  * importants count after the last `; `, and the run link marks the copy. Every
- * other case, including any failure along the way, returns false and reviews as usual.
+ * other case, including any failure along the way, returns false and reviews as
+ * usual. So does a head with a record of this PR: its own round may sit there,
+ * hidden under another PR's status.
  */
-function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string): boolean {
-  return carry(headSha, (before) => isRebaseOnly({ cwd: process.env.GITHUB_WORKSPACE, baseRef, before, head: headSha, mergeBase }));
+function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string, records: PriorRecord[]): boolean {
+  return carry(
+    headSha,
+    (before) =>
+      !records.some((record) => record.commit_sha === headSha) &&
+      isRebaseOnly({ cwd: process.env.GITHUB_WORKSPACE, baseRef, before, head: headSha, mergeBase }),
+  );
 }
 
 /**
@@ -268,18 +275,18 @@ function main(): void {
   out("merge_base", mergeBase);
   out("base_ref", baseRef);
 
-  if (trigger === "synchronize" && carryOverVerdict(headSha, baseRef, mergeBase)) {
-    process.stdout.write(`::notice::${headSha} is the previous head's patch rebased; its claude-review verdict was copied\n`);
-    out("skip", "true");
-    return;
-  }
-
   // The checkout's refs date from the start of the run; refresh so a record the
   // previous run persisted minutes ago is visible. Absence tolerated: no ref
   // means no prior record, which resolves to a full review, never a halt.
   const fetched = gitOk(...GH_CREDENTIAL, "fetch", "origin", "ci/review-metrics");
   if (!fetched) warn("could not fetch ci/review-metrics; resolving mode as full");
   const records = priorRecords(prNumber);
+
+  if (trigger === "synchronize" && carryOverVerdict(headSha, baseRef, mergeBase, records)) {
+    process.stdout.write(`::notice::${headSha} is the previous head's patch rebased; its claude-review verdict was copied\n`);
+    out("skip", "true");
+    return;
+  }
 
   if (trigger === "synchronize" && carryMinorOnlyVerdict(headSha, records)) {
     process.stdout.write(`::notice::${headSha} changes only the lines of the previous head's minors; its claude-review verdict was kept\n`);
