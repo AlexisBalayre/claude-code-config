@@ -1,0 +1,173 @@
+{
+  "schema_version": 15,
+  "timestamp": "2026-12-23T14:06:19.045Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51350677408",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51350677408",
+  "actor": "AlexisBalayre",
+  "commit_sha": "87f22296b89d901060c7f4e5c75dee521726dfef",
+  "source": "pr",
+  "pr_number": 539,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "mixed diff floor; new write path and a refactor of the poster's rulings()"
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "mixed diff floor; new workflow with a contents:write token"
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "new integration tests and testable source"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "docs, prose and conventions touched"
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "code added on a full review, under 1,000 lines"
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "full review with ticket #526 read"
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/record-dislikes.script.ts",
+      "line": "66",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-truncation-warning",
+      "description": "No test fails if the `::warning::only the newest 3000 review comments were read` notice is removed: closed-pr-dislikes.test.ts never feeds a full 100-comment page, so the recorder's truncation path is unpinned (only the poster's is, in dislikes.test.ts).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "227",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-parse-marked-dedup",
+      "description": "The comment_id dedup inside parseMarked has no test for the new script: a comment listed twice (two pages, or a page shifting) reverting it would only skew the `recorded` count, since `persisted` still blocks a second write.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/record-dislikes.script.ts",
+      "line": "52",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unguarded-persisted-probe",
+      "description": "In append()'s catch, persisted(endpoint) is unguarded: a non-404 failure of that GET (5xx, secondary rate limit) escapes, skipping the remaining PUT attempts and hiding the original PUT error; the next weekly run recovers, so nothing is lost.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-metrics.schemas.ts",
+      "line": "261",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untrusted-file-field",
+      "description": "Only `text` is documented as untrusted (schema comment and security-model row), but `file` comes from node.path, a path the PR author chooses and can hold newlines or prompt-like wording; a future reader of dislikes/ should be told to treat `file` as untrusted too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "315-316",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-dedup-map",
+      "description": "rulings() rebuilds the same `new Map(...).values()` dedup that parseMarked already performs; the second pass is needed for overlap between the two listings but the expression now exists twice and could be one helper.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "qa",
+      "description": "qa tagged the missing truncation-warning test `important` on a `feat` PR; the orchestrator downgraded it to `nit` (Test adequacy gaps are important only on a `fix` PR) and spawned no validator since no important remained. Its cited line (420) was a diff offset; the real line is 66."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.8286071,
+  "duration_ms": 146960,
+  "num_turns": 15,
+  "tokens": {
+    "input": 14,
+    "output": 10290,
+    "cache_read": 327228,
+    "cache_creation": 51219,
+    "total": 388751
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 44,
+      "output": 19957,
+      "cache_read": 552386,
+      "cache_creation": 187364,
+      "cost_usd": 0.8001350999999999
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 44,
+      "output": 21132,
+      "cache_read": 666805,
+      "cache_creation": 94459,
+      "cost_usd": 1.028472
+    }
+  ],
+  "permission_denials": []
+}
