@@ -147,6 +147,10 @@ describe("the reads that decide", () => {
       "a read after a quoted argument failed",
       [{ command: `git log --grep 'a long quoted pattern'; ${TITLE_AND_BODY}`, failed: true }],
     ],
+    ["an escaped quote opens no string", [{ command: `${TITLE_AND_BODY} -q .a\\'; git log --grep \\'x` }]],
+    ["a `#` inside a word starts no comment", [{ command: `${TITLE_AND_BODY} -q .a#b; git rev-parse HEAD` }]],
+    ["a `&` hides it", [{ command: `${TITLE_AND_BODY} & wait` }]],
+    ["the read runs in the background", [{ command: `${TITLE_AND_BODY} &` }]],
   ])("is no verdict when %s", (_name, calls) => {
     expect(reason(calls)).toBe(REASON);
   });
@@ -169,12 +173,28 @@ describe("the reads that decide", () => {
     ["a double-quoted filter holds `|`", [{ command: `${TITLE_AND_BODY} -q ".title | .body"` }]],
     ["only a search for the command failed", [{ command: 'grep -rn "gh pr view" src', failed: true }]],
     ["the success carries no `is_error`", [{ command: TITLE_AND_BODY, unflagged: true }]],
+    ["a `&` belongs to a redirect", [{ command: `${TITLE_AND_BODY} 2>&1` }]],
+    ["both streams are redirected", [{ command: `${TITLE_AND_BODY} &> pr.json` }]],
   ])("keeps the verdict when %s", (_name, calls) => {
     expect(reason(calls)).toBeNull();
   });
 
   it("keeps the verdict without a log", () => {
     expect(noVerdictReason(reviewSummarySchema.parse(summary), "success", "/nonexistent")).toBeNull();
+  });
+
+  it.each(["{}", '"x"', "not json"])("keeps the verdict when the log holds %s", (content) => {
+    const path = join(mkdtempSync(join(tmpdir(), "execution-")), "execution.json");
+    writeFileSync(path, content);
+    expect(noVerdictReason(reviewSummarySchema.parse(summary), "success", path)).toBeNull();
+  });
+
+  it("does not warn for a step that failed", () => {
+    const { stdout } = runScript("post-review.script.ts", [], {
+      REVIEW_EXECUTION_FILE: "/nonexistent",
+      REVIEW_STEP_OUTCOME: "failure",
+    });
+    expect(stdout).not.toContain("no readable execution log");
   });
 
   it("warns that the read is unchecked without a log", () => {

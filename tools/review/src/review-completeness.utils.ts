@@ -97,8 +97,8 @@ function commandParts(command: string): { part: string; proven: boolean }[] {
   const masked = flat
     .replace(INERT, (text) => (text.startsWith("#") ? " " : "_").repeat(text.length))
     .replace(/[\s;]+$/, "");
-  // `&&`, `||` and `|` carry the command over the newlines after them.
-  const separators = [...masked.matchAll(/(&&|\|\||\|)\s*|[;\n]/g)];
+  // `&&`, `||`, `|` and `&` take the newlines after them. A `&` beside `<`, `>` or `|` redirects or pipes.
+  const separators = [...masked.matchAll(/(&&|\|\||\||(?<![<>|])&(?!>))\s*|[;\n]/g)];
   const starts = [0, ...separators.map((separator) => separator.index + separator[0].length)];
   return starts.map((start, i) => ({
     part: flat.slice(start, separators[i]?.index),
