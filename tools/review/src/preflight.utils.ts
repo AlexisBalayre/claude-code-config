@@ -108,6 +108,20 @@ export function budgetDecision(
 }
 
 /**
+ * What a push gets. With `REVIEW_HOLD_READY_PUSHES` set it buys no round: only a
+ * `success` stands for a review, as a `failure` says to re-run, not how to ask.
+ */
+export function pushDecision(
+  records: PriorRecord[],
+  budget: number,
+  headState: string | null,
+  hold: boolean,
+): "review" | "hold" | "keep" | "held" {
+  if (!hold) return budgetDecision(records, budget, headState);
+  return headState === "success" ? "keep" : "held";
+}
+
+/**
  * The newest non-errored, complete record, or null when the PR has never had
  * one. A partial review is never the prior: an incremental round diffed from
  * its head would leave the areas it skipped unreviewed on everything before it.

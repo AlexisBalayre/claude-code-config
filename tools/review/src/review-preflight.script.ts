@@ -1,9 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { type HeadReview, keepVerdict, minorOnlyPush, minorRanges, parseHeadReview } from "./kept-verdict.utils";
-import { smallPrLines } from "./opt-ins.utils";
+import { holdReadyPushes, smallPrLines } from "./opt-ins.utils";
 import {
-  budgetDecision,
   decideMode,
   diffType,
   generatedPathsRegex,
@@ -13,6 +12,7 @@ import {
   parseReviewRequest,
   porcelainPaths,
   positiveInt,
+  pushDecision,
   reviewableChanges,
   skippedLine,
   workflowPath,
@@ -137,6 +137,16 @@ function skipSmallPr(prNumber: string, headSha: string, mergeBase: string): bool
     warn("could not size the PR against REVIEW_SMALL_PR_LINES; reviewing it");
     return false;
   }
+}
+
+/** `REVIEW_HOLD_READY_PUSHES` on the default branch; any doubt reviews. */
+function holdSet(): boolean {
+  const defaultBranch = process.env.REVIEW_DEFAULT_BRANCH;
+  const profile = `refs/remotes/origin/${defaultBranch}:.claude/project.env`;
+  if (!defaultBranch || !gitOk("cat-file", "-e", profile)) return false;
+  const hold = holdReadyPushes(git("show", profile));
+  if (hold === null) warn("cannot read the value of REVIEW_HOLD_READY_PUSHES; reviewing the push");
+  return hold === true;
 }
 
 function priorRecords(prNumber: string): PriorRecord[] {
@@ -292,12 +302,19 @@ function main(): void {
   }
   // After the duplicate skip, so a ready_for_review on a head already reviewed
   // keeps its verdict instead of turning pending. A comment is a person asking
-  // on purpose, so only a push is held to the budget; `pending` keeps the
-  // required check from passing an unreviewed head.
+  // on purpose, so only a push is held, by the budget or by the opt-in;
+  // `pending` keeps the required check from passing an unreviewed head.
   const budget = positiveInt(process.env.REVIEW_MAX_ROUNDS, 5);
-  const spend = trigger === "comment" ? "review" : budgetDecision(records, budget, headReviewState(headSha));
+  const hold = trigger === "synchronize" && holdSet();
+  const spend = trigger === "comment" ? "review" : pushDecision(records, budget, headReviewState(headSha), hold);
   if (spend === "keep") {
     process.stdout.write(`::notice::head ${headSha} already carries a review verdict; keeping it\n`);
+    out("skip", "true");
+    return;
+  }
+  if (spend === "held") {
+    postPending(prNumber, headSha, "Not reviewed: held after a push; comment @claude review to run it");
+    process.stdout.write(`::notice::REVIEW_HOLD_READY_PUSHES holds ${headSha}; no model review until @claude review\n`);
     out("skip", "true");
     return;
   }

@@ -74,6 +74,19 @@ gh variable set REVIEW_MAX_ROUNDS --body 1
 
 With `1`, a push is reviewed only while the PR has had no round. A value of `0`, or one that is not a whole number, counts as 5.
 
+## Hold each push for a comment
+
+Off by default. Set the key in `.claude/project.env` on your default branch:
+
+```bash
+REVIEW_HOLD_READY_PUSHES="true"
+```
+
+A push to a ready PR then starts no model review, before the first round too: the new head gets a pending `claude-review` status that says to comment `@claude review`. Opening a PR and marking it ready are reviewed as before, so a PR put back to draft is reviewed when it is marked ready again. A push that only rebases, or only fixes the minors of a clean round, still keeps its verdict, as does a head already reviewed. Two limits:
+
+- A push still cancels an `@claude review` run that is waiting, and nothing then reviews the new head until you post the comment again.
+- A push that lands while the first review is starting stops that run, and the push is held: the PR has no review until you comment.
+
 ## Rule a finding a false positive
 
 Off by default. List the logins whose 👎 rules, separated by spaces or commas, in `.claude/project.env` on your default branch:
