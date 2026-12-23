@@ -179,7 +179,13 @@ fn rules(
     folders: &Folders,
 ) -> Result<Rules, String> {
     let system: &[&str] = if cfg!(target_os = "macos") {
-        &["/Users", "/private/tmp", "/private/var/folders", "/Volumes"]
+        &[
+            "/Users",
+            "/private/tmp",
+            "/private/var/tmp",
+            "/private/var/folders",
+            "/Volumes",
+        ]
     } else {
         &[
             "/home", "/root", "/tmp", "/var/tmp", "/run", "/media", "/mnt",
