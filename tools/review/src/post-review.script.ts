@@ -559,7 +559,7 @@ function main(): void {
       findings: dislikes ? summary?.findings : undefined,
       suppressed_findings: suppressed.length > 0 ? suppressed : undefined,
       confidence_score: scored?.score != null ? heldScore(scored.score, importants) : undefined,
-      impact: scored?.impact ?? undefined,
+      impact: scored?.score != null ? (scored.impact ?? undefined) : undefined,
     });
     writeFileSync(output, `${JSON.stringify(handOff, null, 2)}\n`);
   }

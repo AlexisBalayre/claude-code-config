@@ -211,10 +211,10 @@ describe("the score at the top of the summary comment", () => {
   });
 
   it.each([0, 3.5, 9])("takes a score of %s as none, and keeps the verdict", (score) => {
-    const run = pullRequest().round(verdict({ confidence_score: score }));
+    const run = pullRequest().round(verdict({ confidence_score: score, impact: "low" }));
     expect(run.header).toEqual(["### Confidence score: not yet scored", "0 important · 0 minor · 0 refuted"]);
     expect(run.body).toContain("No issues found.");
-    expect(run.record).toMatchObject({ confidence_score: null, comments_posted_actual: 0 });
+    expect(run.record).toMatchObject({ confidence_score: null, impact: null, comments_posted_actual: 0 });
   });
 
   it("reads no state from below its own line", () => {
