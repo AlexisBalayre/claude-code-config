@@ -225,7 +225,7 @@ function review(
       "-p",
       prompt,
       "--model",
-      "claude-sonnet-5-5",
+      "claude-sonnet-5-6",
       "--effort",
       "medium",
       "--json-schema",
@@ -255,8 +255,8 @@ function review(
       maxBuffer: 256 * 1024 * 1024,
       env: {
         ...process.env,
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-6",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-6",
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
         // As in CI: credential-shaped variables never reach the shell the model
         // drives. gh still reads its own login.

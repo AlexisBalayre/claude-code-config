@@ -290,7 +290,8 @@ describe("the retro's write access", () => {
   it("gives the model file tools only", () => {
     const args = /claude_args: \|\n((?: {12}.*\n)+)/.exec(jobs.retro!)![1]!;
     expect(args.trim().split("\n").map((line) => line.trim()).filter((line) => !line.startsWith("--json-schema"))).toEqual([
-      '--model "claude-opus-5-5"',
+      '--model "claude-opus-5-6"',
+      "--effort medium",
       "--permission-mode dontAsk",
       '--tools "Read,Glob,Grep,Edit,Write"',
       '--allowedTools "StructuredOutput,Edit(./plugins/review/**),Edit(./tools/review/**)"',

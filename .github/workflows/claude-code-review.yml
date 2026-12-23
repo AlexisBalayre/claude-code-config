@@ -477,15 +477,16 @@ jobs:
           chmod -R a-w "$RUNNER_TEMP/plugins/review"
 
       # The action would install the CLI with `curl | bash`, unchecked. Download
-      # the version it installs, hold it to a hash, and run that one binary for
-      # the probe and the review, both through bin/claude-guarded.sh. A bump of
-      # the action bumps all three values.
+      # a release, hold it to a hash, and run that one binary for the probe and
+      # the review, both through bin/claude-guarded.sh. It is newer than the
+      # release this action commit installs (2.1.345), which lacks the 5.6
+      # models. review-retro.yml pins the same one.
       - name: Pin Claude Code
         env:
-          CLAUDE_URL: https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.345.tgz
-          CLAUDE_SHA256: 3859ab80e9ccf5ac51fd39ec36b61a540c664e06c6b0e518b4b0740c36f1ec49
-          # The action commit the version above was read from: a test fails when
-          # `uses:` differs.
+          CLAUDE_URL: https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.357.tgz
+          CLAUDE_SHA256: d6171f94a00222373b9d7ee93b5c052f1d89776c0b549e55e286626a1c430c56
+          # The action commit the release above was chosen against: a test fails
+          # when `uses:` differs, so a bump of the action revisits all three.
           PINNED_ACTION_SHA: bbf0250c9672175517039bce8e01e0ec1dfc7b23
         run: |
           mkdir "$RUNNER_TEMP/claude-code"
@@ -735,8 +736,8 @@ jobs:
         # the aliases to exact ids, so a Claude Code bump cannot move a tier
         # silently, while a local session that spawns them follows its own defaults.
         env:
-          ANTHROPIC_DEFAULT_OPUS_MODEL: claude-opus-5-5
-          ANTHROPIC_DEFAULT_SONNET_MODEL: claude-sonnet-5-5
+          ANTHROPIC_DEFAULT_OPUS_MODEL: claude-opus-5-6
+          ANTHROPIC_DEFAULT_SONNET_MODEL: claude-sonnet-5-6
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
@@ -779,7 +780,7 @@ jobs:
           # make --allowedTools count for nothing as a rule; it stays because
           # naming Glob and Grep here is what puts them in the tool set on Linux.
           claude_args: |
-            --model "claude-sonnet-5-5"
+            --model "claude-sonnet-5-6"
             --effort ${{ needs.review-gate.outputs.depth == 'deep' && 'high' || 'medium' }}
             --allowedTools "Glob,Grep"
             --strict-mcp-config
