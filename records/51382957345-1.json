@@ -1,0 +1,114 @@
+{
+  "schema_version": 15,
+  "timestamp": "2026-12-23T16:36:11.107Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51382957345",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51382957345",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7a3ad4be6148cae42af17b6747ca59edee20be02",
+  "source": "pr",
+  "pr_number": 544,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "mixed diff; tooling logic with state parsing, floor is opus at medium or higher"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "docs, README and schema prose plus conventions check on 480 changed lines"
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "ticket #536 has five concrete Done items to match against tests"
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "561",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "record-impact-without-score",
+      "description": "The record can hold an `impact` for a round that recorded no score: `impact: scored?.impact ?? undefined` is written even when `judgedScore` rejected the score, while the comment drops that impact. The record then reads `confidence_score: null, impact: \"medium\"` and disagrees with the comment and with the retro's 'null when the round judged none'. Setting impact only when a score is set fixes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/summary-comment.utils.ts",
+      "line": "56",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-impact-enum",
+      "description": "`Impact` is exported but only used in this file, and the low/medium/high enum is spelled a third time in `stateSchema` when `impactSchema` in review-metrics.schemas.ts already defines it; reuse it via `z.infer` or drop the `export`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.7542156999999998,
+  "duration_ms": 95043,
+  "num_turns": 11,
+  "tokens": {
+    "input": 12,
+    "output": 5327,
+    "cache_read": 255956,
+    "cache_creation": 42950,
+    "total": 304245
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 30,
+      "output": 8941,
+      "cache_read": 359655,
+      "cache_creation": 80484,
+      "cost_usd": 0.39107049999999993
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 16,
+      "output": 5872,
+      "cache_read": 181931,
+      "cache_creation": 41851,
+      "cost_usd": 0.3631452
+    }
+  ],
+  "permission_denials": []
+}
