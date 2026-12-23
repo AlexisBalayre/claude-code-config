@@ -17,6 +17,7 @@ mod git_safety;
 mod grant;
 mod install_drafts;
 mod install_left;
+mod installed_plugins;
 mod lead;
 mod lead_store;
 mod memory_lint;
@@ -144,7 +145,7 @@ fn main() {
         // Exit 2 so a typo in the hook wiring blocks instead of failing open.
         _ => {
             eprintln!(
-                "claude-hooks: unknown command '{name}': this binary may be older than the checkout, so run `bash setup.sh`"
+                "claude-hooks: unknown command '{name}': this binary may be older than the checkout, so run `bash setup.sh`, or the guards plugin's `claude-hooks-setup`"
             );
             std::process::exit(2)
         }

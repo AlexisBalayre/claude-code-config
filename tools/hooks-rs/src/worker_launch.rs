@@ -1,5 +1,6 @@
 use crate::added_lines::git_loud;
 use crate::common::{agent_work, git, lock_within, main_pin, Config};
+use crate::installed_plugins::{enabled, install_path, installed};
 use crate::plugin_dirs::{plugin_dir, PLUGINS};
 use crate::ready_check::gh_json_within;
 use crate::worker_permission::issue_of;
@@ -37,6 +38,9 @@ const PROMPT_PLACEHOLDERS: [&str; 9] = [
 
 // A settings.json is a few kilobytes.
 const SETTINGS_LIMIT: u64 = 1 << 20;
+// Claude Code reads local files for it; far past that, it is hung. It runs under the queue's
+// lock, so it stays well below QUEUE_WAIT: a hung list must not fail the launch waiting behind.
+const PLUGIN_LIST_LIMIT: Duration = Duration::from_secs(10);
 
 const TITLE_WAIT: Duration = Duration::from_secs(5);
 
@@ -50,7 +54,8 @@ const QUEUE: &str = "launch/queue.txt";
 const QUEUE_LOCK: &str = "launch/queue.lock";
 const QUEUE_NEXT: &str = "queue.txt.new";
 
-// A launch holds the queue's lock for a few seconds, a tick for as long as all of its launches.
+// A launch holds the queue's lock for a few seconds, up to PLUGIN_LIST_LIMIT more when the plugin
+// list hangs, a tick for as long as all of its launches.
 const QUEUE_WAIT: Duration = Duration::from_secs(30);
 
 // Set by a tick on the launch it spawns: the tick holds the queue's lock and removes the line.
@@ -460,10 +465,43 @@ fn template(main: &Path, file: &str, built_in: &str) -> Result<String, String> {
     Ok(built_in.to_owned())
 }
 
-/// The `guards` folder a worker must load for its git and push guards, from the main checkout.
-/// `settings` is its worktree's: none when it wires both guards itself, or never took them from
-/// the plugin and no folder is there. An error when it relies on a folder that is missing.
-fn guards_plugin(main: &Path, settings: &str) -> Result<Option<PathBuf>, String> {
+/// The text of `dir`'s `.claude/settings.json`, none when it has no such file.
+fn project_settings(dir: &Path) -> Option<String> {
+    let file = format!("{}/.claude/settings.json", dir.display());
+    // A missing file passes. Anything else that is no readable UTF-8 regular file refuses: a
+    // dangling link, a pipe or a device, a directory.
+    if Path::new(&file)
+        .symlink_metadata()
+        .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+    {
+        return None;
+    }
+    let text = read_regular(&file, SETTINGS_LIMIT)
+        .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
+        .unwrap_or_else(|error| {
+            refuse(&format!(
+                "{file}: {error}; it must be a regular UTF-8 file of at most 1 MiB, or absent"
+            ))
+        });
+    // Read as empty, it would enable nothing and pass for a project without guards.
+    if let Err(error) = serde_json::from_str::<Value>(&text) {
+        refuse(&format!("{file} is not JSON: {error}"))
+    }
+    Some(text)
+}
+
+/// The `guards` folder a worker must load for its git and push guards: the main checkout's, else
+/// the one `installed` finds for an id that `settings`, its worktree's, or `main_settings`
+/// enables. None when `settings` wires both guards itself, or neither enables the plugin and no
+/// folder is there. An error when an enabled plugin is nowhere.
+fn guards_plugin(
+    main: &Path,
+    settings: &str,
+    main_settings: &str,
+    installed: &mut dyn FnMut(&str) -> Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    let mut ids = enabled(settings, "guards");
+    ids.extend(enabled(main_settings, "guards"));
     let settings: Value = serde_json::from_str(settings).unwrap_or_default();
     let commands: Vec<&str> = settings["hooks"]["PreToolUse"]
         .as_array()
@@ -480,13 +518,10 @@ fn guards_plugin(main: &Path, settings: &str) -> Result<Option<PathBuf>, String>
     if wires("git-safety") && wires("push-gate") {
         return Ok(None);
     }
-    let found = plugin_dir(main, "guards", ".claude-plugin/plugin.json");
-    let enabled = settings["enabledPlugins"].as_object().is_some_and(|set| {
-        set.iter()
-            .any(|(id, on)| id.starts_with("guards@") && *on == true)
-    });
-    if found.is_none() && enabled {
-        return Err("takes its git and push guards from the guards plugin, and the main checkout holds neither plugins/guards nor vendor/claude-code-config/plugins/guards".to_owned());
+    let found = plugin_dir(main, "guards", ".claude-plugin/plugin.json")
+        .or_else(|| ids.iter().find_map(|id| installed(id)));
+    if found.is_none() && !ids.is_empty() {
+        return Err("does not wire the git and push guards, the guards plugin is enabled there or in the main checkout, and the main checkout holds neither plugins/guards nor vendor/claude-code-config/plugins/guards, and `claude plugin list` shows no install of it for this project".to_owned());
     }
     Ok(found)
 }
@@ -993,7 +1028,7 @@ pub fn run(args: &[String]) {
     if !unknown.is_empty() {
         let names = Vec::from_iter(unknown).join(", ");
         refuse(&format!(
-            "worker-prompt.md holds {names}, which this binary cannot fill; run `bash setup.sh` to update the binary"
+            "worker-prompt.md holds {names}, which this binary cannot fill; run `bash setup.sh`, or the guards plugin's `claude-hooks-setup`, to update the binary"
         ))
     }
     let trees = format!("{root}/.worktrees/");
@@ -1067,25 +1102,43 @@ pub fn run(args: &[String]) {
         refuse_links(Path::new(&start)).unwrap_or_else(|error| refuse(&error));
     }
     // The worktree's own settings name its hooks.
-    let file = format!("{start}/.claude/settings.json");
-    // A missing file passes. Anything else that is no readable UTF-8 regular file refuses: a
-    // dangling link, a pipe or a device, a directory.
-    let project = if Path::new(&file)
-        .symlink_metadata()
-        .is_err_and(|error| error.kind() == ErrorKind::NotFound)
-    {
-        String::new()
-    } else {
-        read_regular(&file, SETTINGS_LIMIT)
-            .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
-            .unwrap_or_else(|error| {
-                refuse(&format!(
-                    "{file}: {error}; it must be a regular UTF-8 file of at most 1 MiB, or absent"
-                ))
-            })
+    let own_settings = project_settings(Path::new(&start));
+    let main_settings = project_settings(&main).unwrap_or_default();
+    if own_settings.is_none() && !enabled(&main_settings, "guards").is_empty() {
+        refuse(&format!("{start} has no .claude/settings.json, while the main checkout's enables guards, so the worker would start without the project's settings; commit that file to the trunk and merge the trunk into its branch"))
+    }
+    let project = own_settings.unwrap_or_default();
+    let mut rows = None;
+    let mut installed_at = |id: &str| {
+        let rows = rows.get_or_insert_with(|| {
+            installed("claude", &main, PLUGIN_LIST_LIMIT).unwrap_or_else(|error| refuse(&error))
+        });
+        install_path(rows, &main, id)
     };
-    let guards =
-        guards_plugin(&main, &project).unwrap_or_else(|reason| refuse(&format!("{file} {reason}")));
+    let guards = guards_plugin(&main, &project, &main_settings, &mut installed_at)
+        .unwrap_or_else(|reason| refuse(&format!("{start}/.claude/settings.json {reason}")));
+    // The local review's agents live in the review plugin, the worker's own skills
+    // (address-review-comments, pr-description, resolve-merge-conflicts) in core and
+    // the house writing rules in engineering. A worker loads them from the main checkout, or
+    // the install that checkout enables; a bare agent name does not resolve from a plugin, so
+    // `review:review-*`.
+    let plugins: Vec<String> = ["review", "core", "engineering"]
+        .into_iter()
+        .filter_map(|name| {
+            let dir = main.join("plugins").join(name);
+            if dir.join(".claude-plugin/plugin.json").is_file() {
+                return Some(dir);
+            }
+            let ids = enabled(&main_settings, name);
+            let found = ids.iter().find_map(|id| installed_at(id));
+            if found.is_none() && !ids.is_empty() {
+                eprintln!("worker-launch: no install of the {name} plugin to load");
+            }
+            found
+        })
+        .chain(guards)
+        .flat_map(|dir| ["--plugin-dir".to_owned(), dir.display().to_string()])
+        .collect();
     if own.is_some() {
         // The scripts from before claude-hooks run git with no pin.
         if project.contains(".claude/hooks/") || project.contains(".claude/statusline.sh") {
@@ -1360,17 +1413,6 @@ pub fn run(args: &[String]) {
     // The cheap tier unless the lead names a model: most tickets need no more, and the worker
     // prompt sends the hard calls to a stronger subagent.
     let model = model_args(&config, &extra, "WORKER_MODEL");
-    // The local review's agents live in the review plugin, the worker's own skills
-    // (address-review-comments, pr-description, resolve-merge-conflicts) in core and
-    // the house writing rules in engineering. A worker loads them from the main checkout;
-    // a bare agent name does not resolve from a plugin, so `review:review-*`.
-    let plugins: Vec<String> = ["review", "core", "engineering"]
-        .into_iter()
-        .map(|name| main.join("plugins").join(name))
-        .filter(|dir| dir.join(".claude-plugin/plugin.json").is_file())
-        .chain(guards)
-        .flat_map(|dir| ["--plugin-dir".to_owned(), dir.display().to_string()])
-        .collect();
     let opened = tmux()
         .args(["new-window", "-d", "-P", "-F", "#{pane_id}"])
         .args(["-t", &format!("={SESSION}:"), "-n", name, "-c", &start])
