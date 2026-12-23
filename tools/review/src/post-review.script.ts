@@ -285,12 +285,23 @@ function prepare(summary: ReviewSummary, mergeBase: string) {
   return { anchored, unanchored };
 }
 
-function postReview(repository: string, prNumber: number, body: string, comments: AnchoredComment[]): void {
+/**
+ * Posts a review on the reviewed commit: with no `commit_id` GitHub takes the pull request's newest,
+ * which no reviewer read when a push landed during the run. A local run has no sha to send.
+ */
+function postReview(
+  repository: string,
+  prNumber: number,
+  commitSha: string,
+  body: string,
+  comments: AnchoredComment[],
+): void {
   gh(
     ["api", "--method", "POST", `repos/${repository}/pulls/${prNumber}/reviews`, "--input", "-"],
     JSON.stringify({
       event: "COMMENT",
       body,
+      ...(commitSha ? { commit_id: commitSha } : {}),
       // Omitted rather than sent empty: a clean review is the commonest round, and
       // if the endpoint ever objected to a bare `comments: []` it would redden
       // every one of them.
@@ -449,11 +460,11 @@ function main(): void {
     let rejected: Finding[] = [];
     if (anchored.length > 0) {
       try {
-        postReview(repository, prNumber, INLINE_REVIEW_BODY, anchored);
+        postReview(repository, prNumber, sha, INLINE_REVIEW_BODY, anchored);
       } catch {
         // The reviews endpoint is all-or-nothing on positions, so one anchor GitHub
-        // disagrees with (the head moved after our checkout) would cost every
-        // comment. Individually, only the bad one is lost, and it lands in the body.
+        // disagrees with (a force-push that drops the reviewed commit) would cost
+        // every comment. Individually, only the bad one is lost, and it lands in the body.
         warn("batch review post failed; falling back to individual comments");
         ({ accepted, rejected } = postEach(repository, prNumber, sha, anchored));
       }
@@ -495,7 +506,7 @@ function main(): void {
     } catch {
       warn("could not write the summary comment; posting the verdict as a review");
       const body = [REVIEW_HEADING, "", ...lines, "", `<sub>[review run](${runUrl})</sub>`].join("\n");
-      postReview(repository, prNumber, body, []);
+      postReview(repository, prNumber, sha, body, []);
     }
     reviewPosted = true;
     process.stdout.write(`posted the review of #${prNumber} with ${posted} inline comment(s)\n`);
