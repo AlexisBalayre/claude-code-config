@@ -291,7 +291,8 @@ jobs:
           REVIEW_BEFORE_SHA: ${{ github.event.before }}
           REVIEW_AFTER_SHA: ${{ github.event.after }}
           # Paid rounds a PR gets from pushes before it waits for `@claude review`.
-          REVIEW_MAX_ROUNDS: "5"
+          # A called workflow reads the caller's repository variable.
+          REVIEW_MAX_ROUNDS: ${{ vars.REVIEW_MAX_ROUNDS || '5' }}
         working-directory: ${{ env.REVIEW_TOOLING }}
         run: node node_modules/tsx/dist/cli.mjs src/review-preflight.script.ts
 

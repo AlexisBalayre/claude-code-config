@@ -64,6 +64,16 @@ The workflow then takes a run whose author GitHub names an owner, a member or a 
 - Re-running one job of a run another writer started is skipped: re-run all jobs.
 - The review cut and overrule comments count only from the repository's owner. GitHub may name no user as the owner in an organisation repository, and then they do nothing there.
 
+## How many pushes it reviews
+
+A PR gets 5 review rounds from pushes; after that a push leaves `claude-review` pending until a `@claude review` comment. To change the number, set a repository variable in your repository:
+
+```bash
+gh variable set REVIEW_MAX_ROUNDS --body 1
+```
+
+With `1`, the first round is automatic and every later round waits for a comment. A value of `0`, or one that is not a whole number, counts as 5.
+
 ## Rule a finding a false positive
 
 Off by default. List the logins whose 👎 rules, separated by spaces or commas, in `.claude/project.env` on your default branch:

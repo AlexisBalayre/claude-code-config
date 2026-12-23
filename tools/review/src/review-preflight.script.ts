@@ -302,8 +302,9 @@ function main(): void {
     return;
   }
   if (spend === "hold") {
-    postPending(prNumber, headSha, `Not reviewed: this PR used its ${budget} review rounds; comment @claude review to run another`);
-    process.stdout.write(`::notice::${budget} review rounds spent on this PR; skipping the paid review of ${headSha}\n`);
+    const rounds = `${budget} review ${budget === 1 ? "round" : "rounds"}`;
+    postPending(prNumber, headSha, `Not reviewed: this PR used its ${rounds}; comment @claude review to run another`);
+    process.stdout.write(`::notice::${rounds} spent on this PR; skipping the paid review of ${headSha}\n`);
     out("skip", "true");
     return;
   }

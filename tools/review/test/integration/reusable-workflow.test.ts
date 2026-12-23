@@ -131,6 +131,10 @@ describe("the review workflow called from another repository", () => {
     expect([...declared.matchAll(/^ {6}([A-Z_]+):$/gm)].map(([, name]) => name!).sort()).toEqual(SECRETS);
   });
 
+  it("takes the automatic round budget from the caller's repository variable, 5 without one", () => {
+    expect(steps("Review preflight").join("")).toContain("REVIEW_MAX_ROUNDS: ${{ vars.REVIEW_MAX_ROUNDS || '5' }}\n");
+  });
+
   it.skipIf(!existsSync(HOW_TO))("gets every permission and secret it uses from the how-to's caller", () => {
     const example = /```yaml\n([\s\S]*?)```/.exec(readFileSync(HOW_TO, "utf8"))?.[1] ?? "";
     expect(example).toMatch(
