@@ -308,6 +308,7 @@ fn profile(rules: &Rules) -> String {
 (allow signal (target same-sandbox))
 (deny process-info*)
 (allow process-info* (target same-sandbox))
+(deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))
 (deny file-write*)
 (allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/ptmx\")
  (literal \"/dev/dtracehelper\"))

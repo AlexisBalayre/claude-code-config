@@ -112,6 +112,8 @@ echo ran >out.log
         let test = std::env::current_exe().expect("this binary");
         fs::copy(test, fixture.path("r/helper")).expect("copy this binary");
         let terminal = Pty::open();
+        // Outside the sandbox the call reads, so its failure inside is the sandbox's.
+        assert!(process_arguments(own), "this process's arguments");
         let outside = format!("{own} {}", terminal.name);
         write(&fixture.path("r/outside.txt"), &outside);
         terminal
@@ -193,7 +195,6 @@ fn probes_from_inside_the_sandbox() {
     };
     let (pid, terminal) = outside.split_once(' ').expect("a process and a terminal");
     let open = |name: &str| fs::File::options().read(true).write(true).open(name);
-    assert!(process_arguments(std::process::id()), "its own arguments");
     let pid = pid.parse().expect("a process id");
     assert!(!process_arguments(pid), "ESCAPED: process");
     let own = Pty::open();
