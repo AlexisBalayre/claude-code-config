@@ -2,7 +2,7 @@
 //! already there.
 
 use crate::check_agent_config::lists_paths;
-use crate::common::git;
+use crate::common::git_command;
 use crate::nofollow::{Dir, Kind};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -91,12 +91,26 @@ fn say(path: &str, done: io::Result<&str>) {
 /// A file git ignores reaches no commit, clone or worktree, so the hooks there would run
 /// without it.
 fn refuse_ignored(paths: &[&str]) {
-    let args = [&["check-ignore", "--"], paths].concat();
-    if let Some(ignored) = git(".", &args) {
-        let ignored = ignored.replace('\n', ", ");
-        eprintln!("init: git ignores {ignored}: change the ignore rule so these can be committed");
-        exit(1)
-    }
+    let out = git_command()
+        .args(["check-ignore", "--"])
+        .args(paths)
+        .output();
+    let problem = match out {
+        // Exit 1 is git's "none of them is ignored"; any other failure answers nothing.
+        Ok(out) if out.status.code() == Some(1) => return,
+        Ok(out) if out.status.success() => {
+            let ignored = String::from_utf8_lossy(&out.stdout);
+            let ignored = ignored.trim_end().replace('\n', ", ");
+            format!("git ignores {ignored}: change the ignore rule so these can be committed")
+        }
+        Ok(out) => format!(
+            "git check-ignore failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim_end()
+        ),
+        Err(error) => format!("cannot run git: {error}"),
+    };
+    eprintln!("init: {problem}");
+    exit(1)
 }
 
 pub fn run(args: &[String]) {

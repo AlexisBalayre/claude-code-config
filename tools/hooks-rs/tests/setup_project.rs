@@ -158,6 +158,16 @@ fn a_file_git_ignores_is_named_and_refused() {
 }
 
 #[test]
+fn a_repository_git_cannot_read_is_an_error_not_nothing_ignored() {
+    let tmp = TempDir::new("init-broken");
+    write(tmp.path(), ".git", "gitdir: /nonexistent\n");
+    let out = init(tmp.path());
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    let failed = "git check-ignore failed";
+    assert!(out.stderr.contains(failed), "{}", out.stderr);
+}
+
+#[test]
 fn a_file_that_cannot_be_created_is_an_error_not_kept() {
     let tmp = repository("init-unwritable");
     let folder = tmp.path().join(".claude");
