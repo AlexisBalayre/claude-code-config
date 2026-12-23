@@ -1,0 +1,86 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-23T23:45:18.346Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51465997523",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51465997523",
+  "actor": "AlexisBalayre",
+  "commit_sha": "67e1d05c4cfa10a28300752dd2288c80a8968289",
+  "source": "pr",
+  "pr_number": 566,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "Tests-only delta of 15 lines adding guard cases."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "Tests-only delta with new comments to check against the conventions."
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "672da38b50fb8c779c479b8db33dc5aecb473210",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "358-360, 364",
+      "description": "`Test adequacy:` two refusals in `token_file` are only partly pinned or not reached.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.40420130000000004,
+  "duration_ms": 41170,
+  "num_turns": 14,
+  "tokens": {
+    "input": 10,
+    "output": 4406,
+    "cache_read": 232008,
+    "cache_creation": 43395,
+    "total": 279819
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 24,
+      "output": 8212,
+      "cache_read": 282183,
+      "cache_creation": 91489,
+      "cost_usd": 0.40420130000000004
+    }
+  ],
+  "permission_denials": []
+}
