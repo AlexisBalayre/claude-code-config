@@ -1,7 +1,10 @@
 //! `claude-hooks init`: create the project files no plugin can hold, keeping every one that is
-//! already there.
+//! already there. `.claude/settings.json` is printed, not written: its change is the user's to
+//! accept.
 
-use crate::check_agent_config::lists_paths;
+mod settings;
+
+use crate::check_agent_config::{lists_paths, rules_drift};
 use crate::common::git_command;
 use crate::nofollow::{Dir, Kind};
 use std::io::{self, Read, Write};
@@ -113,14 +116,149 @@ fn refuse_ignored(paths: &[&str]) {
     exit(1)
 }
 
-pub fn run(args: &[String]) {
-    if !args.is_empty() {
-        eprintln!("init: usage: claude-hooks init");
-        exit(2)
+fn imports(line: &str) -> bool {
+    line.trim() == "@AGENTS.md"
+}
+
+fn ignores_bin(line: &str) -> bool {
+    line.trim().trim_matches('/') == ".claude/bin"
+}
+
+fn ignores_worktrees(line: &str) -> bool {
+    line.trim().trim_matches('/') == ".worktrees"
+}
+
+type Line = (&'static str, fn(&str) -> bool);
+
+const IGNORED: [Line; 2] = [
+    (".claude/bin/", ignores_bin),
+    (".worktrees/", ignores_worktrees),
+];
+
+fn has_line(path: &str, is_there: fn(&str) -> bool) -> bool {
+    std::fs::read(path).is_ok_and(|bytes| String::from_utf8_lossy(&bytes).lines().any(is_there))
+}
+
+fn links_to(path: &str, name: &str) -> bool {
+    std::fs::read_link(path).is_ok_and(|to| to.ends_with(name))
+}
+
+/// Whether AGENTS.md has a table under its `## Conventions` heading.
+fn has_table(text: &str) -> bool {
+    text.lines()
+        .skip_while(|line| line.trim_end() != "## Conventions")
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .any(|line| line.starts_with('|'))
+}
+
+fn settings_or_exit<T>(result: Result<T, String>) -> T {
+    result.unwrap_or_else(|error| {
+        eprintln!("init: {error}");
+        exit(1)
+    })
+}
+
+fn rule_of(area: &str) -> String {
+    format!(".claude/rules/{area}-conventions.md")
+}
+
+/// The paths that must reach a commit.
+fn committed() -> Vec<String> {
+    let mut paths: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    paths.extend(["CLAUDE.md".to_owned(), settings::PATH.to_owned()]);
+    let rules = AREAS.map(rule_of).into_iter();
+    paths.extend(rules.filter(|rule| Path::new(rule).is_symlink()));
+    paths
+}
+
+/// Name what a rerun or the user still has to add, and write nothing.
+fn check() {
+    let mut gaps = Vec::new();
+    for (path, _) in FILES {
+        if !Path::new(path).is_file() {
+            gaps.push(format!("{path} is missing"));
+        }
     }
+    let linked = links_to("AGENTS.md", "CLAUDE.md") || links_to("CLAUDE.md", "AGENTS.md");
+    if !linked && !has_line("CLAUDE.md", imports) {
+        gaps.push("CLAUDE.md lacks the line @AGENTS.md".to_owned());
+    }
+    if std::fs::read_to_string("AGENTS.md").is_ok_and(|text| !has_table(&text)) {
+        gaps.push("AGENTS.md has no table under ## Conventions".to_owned());
+    }
+    for (line, is_there) in IGNORED {
+        if !has_line(".gitignore", is_there) {
+            gaps.push(format!(".gitignore lacks the line {line}"));
+        }
+    }
+    gaps.extend(rules_drift());
+    for rule in settings_or_exit(settings::missing_deny()) {
+        gaps.push(format!("{} lacks the deny rule {rule}", settings::PATH));
+    }
+    for gap in &gaps {
+        eprintln!("init: {gap}");
+    }
+    let committed = committed();
+    refuse_ignored(&committed.iter().map(String::as_str).collect::<Vec<_>>());
+    if !gaps.is_empty() {
+        exit(1)
+    }
+    eprintln!("init: nothing is missing");
+}
+
+/// The lines only the user places, in a shell startup file and an uncommitted settings file.
+/// They belong to the main checkout, so a linked worktree prints none.
+fn print_own_lines() {
+    let root = match std::env::current_dir() {
+        Ok(root) if root.join(".git").is_dir() => root,
+        _ => return,
+    };
+    let bin = root.join(".claude/bin/claude-hooks").display().to_string();
+    let bin = bin.replace('\'', r"'\''");
+    eprintln!("init: to start the lead and the workers, add to your shell's startup file:");
+    for command in ["lead", "workers"] {
+        eprintln!("  {command}() {{ '{bin}' {command} \"$@\"; }}");
+    }
+    let excluded = |line: &str| line.contains("**/.worktrees/**");
+    if !has_line(".claude/settings.local.json", excluded) {
+        eprintln!("init: to keep worktree CLAUDE.md files out of this checkout's context, add");
+        eprintln!("init: to .claude/settings.local.json, never to a checked-in settings file:");
+        eprintln!("  \"claudeMdExcludes\": [\"**/.worktrees/**\"]");
+    }
+}
+
+fn print_settings(sandbox: bool) {
+    let (text, kept) = settings_or_exit(settings::merged(sandbox));
+    for value in kept {
+        eprintln!("init: {}: kept {value}", settings::PATH);
+    }
+    let Some(text) = text else {
+        return say(settings::PATH, Ok("kept"));
+    };
+    eprintln!(
+        "init: {} lacks entries: write it as printed",
+        settings::PATH
+    );
+    print!("{text}");
+}
+
+pub fn run(args: &[String]) {
+    let (sandbox, only_check) = match args {
+        [] => (false, false),
+        [flag] if flag == "--sandbox" => (true, false),
+        [flag] if flag == "--check" => (false, true),
+        _ => {
+            eprintln!("init: usage: claude-hooks init [--sandbox | --check]");
+            exit(2)
+        }
+    };
     if !Path::new(".git").exists() {
         eprintln!("init: run it from the root of a git repository");
         exit(1)
+    }
+    if only_check {
+        return check();
     }
     for (path, text) in FILES {
         say(
@@ -129,27 +267,22 @@ pub fn run(args: &[String]) {
         );
     }
     // Where AGENTS.md links to CLAUDE.md, the import would make the file import itself.
-    if std::fs::read_link("AGENTS.md").is_ok_and(|to| to.ends_with("CLAUDE.md")) {
+    if links_to("AGENTS.md", "CLAUDE.md") {
         say("CLAUDE.md", Ok("kept"));
     } else {
-        let imports = |line: &str| line.trim() == "@AGENTS.md";
         say("CLAUDE.md", add_line("CLAUDE.md", "@AGENTS.md", imports));
     }
-    let bin = |line: &str| line.trim().trim_matches('/') == ".claude/bin";
-    say(".gitignore", add_line(".gitignore", ".claude/bin/", bin));
-    let worktrees = |line: &str| line.trim().trim_matches('/') == ".worktrees";
-    say(
-        ".gitignore",
-        add_line(".gitignore", ".worktrees/", worktrees),
-    );
-    let mut committed: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
-    committed.push("CLAUDE.md".to_owned());
+    for (line, is_there) in IGNORED {
+        say(".gitignore", add_line(".gitignore", line, is_there));
+    }
     for area in AREAS {
-        let rule = format!(".claude/rules/{area}-conventions.md");
+        let rule = rule_of(area);
         if let Some(done) = link_rule(area, &rule).transpose() {
             say(&rule, done);
-            committed.push(rule);
         }
     }
+    let committed = committed();
     refuse_ignored(&committed.iter().map(String::as_str).collect::<Vec<_>>());
+    print_settings(sandbox);
+    print_own_lines();
 }
