@@ -177,6 +177,13 @@ describe.skipIf(!DISLIKES)("the 👎 workflow", () => {
     });
   });
 
+  it("names the called workflow and the ref to the staging step", () => {
+    const [step] = steps("Stage the review tooling", DISLIKES);
+    expect(step).toContain("DEFAULT_BRANCH: ${{ github.ref_name }}");
+    expect(step).toContain("TEMPLATE_REPOSITORY: ${{ job.workflow_repository }}");
+    expect(step).toContain("TEMPLATE_SHA: ${{ job.workflow_sha }}");
+  });
+
   it.skipIf(!existsSync(HOW_TO))("gets every permission it uses from the how-to's caller", () => {
     const [, example = ""] = [...readFileSync(HOW_TO, "utf8").matchAll(/```yaml\n([\s\S]*?)```/g)]
       .map(([, block]) => block!)

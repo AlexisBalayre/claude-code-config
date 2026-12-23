@@ -1,5 +1,5 @@
 # The 👎 given on a finding of a closed pull request, weekly: GitHub sends no event for a reaction,
-# and no later review round reads that pull request. Off unless REVIEW_DISLIKE_LOGINS is set in
+# and a 👎 no later review round matches would be recorded nowhere. Off unless REVIEW_DISLIKE_LOGINS is set in
 # the default branch's .claude/project.env. No model runs.
 #
 # Setup: the CI review's ci/review-metrics branch (docs/how-to/use-the-ci-review.md).

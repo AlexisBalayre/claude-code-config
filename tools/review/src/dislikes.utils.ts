@@ -99,7 +99,7 @@ function parseMarked(lines: string[]) {
 }
 
 /**
- * The marked lines of the repository's newest review comments, at most `MAX_COMMENTS` of them;
+ * The marked comments among the repository's newest, at most `MAX_COMMENTS` of them;
  * `truncated` when the last page read was full.
  */
 export function newestMarked(repository: string, gh: Gh) {

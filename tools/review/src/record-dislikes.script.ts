@@ -48,6 +48,8 @@ function append(endpoint: string, message: string, content: string): void {
       gh(["api", "-X", "PUT", endpoint, "--input", "-"], body);
       return;
     } catch (error) {
+      // A write can land and lose its response: each retry would then be refused.
+      if (persisted(endpoint)) return;
       if (attempt === PUT_ATTEMPTS) throw error;
       execFileSync("sleep", [String(attempt)]);
     }

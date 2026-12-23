@@ -26,7 +26,8 @@ interface Comment {
 /**
  * Runs the script with `gh` stubbed: `profile` is the default branch's project.env, null when it
  * has none, and `stored` the comment ids already recorded. Calls are logged as `<arguments>`, a
- * PUT's body goes to `puts`, and calls matching `refuse` fail with `refusal`.
+ * PUT's body goes to `puts`, and calls matching `refuse` fail with `refusal`. With `lost`, a
+ * PUT is committed and then fails.
  */
 function record({
   comments = [] as Comment[],
@@ -35,6 +36,7 @@ function record({
   refuse = "",
   refusal = "gh: Server Error (HTTP 500)",
   refusals = 99,
+  lost = false,
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "closed-pr-dislikes-"));
   const listed = comments.map(({ by = ["octo"], body = BODY, author = "github-actions[bot]" }, index) => ({
@@ -78,7 +80,9 @@ case "$*" in
   *contents/.claude/project.env*)
     [ -f "$dir/profile" ] || { echo "${NOT_FOUND}" >&2; exit 1; }
     base64 < "$dir/profile" ;;
-  *"-X PUT"*) printf '%s\\n' "$input" >> "$dir/puts" ;;
+  *"-X PUT"*)
+    printf '%s\\n' "$input" >> "$dir/puts"
+    [ -z "$LOST" ] || { id=\${4##*dislikes/}; : > "$dir/stored-\${id%.json}"; echo "$REFUSAL" >&2; exit 1; } ;;
   *contents/dislikes/*)
     id=\${2##*dislikes/}; id=\${id%%.json*}
     [ -f "$dir/stored-$id" ] || { echo "${NOT_FOUND}" >&2; exit 1; }
@@ -86,7 +90,7 @@ case "$*" in
   *pulls/comments\\?*)
     while [ "$1" != --jq ]; do shift; done
     jq -c "$2" "$dir/comments" ;;
-  *"api graphql"*) printf '%s' "$input" | jq -c --slurpfile all "$dir/nodes" '{data: {nodes: [.variables.ids[] | $all[0][.]]}}' ;;
+  *"api graphql"*) printf '%s\\n' "$input" >> "$dir/queries"; printf '%s' "$input" | jq -c --slurpfile all "$dir/nodes" '{data: {nodes: [.variables.ids[] | $all[0][.]]}}' ;;
   *) exit 1 ;;
 esac
 `,
@@ -105,6 +109,7 @@ esac
         REFUSE: refuse,
         REFUSAL: refusal,
         REFUSALS: String(refusals),
+        LOST: lost ? "1" : "",
       },
     },
   );
@@ -115,7 +120,7 @@ esac
     const { branch, content } = JSON.parse(line);
     return { branch, record: dislikeRecordSchema.parse(JSON.parse(Buffer.from(content, "base64").toString("utf8"))) };
   });
-  return { status: result.status, stderr: result.stderr, calls, puts };
+  return { status: result.status, calls, puts, queries: lines("queries") };
 }
 
 describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
@@ -144,6 +149,7 @@ describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
         repository: "owner/repo",
         pr_closed_at: "2026-02-01T00:00:00Z",
         comment_id: 1,
+        comment_url: "https://github.com/owner/repo/pull/10#discussion_r1",
         file: "a.ts",
         finding_id: ID,
         fingerprint: FP,
@@ -170,10 +176,11 @@ describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
   it("leaves a file already there as it is", () => {
     const run = record({ comments: [{}, {}], stored: [1] });
     expect(run.puts.map(({ record }) => record.comment_id)).toEqual([2]);
+    expect(run.calls).toContain("api repos/owner/repo/contents/dislikes/1.json?ref=ci/review-metrics --jq .sha");
   });
 
   it("fails, writing nothing, when the file cannot be looked up", () => {
-    const run = record({ comments: [{}], refuse: "contents/dislikes" });
+    const run = record({ comments: [{}], refuse: "dislikes/1\\.json\\?ref" });
     expect(run.status).not.toBe(0);
     expect(run.puts).toEqual([]);
   });
@@ -184,7 +191,45 @@ describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
     expect(run.puts).toHaveLength(1);
   });
 
+  it("fails when the write is refused every time", () => {
+    const run = record({ comments: [{}], refuse: "-X PUT" });
+    expect(run.status).not.toBe(0);
+    expect(run.calls.filter((call) => call.includes("-X PUT"))).toHaveLength(5);
+  });
+
+  it("takes a write whose response was lost as done", () => {
+    const run = record({ comments: [{}, {}], lost: true });
+    expect(run.status).toBe(0);
+    expect(run.puts.map(({ record }) => record.comment_id)).toEqual([1, 2]);
+  });
+
+  it("asks GitHub for every field the record reads", () => {
+    const { query } = JSON.parse(record({ comments: [{}] }).queries[0]!);
+    for (const field of ["editor{login} body path url", "pullRequest{state closedAt}", "{createdAt user{login}}"]) {
+      expect(query).toContain(field);
+    }
+  });
+
+  it("records a finding that has no fingerprint", () => {
+    const run = record({ comments: [{ body: `${findingMarker(ID, null)}\nThe name misleads.` }] });
+    expect(run.status).toBe(0);
+    expect(run.puts[0]!.record.fingerprint).toBeNull();
+  });
+
+  it("cuts the finding's text to 2000 characters", () => {
+    const run = record({ comments: [{ body: `${findingMarker(ID, FP)}\n${"x".repeat(2001)}` }] });
+    expect(run.puts[0]!.record.text).toBe("x".repeat(2000));
+  });
+
+  it("runs from the schedule or the default branch only", () => {
+    expect(WORKFLOW).toContain(
+      "\n    if: github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch\n",
+    );
+  });
+
   it("gives the token to the recording step alone", () => {
+    expect(WORKFLOW.match(/GH_TOKEN|github\.token/g)).toHaveLength(2); // the one env line
+    expect(WORKFLOW).toContain("persist-credentials: false");
     const steps = WORKFLOW.split(/^ {6}- /m).slice(1);
     expect(steps.filter((step) => step.includes("GH_TOKEN")).map((step) => step.split("\n")[0])).toEqual([
       "name: Record the 👎 on closed pull requests",
