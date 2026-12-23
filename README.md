@@ -1,6 +1,6 @@
 # claude-code-config
 
-**A complete Claude Code setup you can drop into any repo: path-scoped rules, 11 skills, 13
+**A complete Claude Code setup you can drop into any repo: path-scoped rules, 12 skills, 13
 subagents, 7 deterministic hooks, and a multi-agent PR review that runs in GitHub Actions.**
 
 [![Use this template](https://img.shields.io/badge/use%20this-template-2ea44f?style=flat-square&logo=github)](https://github.com/AlexisBalayre/claude-code-config/generate)

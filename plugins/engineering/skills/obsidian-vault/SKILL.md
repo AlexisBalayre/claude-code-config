@@ -22,5 +22,5 @@ The vault's own layout wins: read its folders, templates and index notes before 
 
 - **Search**: Glob for file names, Grep for content, both under the vault.
 - **Create**: one note per unit of learning, in the folder its neighbours are in (else the vault root), linked to its related notes.
-- **Backlinks**: Grep the vault for `\[\[Note Title(\]\]|\||#)`, which also finds aliased and heading links.
+- **Backlinks**: Grep the vault, ignoring case, for `\[\[([^\]\[|#]*/)?Note Title(\.md)?(\]\]|#|\\?\|)`, the title's regex characters escaped. This also finds embedded, folder-qualified, heading and aliased links, the `\|` of a table included.
 - **Indexes**: Glob `**/*Index*.md`.
