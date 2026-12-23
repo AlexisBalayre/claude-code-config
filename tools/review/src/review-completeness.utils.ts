@@ -63,7 +63,10 @@ function usageLimitReason(executionFile: string | undefined): string | null {
   const messages = executionLog(executionFile) ?? [];
   const rejected = messages.map((message) => rejectedLimitSchema.safeParse(message)).findLast((hit) => hit.success);
   if (!rejected?.success) return null;
-  const reset = new Date(rejected.data.rate_limit_info.resetsAt * 1000).toISOString();
+  const at = new Date(rejected.data.rate_limit_info.resetsAt * 1000);
+  // An out-of-range time names no reset, and `toISOString` would throw on it.
+  if (Number.isNaN(at.getTime())) return null;
+  const reset = at.toISOString();
   return `Not reviewed: usage limit reached, resets ${reset.slice(0, 10)} ${reset.slice(11, 16)} UTC; re-run`;
 }
 
@@ -84,16 +87,22 @@ const toolResultSchema = z.object({
   is_error: z.boolean().nullish(),
 });
 
+// Shell text that holds no operator, matched left to right: an escape, a quoted string, a comment.
+const INERT = /\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?<![^\s;&|()])#.*/g;
+
 /** A command's parts, each marked when a successful call proves it succeeded: the last, and one only `&&` follows. */
 function commandParts(command: string): { part: string; proven: boolean }[] {
-  const flat = command.replace(/\\\n/g, " ").trim().replace(/;+$/, "");
-  // Quoted text masked at its own length, so a `--jq` filter's `|` or `;` splits nothing.
-  const masked = flat.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (quoted) => "_".repeat(quoted.length));
-  const separators = [...masked.matchAll(/&&|\|\||[;|\n]/g)];
+  const flat = command.replace(/\\\n/g, " ");
+  // Masked at its own length, so the offsets still cut `flat`; a comment reads as blank.
+  const masked = flat
+    .replace(INERT, (text) => (text.startsWith("#") ? " " : "_").repeat(text.length))
+    .replace(/[\s;]+$/, "");
+  // `&&`, `||` and `|` carry the command over the newlines after them.
+  const separators = [...masked.matchAll(/(&&|\|\||\|)\s*|[;\n]/g)];
   const starts = [0, ...separators.map((separator) => separator.index + separator[0].length)];
   return starts.map((start, i) => ({
     part: flat.slice(start, separators[i]?.index),
-    proven: separators.slice(i).every((separator) => separator[0] === "&&"),
+    proven: separators.slice(i).every((separator) => separator[1] === "&&"),
   }));
 }
 
