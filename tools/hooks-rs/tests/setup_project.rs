@@ -341,7 +341,12 @@ fn settings_that_cannot_take_the_rules_are_an_error_and_nothing_is_printed() {
             r#"{"permissions":{"deny":"no"}}"#,
             "permissions.deny is not a list",
         ),
+        (r#"{"permissions":1}"#, "permissions is not an object"),
         (r#"{"permissions":1,"permissions":{}}"#, "repeats a key"),
+        (
+            r#"{"permissions":{},"permissions":{"deny":[]}}"#,
+            "repeats a key",
+        ),
     ] {
         if !accept(dir, text) {
             return;
@@ -350,6 +355,56 @@ fn settings_that_cannot_take_the_rules_are_an_error_and_nothing_is_printed() {
         assert_eq!(out.code, 1, "{text}: {}", out.stderr);
         assert!(out.stderr.contains(why), "{text}: {}", out.stderr);
         assert_eq!(out.stdout, "", "{text}");
+    }
+}
+
+#[test]
+fn settings_that_cannot_be_read_are_an_error_not_a_new_file() {
+    let tmp = repository("init-settings-unreadable");
+    let dir = tmp.path();
+    if !accept(dir, "{}") {
+        return;
+    }
+    fs::write(dir.join(SETTINGS), b"\xff").expect("write the bytes");
+    let out = init(dir);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(out.stdout, "");
+}
+
+#[test]
+fn check_names_a_file_git_ignores() {
+    let tmp = repository("init-check-ignored");
+    write(tmp.path(), ".gitignore", ".claude/*\n");
+    let out = init_with(tmp.path(), "--check");
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    let named = "git ignores .claude/project.env";
+    assert!(out.stderr.contains(named), "{}", out.stderr);
+}
+
+#[test]
+fn check_asks_no_import_of_linked_files() {
+    for (file, link) in [("CLAUDE.md", "AGENTS.md"), ("AGENTS.md", "CLAUDE.md")] {
+        let tmp = repository("init-check-linked");
+        write(tmp.path(), file, "# Both\n");
+        symlink(file, tmp.path().join(link)).expect("link");
+        let out = init_with(tmp.path(), "--check");
+        let asked = out.stderr.contains("lacks the line @AGENTS.md");
+        assert!(!asked, "{file}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn a_linked_worktree_gets_no_lines_of_the_main_checkout() {
+    let tmp = repository("init-worktree");
+    git(
+        tmp.path(),
+        &["commit", "-q", "--allow-empty", "-m", "start"],
+    );
+    git(tmp.path(), &["worktree", "add", "-q", "tree"]);
+    let out = init(&tmp.path().join("tree"));
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    for line in ["() { ", "claudeMdExcludes"] {
+        assert!(!out.stderr.contains(line), "{}", out.stderr);
     }
 }
 

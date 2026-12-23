@@ -59,13 +59,6 @@ pub fn merged(sandbox: bool) -> Result<(Option<String>, Vec<String>), String> {
         &mut Vec::new(),
         &mut kept,
     )?;
-    // A repeated key would take the addition into a copy nothing reads.
-    let mut again = text.clone();
-    let after = object(&text)?;
-    add(&mut again, &after, &want, &mut Vec::new(), &mut Vec::new())?;
-    if again != text {
-        return Err(format!("{PATH} repeats a key: remove the copy, then rerun"));
-    }
     Ok(((text != before).then_some(text), kept))
 }
 
@@ -120,27 +113,30 @@ fn skip(text: &str, from: usize, separator: char) -> usize {
     text.len() - left.len()
 }
 
-/// Where the value at `keys` starts and ends.
-fn span(text: &str, keys: &[String]) -> Option<(usize, usize)> {
+/// Where the value at `keys` starts and ends. A key on the way that is there twice is refused:
+/// an addition into the copy nothing reads would be lost.
+fn span(text: &str, keys: &[String]) -> Result<(usize, usize), String> {
+    let cannot = || format!("{PATH}: cannot add to it");
     let mut start = skip(text, 0, ' ');
     for key in keys {
         let mut at = start + 1;
-        start = loop {
-            // Fails at the closing brace.
-            let (name, end) = value_at(text, skip(text, at, ','))?;
+        let mut found = None;
+        // Fails at the closing brace.
+        while let Some((name, end)) = value_at(text, skip(text, at, ',')) {
             let value = skip(text, end, ':');
-            if name.as_str() == Some(key) {
-                break value;
+            if name.as_str() == Some(key) && found.replace(value).is_some() {
+                return Err(format!("{PATH} repeats a key: remove the copy, then rerun"));
             }
-            at = value_at(text, value)?.1;
-        };
+            at = value_at(text, value).ok_or_else(cannot)?.1;
+        }
+        start = found.ok_or_else(cannot)?;
     }
-    Some((start, value_at(text, start)?.1))
+    Ok((start, value_at(text, start).ok_or_else(cannot)?.1))
 }
 
 /// Put `item` last in the object or list at `keys`, one level deeper than it.
 fn append(text: &mut String, keys: &[String], item: &str) -> Result<(), String> {
-    let (open, end) = span(text, keys).ok_or_else(|| format!("{PATH}: cannot add to it"))?;
+    let (open, end) = span(text, keys)?;
     let close = end - 1;
     let last = text[..close].trim_end().len();
     let comma = if last == open + 1 { "" } else { "," };
