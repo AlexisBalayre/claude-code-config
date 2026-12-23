@@ -1,0 +1,86 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-23T18:29:10.797Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51406564700",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51406564700",
+  "actor": "AlexisBalayre",
+  "commit_sha": "67970dfe35bde771781b8f0fbfff2217dd12992c",
+  "source": "pr",
+  "pr_number": 553,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "mixed diff floor: logic changes in the poster and the recorder"
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "small diff of comments, docs and tests against the written conventions"
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6241008,
+  "duration_ms": 59024,
+  "num_turns": 8,
+  "tokens": {
+    "input": 8,
+    "output": 3057,
+    "cache_read": 162235,
+    "cache_creation": 38596,
+    "total": 203896
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 22,
+      "output": 5270,
+      "cache_read": 299404,
+      "cache_creation": 67804,
+      "cost_usd": 0.3100884
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 26,
+      "output": 3974,
+      "cache_read": 266142,
+      "cache_creation": 36240,
+      "cost_usd": 0.3140124
+    }
+  ],
+  "permission_denials": []
+}
