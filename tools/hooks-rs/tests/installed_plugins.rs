@@ -38,6 +38,10 @@ fn the_projects_install_wins_over_the_users_and_no_other_counts() {
         Some(project.clone())
     );
     assert_eq!(found(&[elsewhere.clone(), users.clone()]), Some(user));
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(&main, &link).expect("a link");
+    let linked = row("project", Some(&link), &project, true);
+    assert_eq!(found(&[linked]), Some(project.clone()));
     assert_eq!(found(&[elsewhere]), None);
     assert_eq!(found(&[row("project", Some(&main), &project, false)]), None);
     assert_eq!(found(&[row("local", None, &project, true)]), None);
@@ -63,7 +67,9 @@ fn a_list_that_fails_hangs_or_is_no_list_is_an_error() {
         ("echo nothing", 20, "expected"),
         ("exec sleep 30", 1, "no answer in 1s"),
     ] {
+        let start = std::time::Instant::now();
         let error = list(script, limit).expect_err(script);
         assert!(error.contains(why), "{error}");
+        assert!(start.elapsed() < Duration::from_secs(15), "not killed");
     }
 }

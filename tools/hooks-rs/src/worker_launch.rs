@@ -481,19 +481,25 @@ fn project_settings(dir: &Path) -> Option<String> {
                 "{file}: {error}; it must be a regular UTF-8 file of at most 1 MiB, or absent"
             ))
         });
+    // Read as empty, it would enable nothing and pass for a project without guards.
+    if let Err(error) = serde_json::from_str::<Value>(&text) {
+        refuse(&format!("{file} is not JSON: {error}"))
+    }
     Some(text)
 }
 
 /// The `guards` folder a worker must load for its git and push guards: the main checkout's, else
-/// the one `installed` finds for the id `settings` enables. `settings` is its worktree's: none
-/// when it wires both guards itself, or never took them from the plugin and no folder is there.
-/// An error when it relies on a plugin that is nowhere.
+/// the one `installed` finds for an id that `settings`, its worktree's, or `main_settings`
+/// enables. None when `settings` wires both guards itself, or neither enables the plugin and no
+/// folder is there. An error when an enabled plugin is nowhere.
 fn guards_plugin(
     main: &Path,
     settings: &str,
+    main_settings: &str,
     installed: &mut dyn FnMut(&str) -> Option<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
-    let ids = enabled(settings, "guards");
+    let mut ids = enabled(settings, "guards");
+    ids.extend(enabled(main_settings, "guards"));
     let settings: Value = serde_json::from_str(settings).unwrap_or_default();
     let commands: Vec<&str> = settings["hooks"]["PreToolUse"]
         .as_array()
@@ -513,7 +519,7 @@ fn guards_plugin(
     let found = plugin_dir(main, "guards", ".claude-plugin/plugin.json")
         .or_else(|| ids.iter().find_map(|id| installed(id)));
     if found.is_none() && !ids.is_empty() {
-        return Err("takes its git and push guards from the guards plugin, and the main checkout holds neither plugins/guards nor vendor/claude-code-config/plugins/guards, and `claude plugin list` shows no install of it for this project".to_owned());
+        return Err("does not wire the git and push guards, the guards plugin is enabled there or in the main checkout, and the main checkout holds neither plugins/guards nor vendor/claude-code-config/plugins/guards, and `claude plugin list` shows no install of it for this project".to_owned());
     }
     Ok(found)
 }
@@ -1097,10 +1103,9 @@ pub fn run(args: &[String]) {
     let own_settings = project_settings(Path::new(&start));
     let main_settings = project_settings(&main).unwrap_or_default();
     if own_settings.is_none() && !enabled(&main_settings, "guards").is_empty() {
-        refuse(&format!("{start} has no .claude/settings.json, while the main checkout's enables guards, so the worker would start unguarded; commit that file to the trunk and merge the trunk into its branch"))
+        refuse(&format!("{start} has no .claude/settings.json, while the main checkout's enables guards, so the worker would start without the project's settings; commit that file to the trunk and merge the trunk into its branch"))
     }
     let project = own_settings.unwrap_or_default();
-    // Asked once, and only for a plugin with no folder in the main checkout.
     let mut rows = None;
     let mut installed_at = |id: &str| {
         let rows = rows.get_or_insert_with(|| {
@@ -1108,7 +1113,7 @@ pub fn run(args: &[String]) {
         });
         install_path(rows, &main, id)
     };
-    let guards = guards_plugin(&main, &project, &mut installed_at)
+    let guards = guards_plugin(&main, &project, &main_settings, &mut installed_at)
         .unwrap_or_else(|reason| refuse(&format!("{start}/.claude/settings.json {reason}")));
     // The local review's agents live in the review plugin, the worker's own skills
     // (address-review-comments, pr-description, resolve-merge-conflicts) in core and

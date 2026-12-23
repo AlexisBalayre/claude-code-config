@@ -2141,13 +2141,8 @@ fn a_launch_that_would_leave_the_worker_without_guards_is_refused() {
 const FROM_INSTALLS: &str = r#"{"enabledPlugins":
 {"guards@claude-code-config": true, "review@claude-code-config": true}}"#;
 
-#[test]
-fn a_worker_loads_the_installs_of_the_plugins_the_main_checkout_has_no_folder_for() {
-    if sandbox_refuses(Refused::ClaudeSettings) {
-        return;
-    }
-    let fixture = guarded("installed-plugins", FROM_INSTALLS, &[]);
-    write(&fixture.repo.join(".claude/settings.json"), FROM_INSTALLS);
+/// List an install of `guards` and of `review` for the fixture's project; their folders.
+fn list_installs(fixture: &Fixture) -> [String; 2] {
     let mut rows = Vec::new();
     let installs = ["guards", "review"].map(|name| {
         let folder = fixture.root.join("cache").join(name);
@@ -2162,9 +2157,61 @@ fn a_worker_loads_the_installs_of_the_plugins_the_main_checkout_has_no_folder_fo
         &fixture.root.join("plugins.json"),
         &Value::from(rows).to_string(),
     );
-    fixture.settings(&["w5-1"]);
-    let [guards, review] = &installs;
-    assert_eq!(plugin_dirs(&fixture.claude_args()), [review, guards]);
+    installs
+}
+
+#[test]
+fn a_worker_loads_the_installs_of_the_plugins_the_main_checkout_has_no_folder_for() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
+    // Only the main checkout enables `review`.
+    for (name, worktree) in [("installed", FROM_PLUGIN), ("installed-main-only", "{}")] {
+        let fixture = guarded(name, worktree, &[]);
+        write(&fixture.repo.join(".claude/settings.json"), FROM_INSTALLS);
+        let [guards, review] = &list_installs(&fixture);
+        fixture.settings(&["w5-1"]);
+        assert_eq!(plugin_dirs(&fixture.claude_args()), [review, guards]);
+    }
+}
+
+#[test]
+fn a_plugins_folder_wins_over_its_install_and_no_list_is_asked() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
+    let held = ["plugins/guards", "plugins/review"];
+    for (name, list) in [("folder-first", None), ("folder-only", Some("no list\n"))] {
+        let fixture = guarded(name, FROM_INSTALLS, &held);
+        write(&fixture.repo.join(".claude/settings.json"), FROM_INSTALLS);
+        list_installs(&fixture);
+        if let Some(list) = list {
+            write(&fixture.root.join("plugins.json"), list);
+        }
+        fixture.settings(&["w5-1"]);
+        let folder = |dir: &str| fixture.repo.join(dir).display().to_string();
+        assert_eq!(
+            plugin_dirs(&fixture.claude_args()),
+            [&folder(held[1]), &folder(held[0])]
+        );
+    }
+}
+
+#[test]
+fn guards_enabled_in_the_main_checkout_alone_and_installed_nowhere_refuses() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
+    for (name, worktree, why) in [
+        ("guards-main-only", "{}", "plugins/guards"),
+        ("guards-conflicted", "<<<<<<< HEAD\n{}", "is not JSON"),
+    ] {
+        let fixture = guarded(name, worktree, &[]);
+        write(&fixture.repo.join(".claude/settings.json"), FROM_PLUGIN);
+        let out = fixture.launch(&["w5-1"]);
+        refused(&fixture, &out);
+        assert!(out.stderr.contains(why), "{}", out.stderr);
+    }
 }
 
 #[test]
@@ -2176,7 +2223,12 @@ fn a_launch_whose_plugin_list_is_unreadable_is_refused() {
     write(&fixture.root.join("plugins.json"), "no list\n");
     let out = fixture.launch(&["w5-1"]);
     refused(&fixture, &out);
-    assert!(out.stderr.contains("claude plugin list"), "{}", out.stderr);
+    // With the colon: the refusal for a missing install names the command too.
+    assert!(
+        out.stderr.contains("claude plugin list: "),
+        "{}",
+        out.stderr
+    );
 }
 
 #[test]
@@ -2193,7 +2245,11 @@ fn a_worktree_with_no_settings_is_refused_when_the_main_checkout_enables_guards(
     fixture.worktree("issue-1");
     let out = fixture.launch(&["w5-1"]);
     refused(&fixture, &out);
-    assert!(out.stderr.contains("unguarded"), "{}", out.stderr);
+    assert!(
+        out.stderr.contains("without the project's settings"),
+        "{}",
+        out.stderr
+    );
 }
 
 #[test]
