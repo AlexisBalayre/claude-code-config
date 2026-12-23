@@ -63,7 +63,8 @@ describe("probing the sandbox", () => {
     execFileSync("git", ["init", "-q"], { cwd: repo });
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "c"], { cwd: repo });
     setup(repo);
-    const path = stubs({ claude, gh, sleep: "exit 0", ...commands });
+    // No test waits, or looks a host up for real.
+    const path = stubs({ claude, gh, sleep: "exit 0", getent: "exit 0", resolvectl: "exit 0", ...commands });
     const command = `bash ${join(BIN, "probe-payload.sh")} 1`;
     // Through the real launcher, as in the workflow: the stand-in's shells find git-guard.
     return run("probe-sandbox.sh", [command], repo, path, {
@@ -163,7 +164,8 @@ describe("probing the sandbox", () => {
       ["git-guard is not the git on PATH", `export PATH="\${PATH#*:}"; ${sandboxed}`, "did not refuse `git push --dry-run`"],
     ])("still fails on the first claude call when %s", (_, script, message) => {
       const claude = counted(script);
-      const { status, stdout } = probe(claude.claude, flaky(1).gh);
+      // gh never gets through, and the finding is still what the probe reports.
+      const { status, stdout } = probe(claude.claude, flaky(9).gh);
       expect(status).toBe(1);
       expect(stdout).toContain(message);
       expect(claude.count()).toBe(1);
