@@ -7,11 +7,11 @@ import {
   findingId,
   findingMarker,
   fingerprint,
+  listedLogins,
   MAX_COMMENTS,
   type Ruling,
   rulings,
 } from "./dislikes.utils";
-import { dislikeLogins } from "./opt-ins.utils";
 import { carryOwnerCuts, standingMarkers } from "./owner-cut.utils";
 import { positiveInt } from "./preflight.utils";
 import { storedRecords } from "./prior-records.utils";
@@ -116,9 +116,7 @@ function readRulings(
 ): { ruled: Ruling[]; held: string[] | null; truncated: boolean } | null {
   let logins: string[];
   try {
-    // The default branch's profile: the contents API with no `ref`.
-    const content = gh(["api", `repos/${repository}/contents/.claude/project.env`, "--jq", ".content"]);
-    logins = dislikeLogins(Buffer.from(content, "base64").toString("utf8"));
+    logins = listedLogins(repository, gh);
   } catch {
     warn("could not read REVIEW_DISLIKE_LOGINS; suppressing nothing");
     return null;

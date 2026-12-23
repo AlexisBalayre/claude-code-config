@@ -2,9 +2,12 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 
-// The weekly retro is optional in a project that copies this package, and its test reads the
-// workflow at import.
-const retro = existsSync(new URL("../../.github/workflows/review-retro.yml", import.meta.url));
+// Optional in a project that copies this package, and each test reads its workflow at import.
+const absent = (workflow: string) => !existsSync(new URL(`../../.github/workflows/${workflow}`, import.meta.url));
+const optional = [
+  ["review-retro.yml", "test/integration/review-retro-workflow.test.ts"],
+  ["claude-review-dislikes.yml", "test/integration/closed-pr-dislikes.test.ts"],
+];
 
 // Self-contained (no shared factory): this package rides along in repos that
 // are not pnpm workspaces. Coverage is not thresholded here; the logic worth
@@ -23,6 +26,6 @@ export default defineConfig({
     // Tests that spawn git and tsx outrun the 5 s default when several verifies share the machine.
     testTimeout: 30_000,
     include: ["test/**/*.test.ts"],
-    exclude: [...configDefaults.exclude, ...(retro ? [] : ["test/integration/review-retro-workflow.test.ts"])],
+    exclude: [...configDefaults.exclude, ...optional.flatMap(([workflow, test]) => (absent(workflow) ? [test] : []))],
   },
 });

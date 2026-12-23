@@ -277,6 +277,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 │   ├── CODEOWNERS             # default reviewer for every path
 │   └── workflows/
 │       ├── claude-code-review.yml # the CI review pipeline (preflight → model → poster)
+│       ├── claude-review-dislikes.yml # weekly: records the 👎 on closed PRs' findings, no model
 │       └── quality.yml        # project.env's lint, typecheck and tests, plus the dash and agent-config checks
 ├── .claude-plugin/            # marketplace.json and shipped.txt: the published plugins and their contents
 ├── plugins/                   # the core, review, guards, engineering and lead-board plugins
