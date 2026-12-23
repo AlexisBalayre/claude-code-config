@@ -75,7 +75,7 @@ Present a keep-or-delete table for each set below that the repository holds and 
 
 | Set | Delete when |
 | :-- | :---------- |
-| CI review pipeline: `.github/workflows/claude-code-review.yml`, `.github/workflows/review-retro.yml`, `tools/review/`, the `review` plugin (its `enabledPlugins` line in `.claude/settings.json`) | the repo is not on GitHub, or the user doesn't want automated PR review |
+| CI review pipeline: `.github/workflows/claude-code-review.yml`, `.github/workflows/review-retro.yml`, `.github/workflows/claude-review-dislikes.yml`, `tools/review/`, the `review` plugin (its `enabledPlugins` line in `.claude/settings.json`) | the repo is not on GitHub, or the user doesn't want automated PR review |
 | This template's own marketplace: `.claude-plugin/`, `plugins/core/` and `plugins/engineering/`, never the rest of `plugins/` | `.claude-plugin/marketplace.json` is present and named `claude-code-config`, as in a "Use this template" copy: the project installs these plugins from the `AlexisBalayre/claude-code-config` marketplace; rewrite the Plugins section of `docs/explanation/claude-directory.md` to say so |
 
 Then drop the matching keys from `.env.example` and update every catalog: the counts and trees in `docs/explanation/claude-directory.md` and `README.md`.

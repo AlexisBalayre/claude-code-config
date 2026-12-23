@@ -35,6 +35,13 @@ fn check_run(workflow: &str, name: &str, status: &str, conclusion: &str) -> Valu
     })
 }
 
+fn serve_profile(fixture: &LeadRepo, text: &str) {
+    write(
+        &fixture.tmp.path().join("gh/profile.json"),
+        &json!({"text": text}).to_string(),
+    );
+}
+
 fn add_worktree(fixture: &LeadRepo, name: &str) {
     let (branch, dir) = (format!("feature/{name}"), format!(".worktrees/{name}"));
     git(
@@ -408,11 +415,7 @@ fn leaves_a_ruled_false_positive_out_of_the_head_s_importants() {
     let ids = [ruled.as_str(), unruled.as_str()];
     count_findings(&mut state, &fixture.head, &fixture.head, &ids, &threads);
     fixture.serve(&[ready_pr(1, &fixture.head)], &state);
-    let profile = json!({"text": "REVIEW_DISLIKE_LOGINS=\"octo\"\n"});
-    write(
-        &fixture.tmp.path().join("gh/profile.json"),
-        &profile.to_string(),
-    );
+    serve_profile(&fixture, "REVIEW_DISLIKE_LOGINS=\"octo\"\n");
     let row = fixture.row("#1 ");
     // Round 2: the summary comment's round on top of the posted review.
     assert!(row.contains("| review r2, 1 important |"), "{row}");
@@ -483,11 +486,7 @@ fn passes_a_small_pr_only_while_the_default_branch_sets_the_key() {
         row.contains("ready FAIL [claude-review,review,importants]"),
         "{row}"
     );
-    let profile = json!({"text": "REVIEW_SMALL_PR_LINES=10\n"});
-    write(
-        &fixture.tmp.path().join("gh/profile.json"),
-        &profile.to_string(),
-    );
+    serve_profile(&fixture, "REVIEW_SMALL_PR_LINES=10\n");
     let row = fixture.row("#1 ");
     assert!(row.contains("| ready PASS |"), "{row}");
 }

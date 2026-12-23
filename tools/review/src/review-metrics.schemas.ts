@@ -222,7 +222,7 @@ export const metricsRecordSchema = z.object({
     .string()
     .nullable()
     .describe(
-      "Why the round is no verdict on the diff: the review step did not succeed, it left no structured output that matches the schema, a full review spawned no reviewer, or a spawned reviewer never returned. It also sets is_error; null when the record is a verdict.",
+      "Why the round is no verdict on the diff: the review step did not succeed, it left no structured output that matches the schema, a full review spawned no reviewer, a spawned reviewer never returned, or no read of the PR's title and body is known to have succeeded. It also sets is_error; null when the record is a verdict.",
     ),
   cost_usd: z.number().nullable(),
   duration_ms: z.number().int().nullable(),
@@ -242,6 +242,28 @@ export const metricsRecordSchema = z.object({
     .describe(
       "Tool calls the run's permission rules refused, as the result reports them; null when the result carries no list.",
     ),
+});
+
+/**
+ * A listed login's 👎 on a finding of a closed PR, one per comment, as
+ * `dislikes/<comment_id>.json` on `ci/review-metrics`. Not a run record, and not under
+ * `records/`, which the preflight reads as earlier rounds.
+ */
+export const dislikeRecordSchema = z.object({
+  schema_version: z.literal(1),
+  timestamp: z.string(),
+  repository: z.string(),
+  pr_number: z.number().int(),
+  pr_state: z.enum(["CLOSED", "MERGED"]),
+  pr_closed_at: z.string().nullable(),
+  comment_id: z.number().int(),
+  comment_url: z.string(),
+  file: z.string(),
+  finding_id: z.string(),
+  fingerprint: z.string().nullable(),
+  // The comment as posted, marker line aside, cut to 2000 characters. Untrusted: it quotes the PR.
+  text: z.string(),
+  disliked_by: z.array(z.object({ login: z.string(), at: z.string() })),
 });
 
 /** The poster's hand-off to the metrics step, written as `posted.json`. */

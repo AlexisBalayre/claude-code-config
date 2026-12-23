@@ -710,7 +710,6 @@ fn strips_line_separators_and_bidi_marks_from_a_title() {
     );
 }
 
-/// The summary comment the poster edits each round, as `HEAD_STATE` lists it.
 #[test]
 fn reads_a_round_that_left_only_its_summary_comment() {
     for end in ["comments", "opening"] {
