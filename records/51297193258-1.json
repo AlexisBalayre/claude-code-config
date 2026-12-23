@@ -1,0 +1,67 @@
+{
+  "schema_version": 15,
+  "timestamp": "2026-12-23T09:25:38.189Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51297193258",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51297193258",
+  "actor": "AlexisBalayre",
+  "commit_sha": "16e4373135c4c958c3c9a599938a71a581e72f9e",
+  "source": "pr",
+  "pr_number": 520,
+  "action": "review",
+  "reviewers_spawned": [],
+  "reviewers_returned": [],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "00db839ca9d1f308b1d891b06a173bc33c883421",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/src/dislikes.utils.ts",
+      "line": "127",
+      "description": "Test adequacy: the dedupe by comment_id (`new Map(listed.map(...))`) is not pinned. The mutant `const marked = listed;` has no visible effect in any test I traced.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.2230223,
+  "duration_ms": 11217,
+  "num_turns": 7,
+  "tokens": {
+    "input": 10,
+    "output": 1183,
+    "cache_read": 175443,
+    "cache_creation": 48407,
+    "total": 225043
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 10,
+      "output": 1183,
+      "cache_read": 175443,
+      "cache_creation": 48407,
+      "cost_usd": 0.2230223
+    }
+  ],
+  "permission_denials": []
+}
