@@ -1,0 +1,74 @@
+{
+  "schema_version": 15,
+  "timestamp": "2026-12-23T14:36:10.132Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51357405623",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51357405623",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d68e852e26c91dd6529639ee4bea13fc66c00101",
+  "source": "pr",
+  "pr_number": 542,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "tests-only 20-line refactor; the roster needs at least one reviewer and quality covers it cheaply"
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [],
+  "refuted_findings": [],
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The reviewer could not load docs/conventions/core.md and testing.md; the injection step was not run, so it judged from the diff and AGENTS.md. No finding depended on a quoted clause."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.18417460000000002,
+  "duration_ms": 18772,
+  "num_turns": 5,
+  "tokens": {
+    "input": 6,
+    "output": 1578,
+    "cache_read": 100400,
+    "cache_creation": 26689,
+    "total": 128673
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 12,
+      "output": 2445,
+      "cache_read": 128346,
+      "cache_creation": 42733,
+      "cost_usd": 0.18417460000000002
+    }
+  ],
+  "permission_denials": []
+}
