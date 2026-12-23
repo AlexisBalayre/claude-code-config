@@ -1,0 +1,151 @@
+{
+  "schema_version": 16,
+  "timestamp": "2026-12-23T17:17:15.308Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51391409502",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51391409502",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f9fc4c07f036f3589088fd37d515f30dcfaa2aca",
+  "source": "pr",
+  "pr_number": 543,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "mixed diff floor: correctness on opus; 46-line shell filter delta"
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "test changes on a fix PR; small delta"
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "one test-adequacy important, no risky code"
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "4735456aee8dc1f17baeebdf61ab8065b40a4242",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/bin/probe-sandbox.sh",
+      "line": "21, 38-40",
+      "description": "The diagnostics print `getent ahosts` and `resolvectl query` output unfiltered. Both print the canonical name of api.github.com, which can be a private host name from the calling repo's runner. This breaks the change's own rule of 'this host's address and the name servers, no other line or name'.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/test/integration/pin-and-probe.test.ts",
+      "line": "61-77",
+      "description": "Test adequacy: no test fails if `export BASH_DEFAULT_TIMEOUT_MS=180000` in probe-sandbox.sh is deleted or lowered under the payload's 90 s of waits; the stand-in claude never reads its environment.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/test/integration/pin-and-probe.test.ts",
+      "line": "67",
+      "description": "Test adequacy: the stand-in `sleep` is `exit 0`, so no test checks the pause values 15/30/45, that a pause happens, or that no sleep follows the fourth attempt.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/bin/probe-payload.sh",
+      "line": "19-26",
+      "description": "Test adequacy: no test pins that the gh retry loop runs after the git-guard loop, so moving it back above leaves every test passing.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/review/test/integration/pin-and-probe.test.ts",
+      "line": "148-156",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-no-address-fallback",
+      "description": "Test adequacy: `${found:-no address}` in probe-sandbox.sh has no assertion; reverting to `$1: $found` leaves every test passing, and a runner with no answer would print a bare `getent: `.",
+      "body": "Test adequacy: the `${found:-no address}` fallback added at `tools/review/bin/probe-sandbox.sh` line 24 is asserted nowhere. The only test that reads the lookup lines (the diagnostics test, lines 189-207) stubs an address into both lookups, so it never reaches the empty path. The loopback tests that use the default stubs (`getent: \"exit 0\"`, `resolvectl: \"exit 0\"`) do reach it, but assert nothing on stdout. Reverting to `echo \"$(date -u +%T) $1: $found\"` keeps the suite green, and a runner without `resolvectl` or systemd-resolved would then print a bare `resolvectl: `, in the loopback case this diagnostic exists to explain.\n\nAdd to \"fails after four refused calls, having waited between them\", whose stubs already print nothing:\n\n```ts\nexpect(stdout).toMatch(/ getent: no address\\n/);\nexpect(stdout).toMatch(/ resolvectl: no address\\n/);\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/pin-and-probe.test.ts",
+      "line": "195-198",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-adequacy-filter-multi-address",
+      "description": "Each lookup stub in the diagnostics test prints one distinct address, so keeping two different addresses and the sort-and-join order are untested; a getent stub adding `::1 STREAM` beside 127.0.0.1 would close it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "Security was not spawned although the delta touches a diagnostic that redacts private hostnames from logs; the prior security important was fixed by a pure address filter and correctness traced that filter without finding a leak."
+    },
+    {
+      "component": "orchestrator",
+      "description": "Quality was not spawned on this incremental round: the delta changes one code comment and tests, with no docs, conventions or protocol surface."
+    }
+  ],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.7343781999999999,
+  "duration_ms": 118450,
+  "num_turns": 11,
+  "tokens": {
+    "input": 10,
+    "output": 7216,
+    "cache_read": 229243,
+    "cache_creation": 44410,
+    "total": 280879
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-5",
+      "input": 30,
+      "output": 12196,
+      "cache_read": 334902,
+      "cache_creation": 79546,
+      "cost_usd": 0.4209902000000001
+    },
+    {
+      "model": "claude-opus-5-5",
+      "input": 18,
+      "output": 6433,
+      "cache_read": 106655,
+      "cache_creation": 32665,
+      "cost_usd": 0.313388
+    }
+  ],
+  "permission_denials": []
+}
