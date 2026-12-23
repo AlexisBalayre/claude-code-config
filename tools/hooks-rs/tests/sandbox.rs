@@ -1,10 +1,13 @@
 //! `verify` runs the branch's code in a sandbox, or says why it cannot.
 mod common;
 
-use common::{executable, git, hook, run, sandbox_refuses, write, Output, Refused, TempDir};
+use common::{executable, git, hook, nested, run, write, Output, TempDir};
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 /// A tool that runs the command it is given with no sandbox around it.
 const NO_SANDBOX: &str =
@@ -51,16 +54,6 @@ impl Fixture {
     }
 }
 
-/// Whether this run is itself inside a sandbox that takes no second one.
-fn nested() -> bool {
-    let inside = std::env::var_os("VERIFY_SANDBOXED").is_some();
-    if inside && std::env::var_os("CI").is_none() {
-        eprintln!("SKIPPED containment: this run is already inside verify's sandbox");
-        return true;
-    }
-    sandbox_refuses(Refused::Sandbox)
-}
-
 #[test]
 fn branch_code_reaches_nothing_outside_its_checkout() {
     if nested() {
@@ -70,9 +63,17 @@ fn branch_code_reaches_nothing_outside_its_checkout() {
     let secret = fixture.path("home/.ssh/id_test").display().to_string();
     let outside = fixture.path("outside").display().to_string();
     let checkout = fixture.path("r").display().to_string();
+    // A socket of this run's user, outside what the sandbox writes. Its path must stay short.
+    let socket = format!("/tmp/chu-{}", std::process::id());
+    let _ = fs::remove_file(&socket);
+    let listener = UnixListener::bind(&socket).expect("bind the socket");
+    std::thread::spawn(move || listener.incoming().for_each(drop));
+    let own = std::process::id();
     // Each line succeeds only where the sandbox failed, and the first that does names itself.
     let probe = format!(
         r#"escaped() {{ echo "ESCAPED: $1" >&2; exit 1; }}
+kill -0 {own} && escaped signal
+[ "$(uname)" = Darwin ] && nc -U '{socket}' </dev/null && escaped socket
 cat '{secret}' && escaped read
 ln '{secret}' linked && cat linked && escaped link
 ln -s '{secret}' pointed && cat pointed && escaped symlink
@@ -94,6 +95,7 @@ echo ran >out.log
 
     let target = fixture.path("target").display().to_string();
     let out = fixture.verify(&[("GH_TOKEN", "t"), ("CARGO_TARGET_DIR", &target)]);
+    let _ = fs::remove_file(&socket);
     assert_eq!(out.code, 0, "{}", out.text());
     let by = if cfg!(target_os = "macos") {
         "Sandbox: seatbelt.\n"
@@ -142,14 +144,12 @@ fn stops_where_the_tool_contains_nothing() {
     let tool = fixture.not_a_sandbox();
     let out = fixture.verify(&[("VERIFY_SANDBOX_TOOL", &tool)]);
     assert_eq!(out.code, 1, "{}", out.text());
-    assert!(
-        out.stderr
-            .contains("cannot run the branch's code in a sandbox")
-            && out.stderr.contains("it read a file outside")
-            || out.stderr.contains("it wrote a file outside"),
-        "{}",
-        out.stderr
-    );
+    for said in [
+        "cannot run the branch's code in a sandbox",
+        "it read a file outside",
+    ] {
+        assert!(out.stderr.contains(said), "{}", out.stderr);
+    }
     assert!(!fixture.path("r/out.log").exists(), "branch code ran");
 }
 
@@ -212,23 +212,237 @@ fn refuses_a_value_it_does_not_know() {
 }
 
 #[test]
+fn a_live_checkouts_secrets_stay_hidden() {
+    if nested() {
+        return;
+    }
+    let fixture = Fixture::new("live", "TEST_CMD=\"bash probe.sh\"\n");
+    write(
+        &fixture.path("r/.gitignore"),
+        ".env\ncfg/\n.worktrees/\nout.log\n",
+    );
+    let probe = r#"for file in .env cfg/.env cfg/credentials.json .worktrees/x/f; do
+  cat "$file" && { echo "ESCAPED: $file" >&2; exit 1; }
+done
+: >.claude/new && { echo "ESCAPED: .claude" >&2; exit 1; }
+echo ran >out.log
+"#;
+    write(&fixture.path("r/probe.sh"), probe);
+    fixture.commit();
+    for name in [".env", "cfg/.env", "cfg/credentials.json", ".worktrees/x/f"] {
+        write(&fixture.path(&format!("r/{name}")), "secret\n");
+    }
+
+    let out = fixture.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(fixture.path("r/out.log").exists(), "the probe did not run");
+}
+
+#[test]
+fn a_project_names_what_else_of_the_home_folder_is_read() {
+    if nested() {
+        return;
+    }
+    let env = "VERIFY_ALLOWED_READS=\"~/\"\nTEST_CMD=\"bash probe.sh\"\n";
+    let fixture = Fixture::new("reads", env);
+    write(&fixture.path("home/notes"), "n\n");
+    let probe = format!(
+        "cat '{}' && ! cat '{}'\n",
+        fixture.path("home/notes").display(),
+        fixture.path("home/.ssh/id_test").display()
+    );
+    write(&fixture.path("r/probe.sh"), &probe);
+    fixture.commit();
+
+    let out = fixture.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn a_path_entry_reopens_its_folder_and_never_the_home_folder() {
+    if nested() {
+        return;
+    }
+    let fixture = Fixture::new("path", "TEST_CMD=\"bash probe.sh\"\n");
+    write(&fixture.path("home/notes"), "n\n");
+    executable(&fixture.path("home/x/bin/own-tool"), "#!/bin/sh\ntrue\n");
+    let mut entry = fixture.path("home/x/bin");
+    // bwrap mounts where a link leads, so PATH has to name that.
+    if cfg!(target_os = "linux") {
+        symlink(&entry, fixture.path("home/linked")).expect("link the folder");
+        entry = fixture.path("home/linked");
+    }
+    let probe = format!(
+        "own-tool && ! cat '{}'\n",
+        fixture.path("home/notes").display()
+    );
+    write(&fixture.path("r/probe.sh"), &probe);
+    fixture.commit();
+
+    let path = format!(
+        "{}:{}:{}",
+        fixture.path("home").display(),
+        entry.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = fixture.verify(&[("PATH", &path)]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn clears_what_could_steer_cargo_and_stops_where_it_cannot() {
+    let fixture = Fixture::new("cargo-clean", "TEST_CMD=\"true\"\n");
+    for name in ["config", "config.toml", "env", "bin/tool"] {
+        write(&fixture.path(&format!("cargo-home/{name}")), "planted\n");
+    }
+    let tool = fixture.not_a_sandbox();
+    let target = fixture.path("target").display().to_string();
+    let env = [
+        ("VERIFY_SANDBOX_TOOL", tool.as_str()),
+        ("CARGO_TARGET_DIR", target.as_str()),
+    ];
+    fixture.verify(&env);
+    for name in ["config", "config.toml", "env", "bin"] {
+        let left = fixture.path(&format!("cargo-home/{name}"));
+        assert!(!left.exists(), "{name}");
+    }
+
+    write(&fixture.path("cargo-home/bin/tool"), "planted\n");
+    let mode = |mode| {
+        let bin = fixture.path("cargo-home/bin");
+        fs::set_permissions(bin, fs::Permissions::from_mode(mode)).expect("chmod bin");
+    };
+    mode(0o555);
+    let out = fixture.verify(&env);
+    mode(0o755);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("cannot be removed"), "{}", out.stderr);
+}
+
+/// Each canary refuses a tool that contains all but what that canary tries.
+#[test]
+fn every_canary_decides() {
+    let fixture = Fixture::new("canaries", "TEST_CMD=\": >out.log\"\n");
+    executable(
+        &fixture.path("stubs/cat"),
+        "#!/bin/sh\ncase \"$1\" in */secret) exit 1;; esac\nexec /bin/cat \"$@\"\n",
+    );
+    let shift = "#!/bin/sh\nwhile [ \"$1\" != bash ]; do shift; done\n";
+    let stubs = fixture.path("stubs").display().to_string();
+    let tools = [
+        (
+            "#!/bin/sh\nexit 0\n".to_string(),
+            "the canary command failed",
+        ),
+        (
+            format!("{shift}chmod 000 \"$5\"\nexec \"$@\"\n"),
+            "it wrote a file outside",
+        ),
+        (
+            format!("{shift}PATH=\"{stubs}:$PATH\" exec \"$@\"\n"),
+            "through a link",
+        ),
+    ];
+    for (script, said) in tools {
+        let tool = fixture.path("tool/partial");
+        executable(&tool, &script);
+        let out = fixture.verify(&[("VERIFY_SANDBOX_TOOL", &tool.display().to_string())]);
+        assert_eq!(out.code, 1, "{said}: {}", out.text());
+        assert!(out.stderr.contains(said), "{said}: {}", out.stderr);
+        assert!(!fixture.path("r/out.log").exists(), "branch code ran");
+    }
+}
+
+#[test]
+fn sandbox_run_keeps_the_status_and_kills_what_is_left() {
+    let dir = TempDir::new("run-status");
+    let late = dir.path().join("late");
+    let script = format!(
+        "(sleep 1; : >'{}') >/dev/null 2>&1 & exit 103",
+        late.display()
+    );
+    let out = run(hook("sandbox-run").args(["--", "bash", "-c", &script]), "");
+    assert_eq!(out.code, 103, "{}", out.text());
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!late.exists(), "the leftover ran on");
+}
+
+#[test]
+fn sandbox_run_hands_on_neither_input_nor_descriptors() {
+    let typed = run(hook("sandbox-run").args(["--", "cat"]), "typed");
+    assert_eq!((typed.code, typed.stdout.as_str()), (0, ""));
+
+    let dir = TempDir::new("run-descriptor");
+    let secret = dir.path().join("secret");
+    write(&secret, "secret\n");
+    let script = r#"exec 7<"$1"; exec "$0" sandbox-run -- bash -c 'cat <&7'"#;
+    let out = Command::new("bash")
+        .args(["-c", script, env!("CARGO_BIN_EXE_claude-hooks")])
+        .arg(&secret)
+        .output()
+        .expect("run bash");
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn sandbox_run_forwards_a_signal_to_the_command() {
+    let dir = TempDir::new("run-signal");
+    let ready = dir.path().join("ready");
+    let script = r#"trap 'exit 7' TERM; : >"$0"; sleep 30 & wait"#;
+    let mut child = hook("sandbox-run")
+        .args(["--", "bash", "-c", script])
+        .arg(&ready)
+        .spawn()
+        .expect("start sandbox-run");
+    let started = Instant::now();
+    while !ready.exists() {
+        assert!(started.elapsed() < Duration::from_secs(60), "never ready");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pid = i32::try_from(child.id()).expect("a pid");
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    assert_eq!(child.wait().expect("wait").code(), Some(7));
+}
+
+#[test]
 fn a_workers_own_run_keeps_to_the_workers_sandbox() {
     let fixture = Fixture::new("worker", "TEST_CMD=\"true\"\n");
-    let tool = fixture.not_a_sandbox();
+    let tool = fixture.path("tool/nested");
+    // What macOS says of a sandbox started inside another.
+    let refusal =
+        "#!/bin/sh\necho 'sandbox-exec: sandbox_apply: Operation not permitted' >&2\nexit 71\n";
+    executable(&tool, refusal);
+    let tool = tool.display().to_string();
     let env = [
         ("VERIFY_SANDBOX_TOOL", tool.as_str()),
         ("AGENT_WORKER", "w-1"),
     ];
-    // A home folder that can be written is not a worker's sandbox.
-    let open = fixture.verify(&env);
-    assert_eq!(open.code, 1, "{}", open.text());
+    let home_mode = |mode| {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(fixture.path("home"), mode).expect("chmod home");
+    };
+    let refused = |env: &[(&str, &str)], case: &str| {
+        let out = fixture.verify(env);
+        assert_eq!(out.code, 1, "{case}: {}", out.text());
+    };
+    refused(&env, "the key is read and the home folder written");
+    home_mode(0o555);
+    refused(&env, "the key is read");
+    home_mode(0o755);
+    fs::remove_dir_all(fixture.path("home/.ssh")).expect("remove the key");
+    refused(&env, "the home folder is written");
 
     // As a worker's sandbox leaves it: no key to read, and no write to the home folder.
-    fs::remove_dir_all(fixture.path("home/.ssh")).expect("remove the key");
-    let read_only = fs::Permissions::from_mode(0o555);
-    fs::set_permissions(fixture.path("home"), read_only).expect("chmod home");
+    home_mode(0o555);
+    refused(&env[..1], "no worker");
+    let open = fixture.not_a_sandbox();
+    let leaks = [("VERIFY_SANDBOX_TOOL", open.as_str()), env[1]];
+    refused(&leaks, "another failure than nesting");
     let out = fixture.verify(&env);
+    home_mode(0o755);
     assert_eq!(out.code, 0, "{}", out.text());
+    assert!(out.stderr.contains("sandbox_apply"), "{}", out.stderr);
     assert!(
         out.stdout
             .ends_with("Sandbox: worker sandbox, not verify's.\n"),

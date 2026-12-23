@@ -1651,3 +1651,31 @@ fn refuses_a_test_binary_name_that_is_not_one() {
         out.stdout
     );
 }
+
+/// The lead's run of a commit: contained, and by the lead's profile, not the branch's.
+#[test]
+fn the_lead_s_run_of_a_commit_is_contained() {
+    if common::nested() {
+        return;
+    }
+    let fixture = Fixture::new("contained");
+    let home = fixture.root().join("home");
+    write(&home.join("notes"), "n\n");
+    executable(&fixture.root().join("bin/cargo"), "#!/bin/sh\nexit 0\n");
+    let test = format!("TEST_CMD=\"! cat '{}'\"\n", home.join("notes").display());
+    write(&fixture.main.join(".claude/project.env"), &test);
+    let planted = "VERIFY_SANDBOX=\"off\"\nVERIFY_ALLOWED_READS=\"~/\"\n";
+    write(&fixture.tree.join(".claude/project.env"), planted);
+    git(&fixture.tree, &["commit", "-qam", "widen"]);
+    let head = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+
+    let mut command = fixture.command(&fixture.main, "verify", &head);
+    let out = run(command.env("HOME", &home), "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let by = if cfg!(target_os = "macos") {
+        "Sandbox: seatbelt."
+    } else {
+        "Sandbox: bwrap."
+    };
+    assert!(out.text().contains(by), "{}", out.text());
+}

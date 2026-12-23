@@ -5,7 +5,7 @@
 #![allow(unsafe_code)]
 use crate::common::{agent_work, git, Config};
 use crate::worker_launch::denied_reads;
-use std::os::unix::fs::DirBuilderExt;
+use crate::worker_merge::fresh_dir;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -17,6 +17,11 @@ const KEY: &str = "VERIFY_SANDBOX";
 /// Names the sandbox tool in place of the system's, for the tests. The canaries judge whatever
 /// it names, so it cannot pass for a sandbox without being one.
 const TOOL: &str = "VERIFY_SANDBOX_TOOL";
+const NAME: &str = if cfg!(target_os = "macos") {
+    "seatbelt"
+} else {
+    "bwrap"
+};
 
 /// What the branch's code takes of this run's environment. Anything else, tokens included, stays
 /// out.
@@ -51,7 +56,6 @@ struct Active {
 static ACTIVE: OnceLock<Active> = OnceLock::new();
 
 /// The paths a sandbox is built from, each resolved.
-#[derive(Default)]
 struct Rules {
     /// Unreadable, but for what `open` names below them.
     closed: Vec<PathBuf>,
@@ -81,11 +85,27 @@ fn scratch_dir(prefix: &str) -> Result<PathBuf, String> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
     let dir = real("/tmp").join(format!("{prefix}-{}-{nanos}", std::process::id()));
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&dir)
-        .map_err(|error| format!("{}: {error}", dir.display()))?;
+    fresh_dir(&dir)?;
     Ok(dir)
+}
+
+/// Delete the scratch folders of runs a signal ended before `leave`. No run lasts a day.
+fn sweep() {
+    let old = |entry: &std::fs::DirEntry| {
+        let changed = entry.metadata().and_then(|meta| meta.modified());
+        changed.is_ok_and(|at| at.elapsed().is_ok_and(|age| age.as_secs() > 86_400))
+    };
+    for entry in std::fs::read_dir("/tmp").into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with("chv-") && old(&entry) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn rustup_home() -> Option<PathBuf> {
+    std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|home| home.join(".rustup")))
 }
 
 /// The toolchain folders of `PATH` that lie in a closed folder. A `bin` brings its `lib`,
@@ -108,7 +128,6 @@ fn toolchain(closed: &[PathBuf]) -> Vec<PathBuf> {
         }
         open.push(entry);
     }
-    open.retain(|dir| dir.is_dir());
     open
 }
 
@@ -122,27 +141,28 @@ fn secret_name(name: &str) -> bool {
 
 /// The ignored secrets of a live checkout, and the other worktrees under a main checkout. A tree
 /// `verify` checked out itself holds none.
-fn live_secrets(checkout: &Path) -> Vec<PathBuf> {
-    let listed = git(
-        checkout,
-        &[
-            "ls-files",
-            "-z",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "--directory",
-        ],
-    )
-    .unwrap_or_default();
+fn live_secrets(checkout: &Path) -> Result<Vec<PathBuf>, String> {
+    let ignored = [
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+    ];
+    let listed = git(checkout, &ignored).ok_or("git cannot list this tree's ignored files")?;
     let mut hidden: Vec<PathBuf> = listed
         .split('\0')
-        .filter(|path| !path.ends_with('/'))
-        .filter(|path| secret_name(path.rsplit('/').next().unwrap_or(path)))
+        // Packages and build outputs name files `credentials*` that hold no secret.
+        .filter(|path| {
+            !path
+                .split('/')
+                .any(|part| part == "node_modules" || part == "target")
+        })
+        .filter(|path| path.split('/').any(secret_name))
         .map(|path| checkout.join(path))
         .collect();
     hidden.push(checkout.join(".worktrees"));
-    hidden
+    Ok(hidden)
 }
 
 /// Make `dir`, a folder the branch writes and this run also reaches outside the sandbox. A link
@@ -176,23 +196,23 @@ fn cargo_home(checkout: &Path, scratch: &Path) -> Result<PathBuf, String> {
         Some(dir) if dir.is_dir() => dir,
         _ => own_dir(&scratch.join("cargo"), checkout)?,
     };
-    for name in ["config", "config.toml", "env"] {
-        let _ = std::fs::remove_file(dir.join(name));
+    for name in ["config", "config.toml", "env", "bin"] {
+        let path = dir.join(name);
+        let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir_all(&path));
+        let left = path.symlink_metadata();
+        if !left.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+            return Err(format!("{} cannot be removed: delete it", path.display()));
+        }
     }
-    let _ = std::fs::remove_dir_all(dir.join("bin"));
     Ok(dir)
 }
 
-struct Folders<'a> {
-    scratch: &'a Path,
-    cargo: &'a Path,
-}
-
 fn rules(
+    config: &Config,
     checkout: &Path,
     git_dirs: &[PathBuf],
     live: bool,
-    folders: &Folders,
+    own: [&Path; 2],
 ) -> Result<Rules, String> {
     let system: &[&str] = if cfg!(target_os = "macos") {
         &[
@@ -217,18 +237,13 @@ fn rules(
     if cfg!(target_os = "linux") {
         open.push(PathBuf::from("/run/systemd/resolve"));
     }
-    let rustup = std::env::var_os("RUSTUP_HOME")
-        .map(PathBuf::from)
-        .or_else(|| home().map(|home| home.join(".rustup")));
-    open.extend(rustup.map(real));
+    open.extend(rustup_home().map(real));
     open.extend(git_dirs.iter().map(real));
-    let extra = Config::load_main(&checkout).get("VERIFY_ALLOWED_READS");
+    // `config` is the caller's: a branch cannot name what of the home folder it reads.
+    let extra = config.get("VERIFY_ALLOWED_READS");
     open.extend(extra.split_whitespace().map(expand));
-    let mut writable = vec![
-        checkout.clone(),
-        folders.scratch.to_path_buf(),
-        folders.cargo.to_path_buf(),
-    ];
+    let mut writable = vec![checkout.clone()];
+    writable.extend(own.map(Path::to_path_buf));
     if let Some(target) = std::env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty()) {
         writable.push(own_dir(&checkout.join(target), &checkout)?);
     }
@@ -242,11 +257,8 @@ fn rules(
         .collect();
     if live {
         locked.push(checkout.join(".claude"));
-        hidden.extend(live_secrets(&checkout));
+        hidden.extend(live_secrets(&checkout)?);
     }
-    open.retain(|path| path.exists());
-    locked.retain(|path| path.exists());
-    hidden.retain(|path| path.exists());
     Ok(Rules {
         closed,
         open,
@@ -395,26 +407,34 @@ fn tool() -> Result<String, String> {
 }
 
 /// The words that run a command in the sandbox `tool` makes of `rules`.
-fn prefix(tool: String, rules: &Rules, folders: &Folders) -> Result<Vec<String>, String> {
+fn prefix(
+    tool: String,
+    rules: &Rules,
+    scratch: &Path,
+    cargo: &Path,
+) -> Result<Vec<String>, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let at = |name: &str| folders.scratch.join(name).display().to_string();
+    let at = |name: &str| scratch.join(name).display().to_string();
     let mut words = vec![exe.display().to_string(), "sandbox-run".into()];
     words.extend([
         format!("HOME={}", at("home")),
-        format!("CARGO_HOME={}", folders.cargo.display()),
+        format!("CARGO_HOME={}", cargo.display()),
         format!("TMPDIR={}", at("tmp")),
     ]);
     // HOME moves, and rustup's toolchains do not move with it.
-    let rustup = std::env::var_os("RUSTUP_HOME")
-        .map(PathBuf::from)
-        .or_else(|| home().map(|home| home.join(".rustup")))
-        .filter(|dir| dir.is_dir());
-    words.extend(rustup.map(|dir| format!("RUSTUP_HOME={}", dir.display())));
+    let rustup = rustup_home().filter(|dir| dir.is_dir());
+    words.extend(rustup.map(|dir| format!("RUSTUP_HOME={}", real(dir).display())));
     let macos = cfg!(target_os = "macos");
-    words.push(format!(
-        "VERIFY_SANDBOXED={}",
-        if macos { "seatbelt" } else { "bwrap" }
-    ));
+    // bwrap reopens where a link on PATH leads, not the link: PATH names the folder itself.
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let resolved = std::env::split_paths(&path).map(|dir| match dir.is_absolute() {
+        true => real(dir),
+        false => dir,
+    });
+    if let (false, Ok(path)) = (macos, std::env::join_paths(resolved)) {
+        words.push(format!("PATH={}", path.to_string_lossy()));
+    }
+    words.push(format!("VERIFY_SANDBOXED={NAME}"));
     words.extend(["--".into(), tool]);
     if macos {
         words.extend(["-p".into(), profile(rules)]);
@@ -517,35 +537,29 @@ pub fn enter(
         }
     }
     let tool = tool()?;
+    sweep();
     let scratch = scratch_dir("chv")?;
     let build = || -> Result<Vec<String>, String> {
         for name in ["home", "tmp"] {
             std::fs::create_dir(scratch.join(name)).map_err(|error| error.to_string())?;
         }
         let cargo = cargo_home(checkout, &scratch)?;
-        let folders = Folders {
-            scratch: &scratch,
-            cargo: &cargo,
-        };
-        let words = prefix(tool, &rules(checkout, git_dirs, live, &folders)?, &folders)?;
+        let rules = rules(config, checkout, git_dirs, live, [&scratch, &cargo])?;
+        let words = prefix(tool, &rules, &scratch, &cargo)?;
         canaries(&words, &scratch)?;
         Ok(words)
     };
     match build() {
         Ok(words) => {
-            let name = if cfg!(target_os = "macos") {
-                "seatbelt"
-            } else {
-                "bwrap"
-            };
             pin_git(checkout)?;
-            set(name, words, Some(scratch))
+            set(NAME, words, Some(scratch))
         }
         Err(reason) => {
             let _ = std::fs::remove_dir_all(&scratch);
             // A worker's bare verify: a sandbox does not start inside its own on macOS.
             let worker = std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty());
-            if worker && outer_sandbox() {
+            if worker && reason.contains("sandbox_apply") && outer_sandbox() {
+                eprintln!("verify: no sandbox of its own ({reason}): the worker's one holds.");
                 return set("worker sandbox, not verify's", Vec::new(), None);
             }
             Err(reason)
@@ -604,7 +618,7 @@ pub fn run(args: &[String]) {
         exit(2)
     };
     let mut command = Command::new(program);
-    command.args(rest).env_clear();
+    command.args(rest).env_clear().stdin(Stdio::null());
     for name in KEPT_ENV {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);

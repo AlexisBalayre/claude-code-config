@@ -103,7 +103,7 @@ fn files_under(top: &Path, dir: &Path, found: &mut Vec<String>) -> Result<(), St
 }
 
 /// Make `path` as a new directory: it follows no link and refuses a path that exists.
-fn fresh_dir(path: &Path) -> Result<(), String> {
+pub(crate) fn fresh_dir(path: &Path) -> Result<(), String> {
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(path)

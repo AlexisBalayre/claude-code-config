@@ -58,7 +58,7 @@ pub fn run(args: &[String]) {
         eprintln!("verify: INSTALL_CMD changed the tree; commit what it changed, or make it install without writing tracked files.");
         leave(1);
     }
-    let head = git_loud(&["rev-parse", "HEAD"]).unwrap_or_else(|code| exit(code));
+    let head = git_loud(&["rev-parse", "HEAD"]).unwrap_or_else(|code| leave(code));
     // With no merge-base (the trunk was never fetched), diff from the empty tree, so every file counts
     // as changed. By its full name: a bare origin/<trunk> resolves to a branch or tag of that name first.
     let trunk = Some(config.get("GIT_TRUNK"))
@@ -73,10 +73,10 @@ pub fn run(args: &[String]) {
         ],
     )
     .unwrap_or_else(|| {
-        git_loud(&["hash-object", "-t", "tree", "/dev/null"]).unwrap_or_else(|code| exit(code))
+        git_loud(&["hash-object", "-t", "tree", "/dev/null"]).unwrap_or_else(|code| leave(code))
     });
 
-    let git_dir = git_loud(&["rev-parse", "--git-dir"]).unwrap_or_else(|code| exit(code));
+    let git_dir = git_loud(&["rev-parse", "--git-dir"]).unwrap_or_else(|code| leave(code));
     let stamps = Path::new(&git_dir).join("verify-stamp");
     if let Err(code) = gates(&exe, &config, &base, &head, &stamps, false) {
         leave(code)

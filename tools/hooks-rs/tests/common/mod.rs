@@ -131,6 +131,19 @@ pub fn sandbox_refuses(refused: Refused) -> bool {
     denied
 }
 
+/// Whether this run is itself inside a sandbox that takes no second one. It says so on the real
+/// stderr, where `verify` counts it.
+pub fn nested() -> bool {
+    let inside = std::env::var_os("VERIFY_SANDBOXED").is_some();
+    if inside && std::env::var_os("CI").is_none() {
+        std::io::stderr()
+            .write_all(b"SKIPPED containment: this run is already inside verify's sandbox\n")
+            .expect("say the test is skipped");
+        return true;
+    }
+    sandbox_refuses(Refused::Sandbox)
+}
+
 /// Build a call of one hook subcommand, with no project dir and no user git config.
 pub fn hook(subcommand: &str) -> Command {
     let mut command = isolated(env!("CARGO_BIN_EXE_claude-hooks"));

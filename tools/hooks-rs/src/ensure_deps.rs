@@ -113,7 +113,7 @@ fn clone_folder(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(not(target_os = "macos"))]
 fn clone_folder(from: &Path, to: &Path) -> io::Result<()> {
-    let done = Command::new("cp")
+    let done = std::process::Command::new("cp")
         .args(["-a", "--reflink=always", "--"])
         .args([from, to])
         .stderr(std::process::Stdio::null())

@@ -17,19 +17,20 @@ A red run's last stderr line is `verify: red: <gate>`, followed by ` -- failing:
 
 `verify` and `verify <commit id>` run the branch's code in a sandbox: `INSTALL_CMD`, `LINT_CMD` and the locked gates, under `/usr/bin/sandbox-exec` on macOS and `bwrap` on Linux. Git, the gate lock, the stamps and `check-agent-config` stay outside it.
 
-- **Reads:** everything but home folders, temp folders, mounted volumes and the state directory. The checkout, its git directories, the run's build folders, rustup's toolchains and the folders of `PATH` that lie in one of those (a `bin` with its `lib`, `libexec` and `include`) are reopened, as are the space-separated paths of `VERIFY_ALLOWED_READS`. The credential paths a [worker's launch](worker-launch.md) denies stay unreadable, and in a live checkout so do its ignored env and credential files and `.worktrees/`.
+- **Reads:** everything but home folders, temp folders, mounted volumes and the state directory. The checkout, its git directories, the run's build folders, rustup's toolchains and the folders of `PATH` that lie in one of those (a `bin` with its `lib`, `libexec` and `include`) are reopened, as are the space-separated paths of `VERIFY_ALLOWED_READS` in the main checkout's `project.env`. The credential paths a [worker's launch](worker-launch.md) denies stay unreadable, and in a live checkout so do `.worktrees/` and its ignored env and credential files, those under `node_modules/` and `target/` excepted.
 - **Writes:** the checkout, a `HOME` and a `TMPDIR` made for the run, `CARGO_TARGET_DIR` and a `CARGO_HOME` of its own. Never the checkout's `.git`, a git directory or, in a live checkout, `.claude/`, and none of the writable folders can itself be moved or removed. `verify` stops on a link or a file where its cargo or build folder goes.
-- **Environment:** `PATH`, the terminal, locale and toolchain variables only. No token reaches the code, its input is closed and it has no terminal.
+- **Environment:** a short list of variables only: `PATH` and the user, terminal, locale, CI and toolchain ones. No token reaches the code, its input is closed and it has no controlling terminal.
 - **Network:** open.
 - **macOS:** no Apple Events, no Launch Services, no keychain, no unix socket outside the writable folders.
 
-`CARGO_HOME` is `cargo-home` beside the build folder in `verify <commit id>`, and `verify-cargo-home` in the state directory otherwise. It is kept between runs, as the build folder is, so one branch's code can change what a later run builds; its `config`, `env` and `bin` are deleted as each run starts.
+`CARGO_HOME` is `cargo-home` beside `CARGO_TARGET_DIR` where that names a folder outside the checkout, as in `verify <commit id>`, and `verify-cargo-home` in the state directory otherwise. It is kept between runs, as the build folder is, so one branch's code can change what a later run builds; its `config`, `config.toml`, `env` and `bin` are deleted as each run starts, and `verify` stops where one cannot be.
+A run that a signal ends leaves its `HOME` and `TMPDIR` under `/tmp`; a run a day or more later deletes them.
 
 Before any of the branch's code, `verify` checks the sandbox: it must refuse a read of a file outside, a read through a hard link and a write outside. Where it cannot sandbox, `verify` stops with `verify: red: cannot run the branch's code in a sandbox: <reason>`: an unsupported system, `bwrap` not installed, or user namespaces that AppArmor restricts (Ubuntu 24.04: `sysctl kernel.apparmor_restrict_unprivileged_userns=0`).
 `VERIFY_SANDBOX="off"` in the main checkout's `project.env` runs the code with no sandbox.
-A worker's own `verify` on macOS cannot start a sandbox inside the worker's: where `~/.ssh` cannot be listed and the home folder cannot be written, it runs under the worker's sandbox alone.
+A worker's own `verify` on macOS cannot start a sandbox inside the worker's: where `sandbox-exec` refuses for that reason, `~/.ssh` cannot be listed and the home folder cannot be written, it says so and runs under the worker's sandbox alone. Any other failure stops it.
 
-The verdict line of a green run ends with what contained it: `Sandbox: seatbelt.`, `bwrap.`, `off.` or `worker sandbox, not verify's.`. A gate that prints lines starting `SKIPPED ` is counted on the line before it.
+The verdict line of a green run ends with what contained it: `Sandbox: seatbelt.`, `bwrap.`, `off.` or `worker sandbox, not verify's.`. The line before it counts the lines the gates print that start `SKIPPED `.
 
 ## The review tooling's gates
 
