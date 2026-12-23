@@ -117,10 +117,15 @@ fn install_and_lint_run_contained_too() {
     for (name, key) in [("install", "INSTALL_CMD"), ("lint", "LINT_CMD")] {
         let fixture = Fixture::new(name, "");
         let secret = fixture.path("home/.ssh/id_test").display().to_string();
-        let env = format!(
-            "{key}=\"! cat '{secret}' >/dev/null && : >out.log\"\nSOURCE_EXTENSIONS=\"ts\"\nDEPS_LOCKFILES=\"lock\"\nDEPS_DIRS=\"deps\"\n"
-        );
+        let mut env =
+            format!("SOURCE_EXTENSIONS=\"ts\"\n{key}=\"! cat '{secret}' >/dev/null && : >out.log");
+        // Only the install needs the keys that make verify run it.
+        env += match key {
+            "INSTALL_CMD" => " && mkdir -p deps\"\nDEPS_LOCKFILES=\"lock\"\nDEPS_DIRS=\"deps\"\n",
+            _ => "\"\n",
+        };
         write(&fixture.path("r/.claude/project.env"), &env);
+        write(&fixture.path("r/.gitignore"), "out.log\ndeps/\n");
         write(&fixture.path("r/lock"), "1\n");
         write(&fixture.path("r/a.ts"), "let a\n");
         fixture.commit();
