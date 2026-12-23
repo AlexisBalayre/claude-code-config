@@ -41,7 +41,9 @@ impl Fixture {
         git(&root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
         git(&root, &["init", "-q", "-b", "main", "main"]);
         git(&main, &["remote", "add", "origin", "../origin.git"]);
-        write(&main.join(".claude/project.env"), project_env);
+        // The scripts write markers outside the checkout, which only an unsandboxed gate reaches.
+        let profile = format!("VERIFY_SANDBOX=off\n{project_env}");
+        write(&main.join(".claude/project.env"), &profile);
         write(&main.join("f"), "a\n");
         git(&main, &["add", "-A"]);
         git(&main, &["commit", "-qm", "a"]);
@@ -430,7 +432,7 @@ fn verify_reads_its_own_repository_to_decide_on_the_crate_s_gates() {
     );
     write(
         &fixture.main.join(".claude/project.env"),
-        "SOURCE_EXTENSIONS=\"toml\"\nLINT_CMD=\"sh plant.sh\"\n",
+        "VERIFY_SANDBOX=off\nSOURCE_EXTENSIONS=\"toml\"\nLINT_CMD=\"sh plant.sh\"\n",
     );
     write(
         &fixture.tree.join("plant.sh"),

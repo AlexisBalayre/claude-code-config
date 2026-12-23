@@ -10,7 +10,9 @@ use std::thread::sleep;
 use std::time::Duration;
 
 const CRATE: &str = env!("CARGO_MANIFEST_DIR");
-const ENV: &str = "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
+// The stubs log outside the checkout, which only an unsandboxed gate reaches: tests/sandbox.rs
+// runs the gates contained.
+const ENV: &str = "VERIFY_SANDBOX=\"off\"\nSOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
 const STUB: &str = "#!/bin/bash
 echo \"$1\" >>\"$STUB_CALLS\"
 [ \"$1\" = lint ] && echo \"$*\" >>\"$STUB_CALLS.lint\"
@@ -108,7 +110,8 @@ fn last_line(out: &Output) -> &str {
 
 #[test]
 fn runs_the_suites_without_the_worker_marker() {
-    let repo = Repo::with_env("no-marker", "TEST_CMD=\"! printenv AGENT_WORKER\"\n");
+    let env = "VERIFY_SANDBOX=\"off\"\nTEST_CMD=\"! printenv AGENT_WORKER\"\n";
+    let repo = Repo::with_env("no-marker", env);
     let mut command = hook("verify");
     let out = run(repo.env(&mut command).env("AGENT_WORKER", "w-1"), "");
     assert_eq!(out.code, 0, "{}", out.stderr);
@@ -136,7 +139,11 @@ fn stamps_a_clean_green_tree() {
         "{}",
         out.stdout
     );
-    assert!(out.stdout.ends_with(" is green.\n"), "{}", out.stdout);
+    assert!(
+        out.stdout.ends_with(" is green. Sandbox: off.\n"),
+        "{}",
+        out.stdout
+    );
 }
 
 #[test]
@@ -707,8 +714,7 @@ fn says_why_when_a_lint_run_cannot_start() {
 
 #[test]
 fn stamps_without_a_suite_when_none_is_configured() {
-    let env =
-        "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"\"\nTEST_CMD=\"\"\n";
+    let env = "VERIFY_SANDBOX=\"off\"\nSOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"\"\nTEST_CMD=\"\"\n";
     let repo = Repo::with_env("no-suites", env);
     let out = repo.verify(&[]);
     assert_eq!(out.code, 0, "{}", out.stderr);

@@ -13,6 +13,24 @@ With `GATE_SLOTS` above 1, verifies of different worktrees run their locked gate
 The crate's cargo gates always run when the branch touches the crate or a file its tests read: this run never skips them for docs, because `verify-stamp` is a file the worktree's worker can write. Only the lead's run of `verify <commit id>`, below, may skip them.
 A red run's last stderr line is `verify: red: <gate>`, followed by ` -- failing: <names>` when the gate's output names a failure: the failing cargo test binaries and, after a colon, up to three failing tests (`+N more` for the rest), else the first `error` or `Diff in` line of the output, else its first line, cut to 160 characters.
 
+## The sandbox
+
+`verify` and `verify <commit id>` run the branch's code in a sandbox: `INSTALL_CMD`, `LINT_CMD` and the locked gates, under `/usr/bin/sandbox-exec` on macOS and `bwrap` on Linux. Git, the gate lock, the stamps and `check-agent-config` stay outside it.
+
+- **Reads:** everything but home folders, temp folders, mounted volumes and the state directory. The checkout, its git directories, the run's build folders, rustup's toolchains and the folders of `PATH` that lie in one of those (a `bin` with its `lib`, `libexec` and `include`) are reopened, as are the space-separated paths of `VERIFY_ALLOWED_READS`. The credential paths a [worker's launch](worker-launch.md) denies stay unreadable, and in a live checkout so do its ignored env and credential files and `.worktrees/`.
+- **Writes:** the checkout, a `HOME` and a `TMPDIR` made for the run, `CARGO_TARGET_DIR` and a `CARGO_HOME` of its own. Never the checkout's `.git`, a git directory or, in a live checkout, `.claude/`, and the checkout cannot be moved.
+- **Environment:** `PATH`, the terminal, locale and toolchain variables only. No token reaches the code, its input is closed and it has no terminal.
+- **Network:** open.
+- **macOS:** no Apple Events, no Launch Services, no keychain, no unix socket outside the writable folders.
+
+`CARGO_HOME` is `cargo-home` beside the build folder in `verify <commit id>`, and `verify-cargo-home` in the state directory otherwise. It is kept between runs, as the build folder is, so one branch's code can change what a later run builds; its `config`, `env` and `bin` are deleted as each run starts.
+
+Before any of the branch's code, `verify` checks the sandbox: it must refuse a read of a file outside, a read through a hard link and a write outside. Where it cannot sandbox, `verify` stops with `verify: red: cannot run the branch's code in a sandbox: <reason>`: an unsupported system, `bwrap` not installed, or user namespaces that AppArmor restricts (Ubuntu 24.04: `sysctl kernel.apparmor_restrict_unprivileged_userns=0`).
+`VERIFY_SANDBOX="off"` in the main checkout's `project.env` runs the code with no sandbox.
+A worker's own `verify` on macOS cannot start a sandbox inside the worker's: where `~/.ssh` cannot be listed and the home folder cannot be written, it runs under the worker's sandbox alone.
+
+The verdict line of a green run ends with what contained it: `Sandbox: seatbelt.`, `bwrap.`, `off.` or `worker sandbox, not verify's.`. A gate that prints lines starting `SKIPPED ` is counted on the line before it.
+
 ## The review tooling's gates
 
 Where the tree holds `tools/review/package.json` and the branch changed `tools/review/` or one of the files listed below, `verify` and `verify <commit id>` also run, under the lock, `pnpm install --dir tools/review --frozen-lockfile`, `pnpm --dir tools/review typecheck` and `pnpm --dir tools/review test`, the commands of the `Review tooling` workflow.
@@ -21,8 +39,8 @@ The tests also read `.claude/review-manifest.md`, which does not trigger the gat
 No `project.env` key sets or skips them.
 They need pnpm and the npm registry wherever they run.
 They add no network access to a worker's sandbox, which reaches no registry unless `WORKER_ALLOWED_DOMAINS` names one: a worker commits and asks the lead to run `verify <commit id>`.
-That run executes code the branch controls with the lead's rights: the package's scripts and tests, and the shell those tests take from the review and retro workflows.
-Read the branch's whole diff first, not only `tools/review/`.
+That run executes code the branch controls: the package's scripts and tests, and the shell those tests take from the review and retro workflows.
+[The sandbox](#the-sandbox) contains it, with the network open, so read the branch's whole diff first, not only `tools/review/`.
 
 # `verify <commit id>`
 
@@ -47,9 +65,9 @@ No stamped ancestor, a stamps file that cannot be read or a diff that cannot be 
 `check-agent-config`, `LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD` and, where they apply, the review tooling's gates still run, and the log holds `crate gates skipped: only docs changed since green tree <tree>.`, naming the green tree it reused, a line that does not start with `verify: `, so a red run's verdict is never that line.
 A skipped run stamps its own tree as any green run does, in the same format.
 
-The whole output goes to `logs/verify-<first 7 of the id>.log` in the state directory, which the next run of that head replaces, and the command prints the verdict and the log's path: `verify: tree <tree> of <head> is green.` and `log: <path>` on exit 0, or the last `verify: ` line (`verify: red: <gates>`, with ` -- failing: <names>` as for `verify`) and `log: <path>` on stderr, with the status of the run.
+The whole output goes to `logs/verify-<first 7 of the id>.log` in the state directory, which the next run of that head replaces, and the command prints the verdict and the log's path: `verify: tree <tree> of <head> is green. Sandbox: <what>.` and `log: <path>` on exit 0, or the last `verify: ` line (`verify: red: <gates>`, with ` -- failing: <names>` as for `verify`) and `log: <path>` on stderr, with the status of the run.
 The log opens without following a link and is refused when it has another hard link, and `logs` is refused when it is a link: a refusal exits 2 with `cannot write the log`, before any gate runs.
-The branch's code (install scripts, build script, tests) runs with the lead's rights, outside any sandbox.
+The branch's code (install scripts, build script, tests) runs in [the sandbox](#the-sandbox).
 It refuses as `store` does.
 
 Each locked gate step is announced by a `# step <nonce> <n>: <command>` line in the output, the nonce unique to the run, and the detail comes from the text after the red step's own marker, so a green step's output never names a red one and the markers of a nested verify in a step's output are ignored.

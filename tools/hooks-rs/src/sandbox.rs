@@ -1,0 +1,636 @@
+//! Where `verify` runs the branch's own code: `sandbox-exec` on macOS, `bwrap` on Linux. That
+//! code reads no home folder, temp folder or state directory but what `enter` reopens, and writes
+//! only the checkout, its build directory and a scratch folder of the run. The network is open.
+// setsid, the descriptor flags and signal forwarding have no safe std form.
+#![allow(unsafe_code)]
+use crate::common::{agent_work, git, Config};
+use crate::worker_launch::denied_reads;
+use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{exit, Command, Stdio};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const KEY: &str = "VERIFY_SANDBOX";
+/// Names the sandbox tool in place of the system's, for the tests. The canaries judge whatever
+/// it names, so it cannot pass for a sandbox without being one.
+const TOOL: &str = "VERIFY_SANDBOX_TOOL";
+
+/// What the branch's code takes of this run's environment. Anything else, tokens included, stays
+/// out.
+const KEPT_ENV: [&str; 18] = [
+    "PATH",
+    "TERM",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TZ",
+    "CI",
+    "NO_COLOR",
+    "CARGO_TERM_COLOR",
+    "CARGO_TARGET_DIR",
+    "RUSTUP_TOOLCHAIN",
+    "DEVELOPER_DIR",
+    "SDKROOT",
+    "GATE_LOCK_HELD",
+    "GATE_SLOT",
+];
+
+struct Active {
+    name: &'static str,
+    /// The words that go before a command, none when this run adds no sandbox.
+    prefix: Vec<String>,
+    scratch: Option<PathBuf>,
+}
+
+static ACTIVE: OnceLock<Active> = OnceLock::new();
+
+/// The paths a sandbox is built from, each resolved.
+#[derive(Default)]
+struct Rules {
+    /// Unreadable, but for what `open` names below them.
+    closed: Vec<PathBuf>,
+    open: Vec<PathBuf>,
+    writable: Vec<PathBuf>,
+    /// Never writable, though a writable folder holds them.
+    locked: Vec<PathBuf>,
+    /// Unreadable whatever `open` says.
+    hidden: Vec<PathBuf>,
+    checkout: PathBuf,
+}
+
+fn real(path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(real)
+}
+
+/// A new folder only this user reads, directly under /tmp: a unix socket's path below it must fit
+/// in 103 bytes.
+fn scratch_dir(prefix: &str) -> Result<PathBuf, String> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let dir = real("/tmp").join(format!("{prefix}-{}-{nanos}", std::process::id()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|error| format!("{}: {error}", dir.display()))?;
+    Ok(dir)
+}
+
+/// The toolchain folders of `PATH` that lie in a closed folder. A `bin` brings its `lib`,
+/// `libexec` and `include`, never its parent, which may hold credentials.
+fn toolchain(closed: &[PathBuf]) -> Vec<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut open = Vec::new();
+    for entry in std::env::split_paths(&path).filter(|entry| entry.is_absolute()) {
+        let entry = real(entry);
+        // A folder that holds a closed one would reopen it whole.
+        if !closed.iter().any(|root| entry.starts_with(root))
+            || closed.iter().any(|root| root.starts_with(&entry))
+        {
+            continue;
+        }
+        if entry.ends_with("bin") {
+            if let Some(parent) = entry.parent() {
+                open.extend(["lib", "libexec", "include"].map(|name| parent.join(name)));
+            }
+        }
+        open.push(entry);
+    }
+    open.retain(|dir| dir.is_dir());
+    open
+}
+
+/// Whether `name` is one a worker's sandbox hides: env and credential files.
+fn secret_name(name: &str) -> bool {
+    name.starts_with(".env")
+        || name.starts_with("secrets.env")
+        || name.starts_with("credentials")
+        || (name.starts_with("secrets.") && name.ends_with(".env"))
+}
+
+/// The ignored secrets of a live checkout, and the other worktrees under a main checkout. A tree
+/// `verify` checked out itself holds none.
+fn live_secrets(checkout: &Path) -> Vec<PathBuf> {
+    let listed = git(
+        checkout,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ],
+    )
+    .unwrap_or_default();
+    let mut hidden: Vec<PathBuf> = listed
+        .split('\0')
+        .filter(|path| !path.ends_with('/'))
+        .filter(|path| secret_name(path.rsplit('/').next().unwrap_or(path)))
+        .map(|path| checkout.join(path))
+        .collect();
+    hidden.push(checkout.join(".worktrees"));
+    hidden
+}
+
+/// The branch's `CARGO_HOME`: kept beside the build directory, since a new one each run would
+/// build every dependency again. What could make a later run's cargo run something else goes.
+fn cargo_home(checkout: &Path, scratch: &Path) -> PathBuf {
+    let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
+    let kept = target
+        .as_deref()
+        .filter(|dir| dir.is_absolute())
+        .and_then(Path::parent)
+        .map(|dir| dir.join("cargo-home"))
+        .or_else(|| Some(agent_work(checkout.to_str()?)?.join("verify-cargo-home")));
+    let dir = kept
+        .filter(|dir| std::fs::create_dir_all(dir).is_ok())
+        .unwrap_or_else(|| scratch.join("cargo"));
+    let _ = std::fs::create_dir_all(&dir);
+    for name in ["config", "config.toml", "env"] {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+    let _ = std::fs::remove_dir_all(dir.join("bin"));
+    real(dir)
+}
+
+struct Folders<'a> {
+    scratch: &'a Path,
+    cargo: &'a Path,
+}
+
+fn rules(
+    checkout: &Path,
+    git_dirs: &[PathBuf],
+    live: bool,
+    folders: &Folders,
+) -> Result<Rules, String> {
+    let system: &[&str] = if cfg!(target_os = "macos") {
+        &["/Users", "/private/tmp", "/private/var/folders", "/Volumes"]
+    } else {
+        &[
+            "/home", "/root", "/tmp", "/var/tmp", "/run", "/media", "/mnt",
+        ]
+    };
+    let checkout = real(checkout);
+    let state = checkout.to_str().and_then(agent_work).map(real);
+    let mut closed: Vec<PathBuf> = system.iter().map(real).chain(home()).chain(state).collect();
+    closed.sort();
+    closed.dedup();
+    let mut open = toolchain(&closed);
+    // systemd's resolver, which /etc/resolv.conf links to.
+    if cfg!(target_os = "linux") {
+        open.push(PathBuf::from("/run/systemd/resolve"));
+    }
+    let rustup = std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|home| home.join(".rustup")));
+    open.extend(rustup.map(real));
+    open.extend(git_dirs.iter().map(real));
+    let extra = Config::load_main(&checkout).get("VERIFY_ALLOWED_READS");
+    open.extend(extra.split_whitespace().map(expand));
+    let mut writable = vec![
+        checkout.clone(),
+        folders.scratch.to_path_buf(),
+        folders.cargo.to_path_buf(),
+    ];
+    if let Some(target) = std::env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty()) {
+        let target = checkout.join(target);
+        let _ = std::fs::create_dir_all(&target);
+        writable.push(real(target));
+    }
+    let mut locked = vec![checkout.join(".git")];
+    locked.extend(git_dirs.iter().map(real));
+    // The globs among them name files of a checkout, which `live_secrets` finds.
+    let mut hidden: Vec<PathBuf> = denied_reads()?
+        .iter()
+        .filter(|path| !path.contains('*'))
+        .map(|path| expand(path))
+        .collect();
+    if live {
+        locked.push(checkout.join(".claude"));
+        hidden.extend(live_secrets(&checkout));
+    }
+    open.retain(|path| path.exists());
+    locked.retain(|path| path.exists());
+    hidden.retain(|path| path.exists());
+    Ok(Rules {
+        closed,
+        open,
+        writable,
+        locked,
+        hidden,
+        checkout,
+    })
+}
+
+fn expand(path: &str) -> PathBuf {
+    match (path.strip_prefix("~/"), home()) {
+        (Some(rest), Some(home)) => real(home.join(rest)),
+        _ => real(path),
+    }
+}
+
+/// `path` as a string of a seatbelt profile.
+fn quoted(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// The seatbelt profile. It starts open and denies: a later rule wins over an earlier one.
+fn profile(rules: &Rules) -> String {
+    let subpaths = |paths: &[PathBuf]| {
+        paths.iter().fold(String::new(), |text, path| {
+            text + " (subpath " + &quoted(path) + ")"
+        })
+    };
+    let mut text = String::from(
+        "(version 1)
+(allow default)
+(deny appleevent-send)
+(deny lsopen)
+(deny job-creation)
+(deny mach-lookup)
+(allow mach-lookup
+ (global-name \"com.apple.system.opendirectoryd.libinfo\")
+ (global-name \"com.apple.system.opendirectoryd.membership\")
+ (global-name \"com.apple.system.notification_center\")
+ (global-name \"com.apple.system.logger\")
+ (global-name \"com.apple.SystemConfiguration.configd\")
+ (global-name \"com.apple.SystemConfiguration.DNSConfiguration\")
+ (global-name \"com.apple.trustd\")
+ (global-name \"com.apple.trustd.agent\"))
+(deny signal)
+(allow signal (target same-sandbox))
+(deny file-write*)
+(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/ptmx\")
+ (literal \"/dev/dtracehelper\") (regex #\"^/dev/ttys[0-9]+$\"))
+",
+    );
+    text += &format!("(allow file-write*{})\n", subpaths(&rules.writable));
+    // Data alone: a path below a closed folder is still walked and resolved.
+    text += &format!(
+        "(deny file-read-data file-read-xattr file-link{})\n",
+        subpaths(&rules.closed)
+    );
+    let reopened: Vec<PathBuf> = rules.open.iter().chain(&rules.writable).cloned().collect();
+    text += &format!(
+        "(allow file-read-data file-read-xattr file-link{})\n",
+        subpaths(&reopened)
+    );
+    if !rules.hidden.is_empty() {
+        text += &format!(
+            "(deny file-read-data file-read-xattr file-link file-write*{})\n",
+            subpaths(&rules.hidden)
+        );
+    }
+    if !rules.locked.is_empty() {
+        text += &format!("(deny file-write*{})\n", subpaths(&rules.locked));
+    }
+    // A checkout moved aside could be replaced by one with its own .git.
+    text += &format!(
+        "(deny file-write-unlink (literal {}))\n",
+        quoted(&rules.checkout)
+    );
+    text += "(deny network-outbound (remote unix-socket))
+(allow network-outbound (remote unix-socket (literal \"/private/var/run/mDNSResponder\")))
+";
+    text += &format!(
+        "(allow network-outbound (remote unix-socket{}))\n",
+        subpaths(&rules.writable)
+    );
+    text
+}
+
+/// The `bwrap` arguments. Each mount covers the ones before it.
+fn bwrap_args(rules: &Rules) -> Vec<String> {
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let mut args: Vec<String> = [
+        "--die-with-parent",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+    ]
+    .map(String::from)
+    .to_vec();
+    // Sorted, so a closed folder comes before one it holds.
+    for dir in rules.closed.iter().filter(|dir| dir.is_dir()) {
+        args.extend(["--tmpfs".into(), text(dir)]);
+    }
+    let mut mount = |flag: &str, paths: &[PathBuf]| {
+        let mut paths = paths.to_vec();
+        paths.sort();
+        for path in paths.iter().filter(|path| path.exists()) {
+            args.extend([flag.into(), text(path), text(path)]);
+        }
+    };
+    mount("--ro-bind", &rules.open);
+    mount("--bind", &rules.writable);
+    mount("--ro-bind", &rules.locked);
+    for path in &rules.hidden {
+        if path.is_dir() {
+            args.extend(["--tmpfs".into(), text(path)]);
+        } else if path.exists() {
+            args.extend(["--ro-bind".into(), "/dev/null".into(), text(path)]);
+        }
+    }
+    args
+}
+
+fn tool() -> Result<String, String> {
+    if let Some(tool) = std::env::var(TOOL).ok().filter(|tool| !tool.is_empty()) {
+        return Ok(tool);
+    }
+    if cfg!(target_os = "macos") {
+        return Ok("/usr/bin/sandbox-exec".into());
+    }
+    if !cfg!(target_os = "linux") {
+        return Err("no sandbox is known for this system".into());
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("bwrap"))
+        .find(|tool| tool.is_file())
+        .map(|tool| tool.display().to_string())
+        .ok_or_else(|| "bwrap is not installed (install bubblewrap)".into())
+}
+
+/// The words that run a command in the sandbox `tool` makes of `rules`.
+fn prefix(tool: String, rules: &Rules, folders: &Folders) -> Result<Vec<String>, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let at = |name: &str| folders.scratch.join(name).display().to_string();
+    let mut words = vec![exe.display().to_string(), "sandbox-run".into()];
+    words.extend([
+        format!("HOME={}", at("home")),
+        format!("CARGO_HOME={}", folders.cargo.display()),
+        format!("TMPDIR={}", at("tmp")),
+    ]);
+    // HOME moves, and rustup's toolchains do not move with it.
+    let rustup = std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|home| home.join(".rustup")))
+        .filter(|dir| dir.is_dir());
+    words.extend(rustup.map(|dir| format!("RUSTUP_HOME={}", dir.display())));
+    let macos = cfg!(target_os = "macos");
+    words.push(format!(
+        "VERIFY_SANDBOXED={}",
+        if macos { "seatbelt" } else { "bwrap" }
+    ));
+    words.extend(["--".into(), tool]);
+    if macos {
+        words.extend(["-p".into(), profile(rules)]);
+    } else {
+        words.extend(bwrap_args(rules));
+    }
+    Ok(words)
+}
+
+/// Run the profile against what it must refuse: reading a file outside, reading it through a hard
+/// link, and writing outside. A sandbox that only starts is not one.
+fn canaries(words: &[String], scratch: &Path) -> Result<(), String> {
+    let outside = scratch_dir("chc")?;
+    let (secret, written) = (outside.join("secret"), outside.join("written"));
+    let ran = std::fs::write(&secret, "canary\n").map_err(|error| error.to_string());
+    let script = r#"cat "$1" >/dev/null 2>&1 && { echo "it read a file outside" >&2; exit 1; }
+ln "$1" "$3" 2>/dev/null && cat "$3" >/dev/null 2>&1 && { echo "it read a file outside through a link" >&2; exit 1; }
+{ : >"$2"; } 2>/dev/null
+: >"$4" && echo ran"#;
+    let done = ran.and_then(|()| {
+        Command::new(&words[0])
+            .args(&words[1..])
+            .args(["bash", "-c", script, "_"])
+            .args([&secret, &written])
+            .args([scratch.join("tmp/link"), scratch.join("tmp/own")])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| error.to_string())
+    });
+    let wrote = written.exists();
+    let _ = std::fs::remove_dir_all(&outside);
+    let out = done?;
+    if wrote {
+        return Err("it wrote a file outside".into());
+    }
+    if out.status.success() && out.stdout == b"ran\n" {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    let said = said.trim();
+    Err(match said.is_empty() {
+        true => format!("the canary command failed ({})", out.status),
+        false => said.into(),
+    })
+}
+
+/// Whether this process already runs where `~/.ssh` cannot be listed and the home folder cannot be
+/// written, as a worker's sandbox leaves it.
+fn outer_sandbox() -> bool {
+    let denied = |error: std::io::Error| error.kind() == std::io::ErrorKind::PermissionDenied;
+    let Some(home) = home() else { return false };
+    let listed = std::fs::read_dir(home.join(".ssh"));
+    let closed = listed.map_or_else(
+        |error| error.kind() == std::io::ErrorKind::NotFound || denied(error),
+        |_| false,
+    );
+    let probe = home.join(format!(".claude-hooks-canary-{}", std::process::id()));
+    let written = std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(&probe);
+    let _ = std::fs::remove_file(&probe);
+    closed && written.is_err_and(denied)
+}
+
+/// Name the repository to every git call this run makes after the branch's code, so that
+/// nothing that code leaves in the tree chooses it.
+fn pin_git(checkout: &Path) -> Result<(), String> {
+    let dir = git(checkout, &["rev-parse", "--absolute-git-dir"])
+        .ok_or("git cannot name this tree's git directory")?;
+    std::env::set_var("GIT_DIR", dir);
+    std::env::set_var("GIT_WORK_TREE", checkout);
+    Ok(())
+}
+
+/// Make the sandbox for the branch's code in `checkout`, which `command` and `wrap` then apply.
+/// `git_dirs` stay readable, and never writable. `live` says the checkout is one someone works in,
+/// which may hold secrets. Err says why this system cannot contain the code.
+pub fn enter(
+    config: &Config,
+    checkout: &Path,
+    git_dirs: &[PathBuf],
+    live: bool,
+) -> Result<(), String> {
+    let set = |name: &'static str, prefix: Vec<String>, scratch: Option<PathBuf>| {
+        let _ = ACTIVE.set(Active {
+            name,
+            prefix,
+            scratch,
+        });
+        Ok(())
+    };
+    match config.get(KEY).as_str() {
+        "off" => return set("off", Vec::new(), None),
+        "" => {}
+        other => {
+            return Err(format!(
+                "{KEY} is \"{other}\": leave it empty, or set \"off\""
+            ))
+        }
+    }
+    let tool = tool()?;
+    let scratch = scratch_dir("chv")?;
+    let cargo = cargo_home(checkout, &scratch);
+    let folders = Folders {
+        scratch: &scratch,
+        cargo: &cargo,
+    };
+    let built = ["home", "tmp"]
+        .iter()
+        .try_for_each(|name| std::fs::create_dir(scratch.join(name)))
+        .map_err(|error| error.to_string())
+        .and_then(|()| rules(checkout, git_dirs, live, &folders))
+        .and_then(|rules| prefix(tool, &rules, &folders))
+        .and_then(|words| canaries(&words, &scratch).map(|()| words));
+    match built {
+        Ok(words) => {
+            let name = if cfg!(target_os = "macos") {
+                "seatbelt"
+            } else {
+                "bwrap"
+            };
+            pin_git(checkout)?;
+            set(name, words, Some(scratch))
+        }
+        Err(reason) => {
+            let _ = std::fs::remove_dir_all(&scratch);
+            // A worker's bare verify: a sandbox does not start inside its own on macOS.
+            let worker = std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty());
+            if worker && outer_sandbox() {
+                return set("worker sandbox, not verify's", Vec::new(), None);
+            }
+            Err(reason)
+        }
+    }
+}
+
+/// The words that run `program` in this run's sandbox: `program` alone outside one.
+pub fn wrap(program: &str) -> Vec<String> {
+    let mut words = ACTIVE
+        .get()
+        .map_or_else(Vec::new, |active| active.prefix.clone());
+    words.push(program.into());
+    words
+}
+
+pub fn command(program: &str) -> Command {
+    let words = wrap(program);
+    let mut command = Command::new(&words[0]);
+    command.args(&words[1..]);
+    command
+}
+
+/// What ran the branch's code, for the verdict line.
+pub fn name() -> &'static str {
+    ACTIVE.get().map_or("off", |active| active.name)
+}
+
+/// Delete the run's scratch folder. Every way out of `verify` passes here.
+pub fn leave() {
+    if let Some(scratch) = ACTIVE.get().and_then(|active| active.scratch.as_ref()) {
+        let _ = std::fs::remove_dir_all(scratch);
+    }
+}
+
+static GROUP: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn forward(signal: libc::c_int) {
+    let group = GROUP.load(Ordering::SeqCst);
+    if group > 0 {
+        unsafe { libc::kill(-group, signal) };
+    }
+}
+
+/// `sandbox-run [KEY=VALUE]... -- <command> [<arg>]...`: run the command in a session of its own,
+/// with no terminal, only `KEPT_ENV` and the keys named, and no descriptor past stderr. What it
+/// leaves running in its process group is killed when it ends.
+pub fn run(args: &[String]) {
+    let Some(split) = args.iter().position(|arg| arg == "--") else {
+        eprintln!("sandbox-run: usage: sandbox-run [KEY=VALUE]... -- <command> [<arg>]...");
+        exit(2)
+    };
+    let (set, words) = (&args[..split], &args[split + 1..]);
+    let Some((program, rest)) = words.split_first() else {
+        eprintln!("sandbox-run: no command");
+        exit(2)
+    };
+    let mut command = Command::new(program);
+    command.args(rest).env_clear();
+    for name in KEPT_ENV {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command.envs(set.iter().filter_map(|pair| pair.split_once('=')));
+    // Only async-signal-safe calls between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            let most = libc::sysconf(libc::_SC_OPEN_MAX).clamp(256, 4096) as libc::c_int;
+            for descriptor in 3..most {
+                libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+            Ok(())
+        });
+    }
+    let handler = forward as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        unsafe {
+            if libc::signal(signal, handler) == libc::SIG_IGN {
+                libc::signal(signal, libc::SIG_IGN);
+            }
+        }
+    }
+    let mut child = command.spawn().unwrap_or_else(|error| {
+        eprintln!("sandbox-run: {program}: {error}");
+        exit(127)
+    });
+    let group = i32::try_from(child.id()).unwrap_or(0);
+    GROUP.store(group, Ordering::SeqCst);
+    let status = child.wait();
+    GROUP.store(0, Ordering::SeqCst);
+    if group > 0 {
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+    let Ok(status) = status else { exit(1) };
+    // An interrupt that killed the command ends this run the same way, as gate-lock expects.
+    if status.signal() == Some(libc::SIGINT) {
+        unsafe {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::raise(libc::SIGINT);
+        }
+    }
+    exit(
+        status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
+    )
+}

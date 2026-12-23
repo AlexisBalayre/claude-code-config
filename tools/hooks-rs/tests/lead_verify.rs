@@ -10,7 +10,9 @@ use std::process::Command;
 
 const BRANCH: &str = "feature/issue-1";
 const LEAD: (&str, &str) = ("Lead", "lead@own.example");
-const ENV: &str = "SOURCE_EXTENSIONS=\"ts\"\nINSTALL_CMD=\"stub install\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
+// The stubs log outside the checkout, which only an unsandboxed gate reaches: tests/sandbox.rs
+// runs the gates contained.
+const ENV: &str = "VERIFY_SANDBOX=\"off\"\nSOURCE_EXTENSIONS=\"ts\"\nINSTALL_CMD=\"stub install\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
 // The `test` step also records what the checkout it runs in holds.
 const STUB: &str = "#!/bin/bash
 echo \"$1 ${GATE_LOCK_HELD:+locked }in $PWD\" >>\"$STUB_CALLS\"

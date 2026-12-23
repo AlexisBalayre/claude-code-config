@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Component, Path, PathBuf};
-use std::process::{exit, Command};
+use std::process::exit;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Mode<'a> {
@@ -390,7 +390,7 @@ fn as_committed(main: &Path, top: &Path, config: &Config, head: &str) -> Result<
 }
 
 fn install(top: &Path, command: &str) -> Result<(), String> {
-    let mut run = Command::new("bash");
+    let mut run = crate::sandbox::command("bash");
     run.args(["-c", command]).current_dir(top);
     // A git hook exports these, and a package manager's own git calls must not land here.
     for name in [

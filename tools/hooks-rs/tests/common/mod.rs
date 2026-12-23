@@ -80,6 +80,7 @@ pub fn isolated(program: &str) -> Command {
 pub enum Refused {
     ClaudeSettings,
     UnixSocket,
+    Sandbox,
 }
 
 /// Whether this test must be left unrun: only in a worker's own run, never in CI, and only once
@@ -103,6 +104,18 @@ pub fn sandbox_refuses(refused: Refused) -> bool {
         Refused::UnixSocket => (
             "binding a unix socket",
             std::os::unix::net::UnixListener::bind(dir.path().join("s")).map(drop),
+        ),
+        // macOS applies no sandbox inside another.
+        Refused::Sandbox => (
+            "a second sandbox",
+            Command::new("/usr/bin/sandbox-exec")
+                .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+                .stderr(Stdio::null())
+                .status()
+                .and_then(|status| match status.code() {
+                    Some(71) => Err(std::io::ErrorKind::PermissionDenied.into()),
+                    _ => Ok(()),
+                }),
         ),
     };
     let denied = tried.is_err_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied);
