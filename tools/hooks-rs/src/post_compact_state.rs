@@ -81,6 +81,10 @@ pub fn run() {
         .stderr(Stdio::null())
         .output();
     if let Ok(prs) = prs {
+        if !prs.status.success() {
+            println!("- open PRs: not read, `gh pr list` failed");
+            return;
+        }
         let lines = String::from_utf8_lossy(&prs.stdout);
         if !lines.trim_end_matches('\n').is_empty() {
             println!("- open PRs:\n{}", lines.trim_end_matches('\n'));

@@ -1229,13 +1229,13 @@ pub fn run(args: &[String]) {
         // The main one is normally absent. Linux binds /dev/null over a missing denied path,
         // and git dies on an empty commondir.
         .chain(cfg!(target_os = "macos").then(|| format!("{git_dir}/commondir")));
+    // The `gh` configuration of a worker with a token: its own, since the user's folder is denied
+    // and `gh` stops on a config it cannot read.
+    let gh_config = token.as_ref().map(|_| format!("{work}/gh-config"));
     // All of .git/info, not only its attributes file: the sandbox follows links, so a worker
     // denied the file alone could swap in an info directory of its own. All of the worktree's
     // .claude: its hooks and status line run outside the sandbox from there, sessions load their
     // instructions from there, and a list of its files would leave a new one writable.
-    // The `gh` configuration of a worker with a token: its own, since the user's folder is denied
-    // and `gh` stops on a config it cannot read.
-    let gh_config = token.as_ref().map(|_| format!("{work}/gh-config"));
     let guarded: Vec<String> = ["hooks", "config", "info"]
         .iter()
         .map(|entry| format!("{git_dir}/{entry}"))

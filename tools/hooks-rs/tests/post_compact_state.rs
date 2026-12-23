@@ -9,6 +9,7 @@ use std::process::Command;
 const GH_STUB: &str = r#"#!/bin/sh
 echo "$*" >"$GH_LOG"
 printf '%s' "$GH_OUT"
+exit "${GH_EXIT:-0}"
 "#;
 
 const HEADING: &str = "Live state after compaction (read now; trust it over the summary):\n";
@@ -156,6 +157,19 @@ fn gh_printing_nothing_leaves_out_the_open_prs_heading() {
     assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     assert!(out.stdout.starts_with(HEADING), "{}", out.stdout);
     assert!(!out.stdout.contains("open PRs"), "{}", out.stdout);
+}
+
+#[test]
+fn a_failing_gh_is_said_rather_than_read_as_no_open_pr() {
+    let fixture = Fixture::new("gh-fails");
+    let out = run(fixture.hook_with_gh("").env("GH_EXIT", "1"), "{}");
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout
+            .ends_with("\n- open PRs: not read, `gh pr list` failed\n"),
+        "{}",
+        out.stdout
+    );
 }
 
 #[test]

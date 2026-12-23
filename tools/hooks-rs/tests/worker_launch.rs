@@ -4577,7 +4577,8 @@ fn a_worker_gets_the_token_of_the_named_file_and_nothing_written_holds_it() {
         fixture.worktree("issue-1");
         recording_github(&fixture);
         let file = fixture.root.join("home/token");
-        write(&file, &format!("{FAKE_TOKEN}\n"));
+        // The window strips what the launch's check does.
+        write(&file, &format!(" {FAKE_TOKEN}\r\n"));
         let value = if home {
             "~/token".to_owned()
         } else {
@@ -4659,12 +4660,14 @@ fn a_token_source_that_gives_no_token_stops_the_launch() {
     write(&fixture.root.join("blank"), " \n\n");
     write(&fixture.root.join("two"), "fake-one fake-two\n");
     write(&fixture.root.join("dir/inside"), "");
+    write(&fixture.root.join("big"), &"a".repeat(4097));
     for (value, reason) in [
         (at("missing"), "No such file"),
         (at("empty"), "it is empty"),
         (at("blank"), "it is empty"),
         (at("two"), "more than one word"),
         (at("dir"), "not a regular file"),
+        (at("big"), "larger than 4096 bytes"),
         ("relative/token".to_owned(), "absolute or ~/ path"),
         // A token pasted in the key's place must not be printed back.
         (FAKE_TOKEN.to_owned(), "absolute or ~/ path"),
@@ -4680,6 +4683,39 @@ fn a_token_source_that_gives_no_token_stops_the_launch() {
         assert!(!fixture.repo.join(".worktrees/issue-1").exists());
         assert!(!fixture.work.exists());
     }
+}
+
+#[test]
+fn a_token_file_emptied_before_the_window_reads_it_starts_no_claude() {
+    let fixture = Fixture::new("token-emptied");
+    fixture.worktree("issue-1");
+    let tmux = TMUX.replacen("new-window) ", "new-window) : > \"$FAKE/token\"; ", 1);
+    executable(&fixture.root.join("bin/tmux"), &tmux);
+    let file = fixture.root.join("token");
+    write(&file, FAKE_TOKEN);
+    fixture.project_env(&format!("WORKER_GH_TOKEN_FILE=\"{}\"\n", file.display()));
+    fixture.launch(&["w5-1"]);
+    assert_eq!(
+        fixture.record(&file),
+        "",
+        "the window's file was not emptied"
+    );
+    assert_eq!(fixture.started_in(), "", "claude started");
+}
+
+#[test]
+fn an_mcp_config_hides_the_gh_variables_while_no_token_file_is_set() {
+    let fixture = Fixture::new("token-mcp-unset");
+    fixture.worktree("issue-1");
+    let mcp = r#"{"mcpServers":{"t":{"command":"x","args":["${GH_TOKEN}","${GH_CONFIG_DIR}"]}}}"#;
+    fixture.project_env(&format!(
+        "WORKER_MCP_CONFIG='{mcp}'\nWORKER_GH_TOKEN_FILE=\"\"\n"
+    ));
+    let settings = fixture.settings(&["w5-1"]);
+    assert_eq!(
+        settings["sandbox"]["credentials"]["envVars"],
+        json!([{"name": "GH_CONFIG_DIR", "mode": "deny"}, {"name": "GH_TOKEN", "mode": "deny"}])
+    );
 }
 
 #[test]
