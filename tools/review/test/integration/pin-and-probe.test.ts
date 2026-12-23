@@ -218,7 +218,7 @@ describe("probing the sandbox", () => {
 });
 
 describe("the pin", () => {
-  it("was read from the action commit the workflow uses", () => {
+  it("was chosen against the action commit the workflow uses", () => {
     const used = /uses: anthropics\/claude-code-action@([0-9a-f]{40})/.exec(WORKFLOW)?.[1];
     expect(used).toBeDefined();
     expect(/PINNED_ACTION_SHA: ([0-9a-f]{40})/.exec(WORKFLOW)?.[1]).toBe(used);

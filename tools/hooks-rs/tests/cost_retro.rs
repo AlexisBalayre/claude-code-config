@@ -322,7 +322,9 @@ fn the_checked_in_prices_cover_the_current_models() {
     let session = Session::new("s", "main", "topic");
     let records: Vec<Value> = [
         "claude-fable-5-2",
+        "claude-opus-5-6",
         "claude-opus-5-5",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
         "claude-haiku-4-5-20251001",
     ]
@@ -334,11 +336,13 @@ fn the_checked_in_prices_cover_the_current_models() {
     assert_eq!(
         table(&out, "month"),
         [
-            "2026-12\tall\tall\t4\t400000\t0\t0\t0\t0\t1.50\t0.00\t0",
+            "2026-12\tall\tall\t6\t600000\t0\t0\t0\t0\t2.10\t0.00\t0",
             "2026-12\tother\tclaude-fable-5-2\t1\t100000\t0\t0\t0\t0\t0.80\t0.00\t0",
             "2026-12\tother\tclaude-haiku-4-5-20251001\t1\t100000\t0\t0\t0\t0\t0.10\t0.00\t0",
             "2026-12\tother\tclaude-opus-5-5\t1\t100000\t0\t0\t0\t0\t0.40\t0.00\t0",
+            "2026-12\tother\tclaude-opus-5-6\t1\t100000\t0\t0\t0\t0\t0.40\t0.00\t0",
             "2026-12\tother\tclaude-sonnet-5-5\t1\t100000\t0\t0\t0\t0\t0.20\t0.00\t0",
+            "2026-12\tother\tclaude-sonnet-5-6\t1\t100000\t0\t0\t0\t0\t0.20\t0.00\t0",
         ]
     );
 }
