@@ -1,7 +1,8 @@
 /**
  * A stand-in for `gh api graphql` on one PR, answering from `response.json` beside it and adding its
- * arguments to `args` there. It bounds the reviews as GitHub does: `last: N` gives the newest N, and
- * a paginated query 100 a page, past the first only when the query passes the cursor on. A PR whose
+ * arguments to `args` there. It bounds the reviews as GitHub does: `last: N` gives the newest N,
+ * `first: N` the oldest N, and a paginated query 100 a page, past the first only when the query
+ * passes the cursor on. A PR whose
  * `reviews` is null fails the paginated read.
  */
 export const GH_PR_GRAPHQL = `#!/usr/bin/env node
@@ -16,6 +17,8 @@ const pr = response.data.repository.pullRequest;
 if (!args.includes("--paginate")) {
   const last = /reviews\\(last: (\\d+)\\)/.exec(query);
   if (last) pr.reviews.nodes = pr.reviews.nodes.slice(-Number(last[1]));
+  const first = /reviews\\(first: (\\d+)/.exec(query);
+  if (first && pr.reviews) pr.reviews.nodes = pr.reviews.nodes.slice(0, Number(first[1]));
   process.stdout.write(JSON.stringify(response));
 } else {
   if (!pr.reviews) process.exit(1);

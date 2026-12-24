@@ -278,6 +278,11 @@ describe("the retro's read of a PR", () => {
     });
   });
 
+  // The stub answers whole rows, whatever the query selects.
+  it("asks for each review's author, state and body", () => {
+    expect(CODE).toContain("nodes { author { login } state body }");
+  });
+
   it("fails the run when the reviews cannot be read", () => {
     expect(collect({ reviews: null }).status).not.toBe(0);
   });
