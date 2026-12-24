@@ -311,11 +311,10 @@ fn profile(rules: &Rules) -> String {
 (deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))
 (deny file-write*)
 (allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/ptmx\")
- (literal \"/dev/dtracehelper\"))
-(deny file-read-data file-write* (regex #\"^/dev/ttys[0-9]+$\"))
+ (literal \"/dev/dtracehelper\") (regex #\"^/dev/ttys[0-9]+$\"))
 (allow pseudo-tty)
-(allow file-read* file-write*
- (require-all (regex #\"^/dev/ttys[0-9]+$\") (extension \"com.apple.sandbox.pty\")))
+(deny file-read-data file-write* (require-all (regex #\"^/dev/ttys[0-9]+$\")
+ (require-not (extension \"com.apple.sandbox.pty\"))))
 (deny file-link file-clone)
 ",
     );
