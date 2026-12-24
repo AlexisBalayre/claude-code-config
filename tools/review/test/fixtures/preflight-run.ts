@@ -22,11 +22,13 @@ export interface Run {
   /** Files of the PR's base, when it is not the default branch. */
   base?: Record<string, string>;
   change?: (git: (...args: string[]) => void, write: (files: Record<string, string>) => void, work: string) => void;
-  /** A record of an earlier round of the PR: one that errored, or one that completed. */
-  reviewed?: "errored" | "completed";
+  /** A record of an earlier round of the PR: one that errored, one that completed, or one of the head itself. */
+  reviewed?: "errored" | "completed" | "head";
   headState?: string;
-  /** The PR the head's status was posted for. */
-  headPr?: number;
+  /** The PR the head's status was posted for; null for a status whose link names none. */
+  headPr?: number | null;
+  /** What gh answers for the head's status, in place of the one built from `headState`. */
+  statusBody?: string;
   /** Origin has no `ci/review-metrics` yet. */
   noMetrics?: boolean;
   /**
@@ -38,7 +40,7 @@ export interface Run {
 }
 
 /** What the preflight does with PR 1: whether it skips, and the statuses it posts. */
-export function preflight({ trigger = "opened", main = {}, base, change, reviewed, headState, headPr = 1, noMetrics, push, env }: Run) {
+export function preflight({ trigger = "opened", main = {}, base, change, reviewed, headState, headPr = 1, statusBody, noMetrics, push, env }: Run) {
   const dir = mkdtempSync(join(tmpdir(), "preflight-"));
   const work = join(dir, "work");
   const git = (...args: string[]) => {
@@ -71,7 +73,7 @@ export function preflight({ trigger = "opened", main = {}, base, change, reviewe
   write({ "src/a.ts": "a\n", ".claude/skills/s.md": "s\n", ...main });
   commit();
   git("push", "-q", "origin", "main", ...(noMetrics ? [] : ["main:ci/review-metrics"]));
-  if (reviewed) {
+  if (reviewed && reviewed !== "head") {
     storeRecord({ commit_sha: "0".repeat(40), is_error: reviewed === "errored" });
     git("checkout", "-q", "main");
   }
@@ -105,12 +107,16 @@ export function preflight({ trigger = "opened", main = {}, base, change, reviewe
     write({ "src/a.ts": "a\nB\nc\n" });
     commit();
   }
-  git("fetch", "-q", "origin");
   const head = revParse();
+  if (reviewed === "head") {
+    storeRecord({ commit_sha: head, is_error: false });
+    git("checkout", "-q", "pr");
+  }
+  git("fetch", "-q", "origin");
   const log = join(dir, "gh.log");
-  const status = headState ? `${headState}\\tno blocking issues` : "";
   const verdict = { context: "claude-review", state: "success", description: "no blocking issues", target_url: "u?pr=1" };
-  const headStatus = { statuses: headState ? [{ ...verdict, state: headState, target_url: `u?pr=${headPr}` }] : [] };
+  const headLink = headPr === null ? "u" : `u?pr=${headPr}`;
+  const headStatus = { statuses: headState ? [{ ...verdict, state: headState, target_url: headLink }] : [] };
   writeFileSync(
     join(dir, "gh"),
     `#!/bin/sh
@@ -119,9 +125,8 @@ case "$*" in
   *headRefOid*) echo '{"headRefOid":"${head}"}' ;;
   *baseRefName*) echo '{"baseRefName":"${baseRef}"}' ;;
   *commits/${before || "none"}/status"?per_page=100") echo '${JSON.stringify({ statuses: [verdict] })}' ;;
-  *commits/${head}/status"?per_page=100") echo '${JSON.stringify(headStatus)}' ;;
   # One full page: the default 30 statuses could leave claude-review out.
-  */commits/*/status"?per_page=100"*) printf '${status}\\n' ;;
+  *commits/${head}/status"?per_page=100") echo '${statusBody ?? JSON.stringify(headStatus)}' ;;
 esac
 `,
   );

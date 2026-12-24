@@ -129,7 +129,7 @@ After 5 completed rounds on a PR (the repository variable `REVIEW_MAX_ROUNDS` ch
 
 | Label | Meaning |
 | :--- | :--- |
-| `Needs a Review` | no verdict yet from a reviewer with write access or from the `claude-review` status |
+| `Needs a Review` | no verdict yet from a reviewer with write access or from a `claude-review` status posted for this PR |
 | `Changes Requested` | a reviewer requested changes, or the review found an `important` |
 | `Approved` | an approval and no changes requested |
 | `Needs Conflict Resolution` | merge conflicts with the base |

@@ -388,7 +388,7 @@ function markUnreviewed(repository: string, prNumber: number, sha: string): void
       "api",
       `repos/${repository}/commits/${sha}/status?per_page=100`,
       "--jq",
-      // A link that names no PR is not known to be another's (the base-change workflow posts one).
+      // A link that names no PR is not known to be another's (an older copy of the tooling posts such).
       '[.statuses[] | select(.context == "claude-review") | .target_url // ""' +
         ` | select((test("[?]pr=[0-9]+$") | not) or endswith("?pr=${prNumber}"))] | length`,
     ]).trim();

@@ -127,7 +127,8 @@ jobs:
             // tools/review/src/post-review.script.ts: a success says "no
             // blocking issues" or "N important finding(s)". A failure is a
             // review that errored and a pending one a retargeted PR, so
-            // neither is a verdict.
+            // neither is a verdict. A status belongs to the commit, which two
+            // PRs can share, so only a link naming this PR counts.
             async function claudeVerdict(pr) {
               const { data: statuses } = await github.rest.repos.listCommitStatusesForRef({
                 owner,
@@ -136,7 +137,7 @@ jobs:
                 per_page: 100,
               });
               const latest = statuses.find((s) => s.context === "claude-review");
-              if (latest?.state !== "success") return null;
+              if (latest?.state !== "success" || !latest.target_url?.endsWith(`?pr=${pr.number}`)) return null;
               return /\d+ important finding\(s\)$/.test(latest.description ?? "")
                 ? "CHANGES_REQUESTED"
                 : "APPROVED";

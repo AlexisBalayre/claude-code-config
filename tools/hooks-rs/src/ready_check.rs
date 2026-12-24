@@ -500,7 +500,10 @@ pub(crate) fn evaluate(
 
     let status = &state["object"]["status"]["context"];
     let description = text(&status["description"]);
-    let reviewed = status["state"] == "SUCCESS";
+    // A status belongs to the commit, which two PRs can share; its link names the PR.
+    let own = text(&status["targetUrl"]).ends_with(&format!("?pr={}", pr["number"]));
+    let reviewed = own && status["state"] == "SUCCESS";
+    let foreign = !own && status["state"] == "SUCCESS";
     let kept_from = description
         .strip_prefix("Verdict kept from ")
         .filter(|_| reviewed)
@@ -544,12 +547,11 @@ pub(crate) fn evaluate(
     // What lets the review's three lines pass without a green status.
     let stand_in = by_human.or_else(|| {
         // A round's importants outlive its record on ci/review-metrics, which can fail to
-        // persist, so a posted round rules the skip out. Two PRs can share a head, so only
-        // the status posted for this one counts.
+        // persist, so a posted round rules the skip out.
         let small = rounds.is_empty()
             && status["state"] == "PENDING"
             && description.starts_with("Not reviewed (small): ")
-            && text(&status["targetUrl"]).ends_with(&format!("?pr={}", pr["number"]))
+            && own
             && small_skip();
         small.then(|| {
             "; passed as a small PR, which REVIEW_SMALL_PR_LINES leaves unreviewed".to_owned()
@@ -645,6 +647,9 @@ pub(crate) fn evaluate(
         Some(state) => format!("{state} ({description})"),
         None => "no status on the head".to_owned(),
     };
+    if foreign {
+        detail += "; posted for another PR";
+    }
     for reason in human.as_ref().err().into_iter().flatten() {
         detail += &format!("; {reason}");
     }
@@ -712,6 +717,7 @@ pub(crate) fn evaluate(
         Some(0) => "no blocking important in the head's verdict".to_owned(),
         Some(count) => format!("{count} blocking important finding(s) in the head's verdict"),
         None if reviewed => format!("the status counts no importants: {description}"),
+        None if foreign => "no verdict on the head: posted for another PR".to_owned(),
         None if description.is_empty() => "no verdict on the head".to_owned(),
         None => format!("no verdict on the head: {description}"),
     };

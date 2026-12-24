@@ -1,5 +1,5 @@
 import { ownMinors, type PriorRecord } from "./preflight.utils";
-import { successVerdict, verdictLink } from "./rebase-only.utils";
+import { type HeadReview, namesAnotherPr, successVerdict, verdictLink } from "./rebase-only.utils";
 
 /** The most lines one nit may span for its round to be a base for a kept verdict. */
 const MAX_MINOR_LINES = 20;
@@ -84,31 +84,15 @@ export function onlyMinorLines(diff: string, minors: MinorRange[]): boolean {
   return true;
 }
 
-/** A head's `claude-review` status. */
-export interface HeadReview {
-  state: string;
-  description: string;
-}
-
-/**
- * Reads the `<state>\t<description>` line the status query prints. The caller's
- * trim drops the tab of an empty description, so a line with no tab is a state
- * alone; an empty line is no status.
- */
-export function parseHeadReview(line: string): HeadReview | null {
-  if (line === "") return null;
-  const tab = line.indexOf("\t");
-  return tab < 0 ? { state: line, description: "" } : { state: line.slice(0, tab), description: line.slice(tab + 1) };
-}
-
 /**
  * True when the head's `claude-review` status is already a verdict of its own
  * (anything but unset or `pending`, which is only a wait): a carry never
  * overwrites it. A success that already reads `carried`, the description this
- * carry would post, is no verdict of its own, so a re-run re-carries for free.
+ * carry would post, is no verdict of its own, so a re-run re-carries for free,
+ * and neither is a status posted for another PR than `pr`.
  */
-export function hasOwnVerdict(review: HeadReview | null, carried: string): boolean {
-  if (review === null || review.state === "pending") return false;
+export function hasOwnVerdict(review: HeadReview | null, carried: string, pr: string): boolean {
+  if (review === null || review.state === "pending" || namesAnotherPr(review.link, pr)) return false;
   return !(review.state === "success" && review.description === carried);
 }
 
@@ -139,7 +123,7 @@ export function keepVerdict(args: {
     if (verdict === null) return false;
     const carried = keptDescription(before, verdict);
     // A re-sent run replays its old event: never post over a head that already has a verdict of its own.
-    if (hasOwnVerdict(headReview(head), carried)) return false;
+    if (hasOwnVerdict(headReview(head), carried, pr)) return false;
     if (!fetchBefore(before)) return false;
     if (!samePush(before)) return false;
     gh(
