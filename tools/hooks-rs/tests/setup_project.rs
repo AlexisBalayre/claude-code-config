@@ -254,12 +254,18 @@ fn a_repository_with_no_settings_gets_the_deny_rules_printed_and_not_written() {
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(json(&out.stdout), template("deny.json"));
     assert!(!tmp.path().join(SETTINGS).exists());
+    let warned = "never by a redirect onto it";
+    assert!(out.stderr.contains(warned), "{}", out.stderr);
 
     let out = init_with(tmp.path(), "--sandbox");
-    assert_eq!(
-        json(&out.stdout)["sandbox"],
-        template("sandbox.json")["sandbox"]
-    );
+    // Literal: every value of the block is a guard.
+    let block = serde_json::json!({
+        "enabled": true,
+        "failIfUnavailable": true,
+        "allowUnsandboxedCommands": false,
+        "filesystem": {"denyWrite": ["./.claude/bin", "./.claude/project.env", "./.git"]},
+    });
+    assert_eq!(json(&out.stdout)["sandbox"], block);
 }
 
 #[test]

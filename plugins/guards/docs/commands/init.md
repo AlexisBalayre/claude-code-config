@@ -19,6 +19,8 @@ It fails when git ignores one of them, since it would reach no commit.
 
 `init` never writes it. When it lacks entries, the whole file with them added is printed on stdout, and nothing else is: whoever runs `init` writes that text, and accepts the change. Nothing on stdout means nothing is missing. The user's text is kept as written, with entries added.
 
+Never redirect onto the file itself (`init > .claude/settings.json`): the shell empties it before `init` reads it. Redirect to another file, then move that one.
+
 - The `permissions.deny` rules are always asked for.
 - `--sandbox` also asks for the `sandbox` block. It denies writes to `.git`, so a session in the main checkout can no longer commit, add a worktree or run `verify`: leave it out where a [lead and its workers](lead.md) run there.
 - A value that differs from the one asked for stays, and is named on stderr.

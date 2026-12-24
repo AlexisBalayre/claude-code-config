@@ -237,7 +237,8 @@ fn print_settings(sandbox: bool) {
         return say(settings::PATH, Ok("kept"));
     };
     eprintln!(
-        "init: {} lacks entries: write it as printed",
+        "init: {} lacks entries: write it as printed, never by a redirect onto it, \
+         which empties it first",
         settings::PATH
     );
     print!("{text}");
