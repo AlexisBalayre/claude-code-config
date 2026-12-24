@@ -118,6 +118,8 @@ fn files_already_there_get_only_the_missing_line() {
     // A doc with no `paths:` must have no rule.
     assert_eq!(rule(dir, "core"), None);
     assert!(rule(dir, "testing").is_some());
+    let named = "no rule for docs/conventions/core.md: it lists no `paths:` block list";
+    assert!(out.stderr.contains(named), "{}", out.stderr);
 
     write(dir, ".gitignore", "/.claude/bin\n/.worktrees\n");
     assert_eq!(init(dir).code, 0);
@@ -146,6 +148,91 @@ fn a_claude_md_that_agents_md_links_to_gets_no_import_of_itself() {
     let out = init(dir);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(read(dir, "CLAUDE.md"), "# Both\n");
+}
+
+#[test]
+fn a_linked_gitignore_is_not_reported_as_in_place() {
+    let tmp = repository("init-linked-gitignore");
+    let dir = tmp.path();
+    let lines = ".claude/bin/\n.worktrees/\n";
+    write(dir, "ignored", lines);
+    symlink("ignored", dir.join(".gitignore")).expect("link .gitignore");
+    for out in [init(dir), init_with(dir, "--check")] {
+        assert_eq!(out.code, 1, "{}", out.stderr);
+        let why = "which git does not read";
+        assert!(out.stderr.contains(why), "{}", out.stderr);
+        assert!(!out.stderr.contains("kept .gitignore"), "{}", out.stderr);
+    }
+    assert_eq!(read(dir, "ignored"), lines);
+    // The other steps still run.
+    assert!(rule(dir, "core").is_some());
+}
+
+#[test]
+fn an_import_written_another_way_gets_no_second_line() {
+    let tmp = repository("init-imports");
+    let dir = tmp.path();
+    for text in [
+        "@./AGENTS.md\n",
+        "Read @AGENTS.md first.\n",
+        "```sh\nls\n```\n@AGENTS.md\n",
+    ] {
+        write(dir, "CLAUDE.md", text);
+        let out = init(dir);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        assert_eq!(read(dir, "CLAUDE.md"), text);
+        let asked = init_with(dir, "--check").stderr;
+        assert!(!asked.contains("lacks the line @AGENTS.md"), "{asked}");
+    }
+}
+
+#[test]
+fn a_mention_that_imports_nothing_gets_the_line() {
+    let tmp = repository("init-mentions");
+    let dir = tmp.path();
+    for text in [
+        "```\n@AGENTS.md\n```\n",
+        "````\n```\n@AGENTS.md\n````\n",
+        "~~~\n```\n@AGENTS.md\n~~~\n",
+        "Never write `@AGENTS.md` twice.\n",
+        "@AGENTS.md.bak\n",
+    ] {
+        write(dir, "CLAUDE.md", text);
+        let out = init(dir);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        assert_eq!(read(dir, "CLAUDE.md"), format!("{text}@AGENTS.md\n"));
+    }
+}
+
+#[test]
+fn a_rule_that_is_not_the_expected_link_is_named_and_left() {
+    let tmp = repository("init-wrong-rule");
+    let dir = tmp.path();
+    write(dir, ".claude/rules/core-conventions.md", "mine\n");
+    let testing = dir.join(".claude/rules/testing-conventions.md");
+    symlink("nowhere", testing).expect("link the rule");
+    let out = init(dir);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    for area in AREAS {
+        let named = format!(".claude/rules/{area}-conventions.md must be a symlink to");
+        assert!(out.stderr.contains(&named), "{}", out.stderr);
+    }
+    assert!(!out.stderr.contains("kept .claude/rules"), "{}", out.stderr);
+    assert_eq!(read(dir, ".claude/rules/core-conventions.md"), "mine\n");
+    assert_eq!(rule(dir, "testing").as_deref(), Some("nowhere"));
+}
+
+#[test]
+fn a_rule_beside_a_doc_with_no_paths_is_named() {
+    let tmp = repository("init-stray-rule");
+    let dir = tmp.path();
+    assert_eq!(init(dir).code, 0);
+    write(dir, "docs/conventions/core.md", "# My rules\n");
+    let out = init(dir);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    let named = "has no paths:, so .claude/rules/core-conventions.md must not exist";
+    assert!(out.stderr.contains(named), "{}", out.stderr);
+    assert!(rule(dir, "core").is_some());
 }
 
 #[test]

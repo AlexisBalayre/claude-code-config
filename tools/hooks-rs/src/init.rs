@@ -4,7 +4,7 @@
 
 mod settings;
 
-use crate::check_agent_config::{lists_paths, rules_drift};
+use crate::check_agent_config::{lists_paths, rule_drift, rules_drift};
 use crate::common::git_command;
 use crate::nofollow::{Dir, Kind};
 use std::io::{self, Read, Write};
@@ -46,16 +46,16 @@ fn report(made: io::Result<()>) -> io::Result<&'static str> {
     }
 }
 
-/// Make sure the file at `path` has a line `is_there` accepts, appending `line` when none does.
+/// Make sure `is_there` accepts the file at `path`, appending `line` when it does not.
 /// A link is left alone: its target may be a file that must not hold the line.
-fn add_line(path: &str, line: &str, is_there: fn(&str) -> bool) -> io::Result<&'static str> {
+fn add_line(path: &str, line: &str, is_there: Has) -> io::Result<&'static str> {
     let (dir, name) = parent(path)?;
     match dir.kind(name)? {
         None => report(dir.create(name, &format!("{line}\n"))),
         Some(Kind::File) => {
             let mut bytes = Vec::new();
             dir.open(name, libc::O_RDONLY)?.read_to_end(&mut bytes)?;
-            if String::from_utf8_lossy(&bytes).lines().any(is_there) {
+            if is_there(&String::from_utf8_lossy(&bytes)) {
                 return Ok("kept");
             }
             let gap = match bytes.last() {
@@ -70,15 +70,27 @@ fn add_line(path: &str, line: &str, is_there: fn(&str) -> bool) -> io::Result<&'
     }
 }
 
-/// Link the area's rule to its doc, unless the doc lists no `paths:`: `check-agent-config`
-/// refuses a rule for such a doc.
-fn link_rule(area: &str, rule: &str) -> io::Result<Option<&'static str>> {
+/// Link the area's rule to its doc, unless the doc lists no `paths:`, and say what is there.
+/// `false` for a rule that `check-agent-config` refuses.
+fn link_rule(area: &str) -> io::Result<bool> {
     let doc = format!("docs/conventions/{area}.md");
-    if !lists_paths(&String::from_utf8_lossy(&std::fs::read(&doc)?)) {
-        return Ok(None);
+    let rule = rule_of(area);
+    let done = if lists_paths(&String::from_utf8_lossy(&std::fs::read(&doc)?)) {
+        parent(&rule)?;
+        let made = std::os::unix::fs::symlink(format!("../../{doc}"), &rule);
+        Some(report(made)?)
+    } else {
+        None
+    };
+    if let Some(drift) = rule_drift(area) {
+        eprintln!("init: {drift}");
+        return Ok(false);
     }
-    parent(rule)?;
-    report(std::os::unix::fs::symlink(format!("../../{doc}"), rule)).map(Some)
+    match done {
+        Some(done) => eprintln!("init: {done} {rule}"),
+        None => eprintln!("init: no rule for {doc}: it lists no `paths:` block list"),
+    }
+    Ok(true)
 }
 
 fn say(path: &str, done: io::Result<&str>) {
@@ -116,27 +128,61 @@ fn refuse_ignored(paths: &[&str]) {
     exit(1)
 }
 
-fn imports(line: &str) -> bool {
-    line.trim() == "@AGENTS.md"
+/// The code fence a line opens or closes: its character and how many.
+fn fence(line: &str) -> Option<(char, usize)> {
+    let line = line.trim_start();
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let run = line.len() - line.trim_start_matches(mark).len();
+    (run >= 3).then_some((mark, run))
 }
 
-fn ignores_bin(line: &str) -> bool {
-    line.trim().trim_matches('/') == ".claude/bin"
+/// Whether Claude Code imports AGENTS.md from this text: a word of its own, outside code fences.
+fn imports(text: &str) -> bool {
+    let mut open = None;
+    text.lines().any(|line| {
+        match (open, fence(line)) {
+            (None, Some(found)) => open = Some(found),
+            (Some((mark, run)), Some((found, long))) if found == mark && long >= run => open = None,
+            (None, None) => {
+                let mut words = line.split_whitespace();
+                return words.any(|word| matches!(word, "@AGENTS.md" | "@./AGENTS.md"));
+            }
+            _ => {}
+        }
+        false
+    })
 }
 
-fn ignores_worktrees(line: &str) -> bool {
-    line.trim().trim_matches('/') == ".worktrees"
+fn names(text: &str, folder: &str) -> bool {
+    text.lines()
+        .any(|line| line.trim().trim_matches('/') == folder)
 }
 
-type Line = (&'static str, fn(&str) -> bool);
+fn ignores_bin(text: &str) -> bool {
+    names(text, ".claude/bin")
+}
 
-const IGNORED: [Line; 2] = [
+fn ignores_worktrees(text: &str) -> bool {
+    names(text, ".worktrees")
+}
+
+/// Whether a file's text already holds what a line would add.
+type Has = fn(&str) -> bool;
+
+const IGNORED: [(&str, Has); 2] = [
     (".claude/bin/", ignores_bin),
     (".worktrees/", ignores_worktrees),
 ];
 
-fn has_line(path: &str, is_there: fn(&str) -> bool) -> bool {
-    std::fs::read(path).is_ok_and(|bytes| String::from_utf8_lossy(&bytes).lines().any(is_there))
+fn has_line(path: &str, is_there: Has) -> bool {
+    std::fs::read(path).is_ok_and(|bytes| is_there(&String::from_utf8_lossy(&bytes)))
+}
+
+/// Why git reads no line of `.gitignore`, when something other than a plain file is there.
+fn unread_ignore() -> Option<&'static str> {
+    std::fs::symlink_metadata(".gitignore")
+        .is_ok_and(|found| !found.is_file())
+        .then_some(".gitignore is a link or not a file, which git does not read: make it a file")
 }
 
 fn links_to(path: &str, name: &str) -> bool {
@@ -187,9 +233,13 @@ fn check() {
     if std::fs::read_to_string("AGENTS.md").is_ok_and(|text| !has_table(&text)) {
         gaps.push("AGENTS.md has no table under ## Conventions".to_owned());
     }
-    for (line, is_there) in IGNORED {
-        if !has_line(".gitignore", is_there) {
-            gaps.push(format!(".gitignore lacks the line {line}"));
+    if let Some(why) = unread_ignore() {
+        gaps.push(why.to_owned());
+    } else {
+        for (line, is_there) in IGNORED {
+            if !has_line(".gitignore", is_there) {
+                gaps.push(format!(".gitignore lacks the line {line}"));
+            }
         }
     }
     gaps.extend(rules_drift());
@@ -220,7 +270,7 @@ fn print_own_lines() {
     for command in ["lead", "workers"] {
         eprintln!("  {command}() {{ '{bin}' {command} \"$@\"; }}");
     }
-    let excluded = |line: &str| line.contains("**/.worktrees/**");
+    let excluded: Has = |text| text.contains("**/.worktrees/**");
     if !has_line(".claude/settings.local.json", excluded) {
         eprintln!("init: to keep worktree CLAUDE.md files out of this checkout's context, add");
         eprintln!("init: to .claude/settings.local.json, never to a checked-in settings file:");
@@ -273,17 +323,27 @@ pub fn run(args: &[String]) {
     } else {
         say("CLAUDE.md", add_line("CLAUDE.md", "@AGENTS.md", imports));
     }
-    for (line, is_there) in IGNORED {
-        say(".gitignore", add_line(".gitignore", line, is_there));
+    // Something here will not work: the other steps still run, then init fails.
+    let mut sound = true;
+    if let Some(why) = unread_ignore() {
+        eprintln!("init: {why}");
+        sound = false;
+    } else {
+        for (line, is_there) in IGNORED {
+            say(".gitignore", add_line(".gitignore", line, is_there));
+        }
     }
     for area in AREAS {
-        let rule = rule_of(area);
-        if let Some(done) = link_rule(area, &rule).transpose() {
-            say(&rule, done);
-        }
+        sound &= link_rule(area).unwrap_or_else(|error| {
+            eprintln!("init: {}: {error}", rule_of(area));
+            exit(1)
+        });
     }
     let committed = committed();
     refuse_ignored(&committed.iter().map(String::as_str).collect::<Vec<_>>());
     print_settings(sandbox);
     print_own_lines();
+    if !sound {
+        exit(1)
+    }
 }
