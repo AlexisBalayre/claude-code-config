@@ -1,7 +1,9 @@
 //! `claude-hooks init` in a repository that holds none of this project's files.
 mod common;
 
-use common::{isolated, Output, TempDir};
+use common::{executable, isolated, sandbox_refuses, Output, Refused, TempDir};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
@@ -153,7 +155,7 @@ fn a_file_git_ignores_is_named_and_refused() {
     write(dir, ".gitignore", ".claude/*\n");
     let out = init(dir);
     assert_eq!(out.code, 1, "{}", out.stderr);
-    let named = "git ignores .claude/project.env, .claude/rules/core-conventions.md";
+    let named = "git ignores .claude/project.env, .claude/settings.json, .claude/rules/";
     assert!(out.stderr.contains(named), "{}", out.stderr);
 }
 
@@ -183,7 +185,7 @@ fn a_file_that_cannot_be_created_is_an_error_not_kept() {
 #[test]
 fn an_argument_is_refused_and_nothing_is_written() {
     let tmp = repository("init-argument");
-    let args = ["init", "--check"];
+    let args = ["init", "--force"];
     let out = run(tmp.path(), env!("CARGO_BIN_EXE_claude-hooks"), &args);
     assert_eq!(out.code, 2, "{}", out.stderr);
     let left = fs::read_dir(tmp.path()).expect("list it").count();
@@ -215,6 +217,406 @@ fn a_folder_that_is_no_repository_root_is_refused() {
     assert_eq!(out.code, 1, "{}", out.stderr);
     let left = fs::read_dir(tmp.path()).expect("list it").count();
     assert_eq!(left, 0);
+}
+
+const SETTINGS: &str = ".claude/settings.json";
+
+fn init_with(dir: &Path, flag: &str) -> Output {
+    run(dir, env!("CARGO_BIN_EXE_claude-hooks"), &["init", flag])
+}
+
+fn json(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|error| panic!("{error}: {text}"))
+}
+
+/// Write the settings `init` printed, as the skill does; `false` where a worker's sandbox lets
+/// no test write that file, so the caller skips.
+fn accept(dir: &Path, printed: &str) -> bool {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        eprintln!("skipped: the sandbox refuses a .claude/settings.json write");
+        return false;
+    }
+    write(dir, SETTINGS, printed);
+    true
+}
+
+fn template(name: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/init")
+        .join(name);
+    json(&fs::read_to_string(path).expect("read the template"))
+}
+
+#[test]
+fn a_repository_with_no_settings_gets_the_deny_rules_printed_and_not_written() {
+    let tmp = repository("init-settings-new");
+    let out = init(tmp.path());
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(json(&out.stdout), template("deny.json"));
+    assert!(!tmp.path().join(SETTINGS).exists());
+    let warned = "never by a redirect onto it";
+    assert!(out.stderr.contains(warned), "{}", out.stderr);
+
+    let out = init_with(tmp.path(), "--sandbox");
+    // Literal: every value of the block is a guard.
+    let block = serde_json::json!({
+        "enabled": true,
+        "failIfUnavailable": true,
+        "allowUnsandboxedCommands": false,
+        "filesystem": {"denyWrite": ["./.claude/bin", "./.claude/project.env", "./.git"]},
+    });
+    assert_eq!(json(&out.stdout)["sandbox"], block);
+}
+
+#[test]
+fn the_deny_rules_are_this_repositorys_and_those_that_guard_the_binary() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut ours = json(&read(&root, SETTINGS))["permissions"]["deny"].clone();
+    ours.as_array_mut().expect("a list").extend(
+        [
+            "Edit(/.claude/bin/**)",
+            "Edit(/.claude/project.env)",
+            "Edit(/.git)",
+            "Edit(/.git/**)",
+        ]
+        .map(Value::from),
+    );
+    assert_eq!(template("deny.json")["permissions"]["deny"], ours);
+}
+
+const MINE: &str = r#"{
+  "zeta": "mine",
+  "sandbox": {
+    "enabled": false
+  },
+  "permissions": {
+    "deny": [
+      "Read(mine)",
+      "Edit(/.git)"
+    ],
+    "allow": []
+  }
+}
+"#;
+
+#[test]
+fn the_printed_settings_keep_the_users_text_and_values() {
+    let tmp = repository("init-settings-mine");
+    let dir = tmp.path();
+    if !accept(dir, MINE) {
+        return;
+    }
+    let out = init_with(dir, "--sandbox");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(read(dir, SETTINGS), MINE);
+    // Every line of the user's is still there, in order: only additions.
+    let mut printed = out.stdout.lines();
+    for line in MINE.lines() {
+        let line = line.trim_end_matches(',');
+        assert!(
+            printed.any(|got| got.trim_end_matches(',') == line),
+            "{line}: {}",
+            out.stdout
+        );
+    }
+    let merged = json(&out.stdout);
+    assert_eq!(merged["sandbox"]["enabled"], false);
+    assert_eq!(merged["sandbox"]["failIfUnavailable"], true);
+    let kept = "kept sandbox.enabled false, the block asks true";
+    assert!(out.stderr.contains(kept), "{}", out.stderr);
+    let deny = merged["permissions"]["deny"].as_array().expect("a list");
+    let wanted = template("deny.json");
+    let wanted = wanted["permissions"]["deny"].as_array().expect("a list");
+    assert_eq!(deny.len(), wanted.len() + 1);
+    assert!(wanted.iter().all(|rule| deny.contains(rule)));
+
+    write(dir, SETTINGS, &out.stdout);
+    let again = init_with(dir, "--sandbox");
+    assert_eq!(again.stdout, "", "{}", again.stderr);
+    assert_eq!(read(dir, SETTINGS), out.stdout);
+}
+
+#[test]
+fn settings_that_cannot_take_the_rules_are_an_error_and_nothing_is_printed() {
+    let tmp = repository("init-settings-bad");
+    let dir = tmp.path();
+    for (text, why) in [
+        ("{", "settings.json:"),
+        ("[]", "is not a JSON object"),
+        (
+            r#"{"permissions":{"deny":"no"}}"#,
+            "permissions.deny is not a list",
+        ),
+        (r#"{"permissions":1}"#, "permissions is not an object"),
+        (r#"{"permissions":1,"permissions":{}}"#, "repeats a key"),
+        (
+            r#"{"permissions":{},"permissions":{"deny":[]}}"#,
+            "repeats a key",
+        ),
+    ] {
+        if !accept(dir, text) {
+            return;
+        }
+        let out = init(dir);
+        assert_eq!(out.code, 1, "{text}: {}", out.stderr);
+        assert!(out.stderr.contains(why), "{text}: {}", out.stderr);
+        assert_eq!(out.stdout, "", "{text}");
+    }
+}
+
+#[test]
+fn settings_that_cannot_be_read_are_an_error_not_a_new_file() {
+    let tmp = repository("init-settings-unreadable");
+    let dir = tmp.path();
+    if !accept(dir, "{}") {
+        return;
+    }
+    fs::write(dir.join(SETTINGS), b"\xff").expect("write the bytes");
+    let out = init(dir);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(out.stdout, "");
+}
+
+#[test]
+fn check_names_a_file_git_ignores() {
+    let tmp = repository("init-check-ignored");
+    write(tmp.path(), ".gitignore", ".claude/*\n");
+    let out = init_with(tmp.path(), "--check");
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    let named = "git ignores .claude/project.env";
+    assert!(out.stderr.contains(named), "{}", out.stderr);
+}
+
+#[test]
+fn check_asks_no_import_of_linked_files() {
+    for (file, link) in [("CLAUDE.md", "AGENTS.md"), ("AGENTS.md", "CLAUDE.md")] {
+        let tmp = repository("init-check-linked");
+        write(tmp.path(), file, "# Both\n");
+        symlink(file, tmp.path().join(link)).expect("link");
+        let out = init_with(tmp.path(), "--check");
+        let asked = out.stderr.contains("lacks the line @AGENTS.md");
+        assert!(!asked, "{file}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn a_linked_worktree_gets_no_lines_of_the_main_checkout() {
+    let tmp = repository("init-worktree");
+    git(
+        tmp.path(),
+        &["commit", "-q", "--allow-empty", "-m", "start"],
+    );
+    git(tmp.path(), &["worktree", "add", "-q", "tree"]);
+    let out = init(&tmp.path().join("tree"));
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    for line in ["() { ", "claudeMdExcludes"] {
+        assert!(!out.stderr.contains(line), "{}", out.stderr);
+    }
+}
+
+#[test]
+fn check_names_each_thing_missing_and_writes_nothing() {
+    let tmp = repository("init-check");
+    let dir = tmp.path();
+    let out = init_with(dir, "--check");
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    for gap in [
+        ".claude/project.env is missing",
+        "CLAUDE.md lacks the line @AGENTS.md",
+        ".gitignore lacks the line .claude/bin/",
+        "lacks the deny rule Edit(/.git)",
+    ] {
+        assert!(out.stderr.contains(gap), "{gap}: {}", out.stderr);
+    }
+    assert_eq!(fs::read_dir(dir).expect("list it").count(), 1, "only .git");
+
+    let printed = init(dir).stdout;
+    if !accept(dir, &printed) {
+        return;
+    }
+    let out = init_with(dir, "--check");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+
+    let agents = read(dir, "AGENTS.md");
+    write(
+        dir,
+        "AGENTS.md",
+        "# Mine\n## Conventions\nnone\n## Next\n| a |\n",
+    );
+    let link = dir.join(".claude/rules/core-conventions.md");
+    fs::remove_file(&link).expect("remove the rule");
+    let out = init_with(dir, "--check");
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    for gap in [
+        "no table under ## Conventions",
+        ".claude/rules/core-conventions.md must be a symlink",
+    ] {
+        assert!(out.stderr.contains(gap), "{gap}: {}", out.stderr);
+    }
+    write(dir, "AGENTS.md", &agents);
+    assert!(!link.exists(), "check wrote the rule");
+}
+
+#[test]
+fn the_printed_shell_functions_run_the_binary_from_anywhere() {
+    let tmp = repository("init-it's quoted");
+    let dir = tmp.path();
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let functions: Vec<&str> = out
+        .stderr
+        .lines()
+        .filter(|line| line.contains("() { "))
+        .collect();
+    executable(
+        &dir.join(".claude/bin/claude-hooks"),
+        "#!/bin/sh\necho \"ran $*\"\n",
+    );
+    let script = format!("{}\ncd /\nlead --continue\nworkers", functions.join("\n"));
+    let ran = run(dir, "sh", &["-c", &script]);
+    assert_eq!(ran.stdout, "ran lead --continue\nran workers\n", "{script}");
+    assert!(out.stderr.contains("claudeMdExcludes"), "{}", out.stderr);
+}
+
+#[test]
+fn the_exclude_line_is_not_asked_twice() {
+    let tmp = repository("init-excluded");
+    let dir = tmp.path();
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        eprintln!("skipped: the sandbox refuses a .claude settings write");
+        return;
+    }
+    let local = r#"{"claudeMdExcludes": ["**/.worktrees/**"]}"#;
+    write(dir, ".claude/settings.local.json", local);
+    let out = init(dir);
+    assert!(!out.stderr.contains("claudeMdExcludes"), "{}", out.stderr);
+}
+
+/// A plugin folder and a release that serves the binary under test, as `claude-hooks-setup`
+/// reads them.
+fn publish(at: &Path) {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins/guards/scripts/claude-hooks-setup");
+    fs::create_dir_all(at.join("plugin/scripts")).expect("make the plugin");
+    fs::copy(script, at.join("plugin/scripts/claude-hooks-setup")).expect("copy the script");
+    write(at, "plugin/PIN", "v9.9.9\n");
+    let system = run(at, "uname", &["-s"]).stdout.trim().to_lowercase();
+    let machine = run(at, "uname", &["-m"]).stdout.trim().to_owned();
+    let asset = format!("claude-hooks-{system}-{machine}");
+    let release = at.join("release/v9.9.9");
+    fs::create_dir_all(&release).expect("make the release");
+    fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), release.join(&asset)).expect("copy the binary");
+    let bytes = fs::read(release.join(&asset)).expect("read the binary");
+    let sum = Sha256::digest(bytes);
+    write(&release, "SHA256SUMS", &format!("{sum:x}  {asset}\n"));
+    // A `gh` that cannot verify, so no run meets the real one.
+    executable(&at.join("bin/gh"), "#!/bin/sh\nexit 1\n");
+}
+
+#[test]
+fn a_set_up_repository_has_working_guards() {
+    let tmp = TempDir::new("init-guards");
+    let (at, dir) = (tmp.path(), tmp.path().join("project"));
+    publish(at);
+    fs::create_dir(&dir).expect("make the project");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    git(&dir, &["switch", "-q", "-c", "set-up"]);
+    let setup = || {
+        let fakes = std::iter::once(at.join("bin"));
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(fakes.chain(std::env::split_paths(&path)));
+        let out = isolated("/bin/sh")
+            .arg(at.join("plugin/scripts/claude-hooks-setup"))
+            .current_dir(&dir)
+            .env("PATH", path.expect("a PATH"))
+            .env(
+                "HOOKS_RELEASE_URL",
+                format!("file://{}", at.join("release").display()),
+            )
+            .output()
+            .expect("run the setup");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    setup();
+    let bin = ".claude/bin/claude-hooks";
+    let out = run(&dir, &format!("{}/{bin}", dir.display()), &["init"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    if !accept(&dir, &out.stdout) {
+        return;
+    }
+    setup();
+
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/guards");
+    let hooks = json(&read(&plugin, "hooks/hooks.json"));
+    let source = dir.join("src/a.ts").display().to_string();
+    let mut ran = 0;
+    for entry in hooks["hooks"]["PreToolUse"].as_array().expect("a list") {
+        let tool = entry["matcher"].as_str().expect("a matcher");
+        let tool = tool.split('|').next().expect("a tool");
+        let input = serde_json::json!({
+            "tool_name": tool,
+            "cwd": dir,
+            "tool_input": {"command": "git status", "file_path": source, "content": ""},
+        });
+        for hook in entry["hooks"].as_array().expect("a list") {
+            let command = hook["command"].as_str().expect("a command");
+            let mut sh = isolated("/bin/sh");
+            sh.args(["-c", command])
+                .current_dir(&dir)
+                .env("CLAUDE_PROJECT_DIR", &dir);
+            let out = common::run(&mut sh, &input.to_string());
+            assert_eq!(out.code, 0, "{command}: {}", out.stderr);
+            ran += 1;
+        }
+    }
+    assert!(ran > 3, "{ran}");
+
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "set up"]);
+    for args in [
+        &["init", "--check"][..],
+        &["check-agent-config", "HEAD~", "HEAD"],
+    ] {
+        let out = run(&dir, &format!("{}/{bin}", dir.display()), args);
+        assert_eq!(out.code, 0, "{args:?}: {}", out.stderr);
+    }
+
+    // pre-commit keeps local-only files out, pre-push wants a green verify run.
+    write(&dir, "docs/scratch/note.md", "local\n");
+    git(&dir, &["add", "-f", "docs/scratch/note.md"]);
+    let commit = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+    let commit = [&commit[..], &["commit", "-m", "a note"]].concat();
+    let out = run(&dir, "git", &commit);
+    let said = out.stdout + &out.stderr;
+    assert_ne!(out.code, 0, "{said}");
+    assert!(said.contains("which is local-only"), "{said}");
+
+    git(at, &["init", "-q", "--bare", "remote.git"]);
+    let out = run(&dir, "git", &["push", "../remote.git", "set-up"]);
+    let said = out.stdout + &out.stderr;
+    assert_ne!(out.code, 0, "{said}");
+    assert!(said.contains("no green verify run"), "{said}");
+
+    // A push to the trunk is refused before git runs.
+    let input = serde_json::json!({
+        "tool_name": "Bash",
+        "cwd": dir,
+        "tool_input": {"command": "git push origin main"},
+    });
+    let mut guard = isolated(&format!("{}/{bin}", dir.display()));
+    guard
+        .arg("git-safety")
+        .current_dir(&dir)
+        .env("CLAUDE_PROJECT_DIR", &dir);
+    let out = common::run(&mut guard, &input.to_string());
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    let refused = "never push directly to main";
+    assert!(out.stderr.contains(refused), "{}", out.stderr);
 }
 
 #[test]
