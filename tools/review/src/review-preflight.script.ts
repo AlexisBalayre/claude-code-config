@@ -23,7 +23,7 @@ import {
   headStatus,
   isRebaseOnly,
   namesAnotherPr,
-  ownReviewState,
+  postedFor,
   replayOnTrunk,
   verdictLink,
 } from "./rebase-only.utils";
@@ -88,18 +88,15 @@ function headRefOid(prNumber: string): string {
 }
 
 // The combined status lists each context once, at its latest state.
-function combinedStatus(sha: string): unknown {
-  const status = gh("api", `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status?per_page=100`);
-  return JSON.parse(status || "null");
-}
-
 function headReview(sha: string): HeadReview | null {
-  return headStatus(combinedStatus(sha));
+  const status = gh("api", `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status?per_page=100`);
+  return headStatus(JSON.parse(status || "null"));
 }
 
 /** The head's state if it was posted for this PR: a commit two PRs share carries one status. */
 function ownHeadState(prNumber: string, sha: string): string | null {
-  return ownReviewState(combinedStatus(sha), prNumber);
+  const review = headReview(sha);
+  return review && postedFor(review.link, prNumber) ? review.state : null;
 }
 
 /** A `claude-review` status that leaves the head unreviewed, and says why. */
@@ -189,16 +186,10 @@ function priorRecords(prNumber: string): PriorRecord[] {
  * count text (`keptDescription`): the state labels and ready-check parse the
  * importants count after the last `; `, and the run link marks the copy. Every
  * other case, including any failure along the way, returns false and reviews as
- * usual. So does a head with a record of this PR: its own round may sit there,
- * hidden under another PR's status.
+ * usual.
  */
-function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string, records: PriorRecord[]): boolean {
-  return carry(
-    headSha,
-    (before) =>
-      !records.some((record) => record.commit_sha === headSha) &&
-      isRebaseOnly({ cwd: process.env.GITHUB_WORKSPACE, baseRef, before, head: headSha, mergeBase }),
-  );
+function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string): boolean {
+  return carry(headSha, (before) => isRebaseOnly({ cwd: process.env.GITHUB_WORKSPACE, baseRef, before, head: headSha, mergeBase }));
 }
 
 /**
@@ -282,7 +273,10 @@ function main(): void {
   if (!fetched) warn("could not fetch ci/review-metrics; resolving mode as full");
   const records = priorRecords(prNumber);
 
-  if (trigger === "synchronize" && carryOverVerdict(headSha, baseRef, mergeBase, records)) {
+  // A head with a record of this PR is not carried over: its own round may sit
+  // there, hidden under another PR's status.
+  const recorded = records.some((record) => record.commit_sha === headSha);
+  if (trigger === "synchronize" && !recorded && carryOverVerdict(headSha, baseRef, mergeBase)) {
     process.stdout.write(`::notice::${headSha} is the previous head's patch rebased; its claude-review verdict was copied\n`);
     out("skip", "true");
     return;

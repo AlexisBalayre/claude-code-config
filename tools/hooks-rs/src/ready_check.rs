@@ -509,7 +509,7 @@ pub(crate) fn evaluate(
         .filter(|_| reviewed)
         .and_then(|rest| rest.split_once("; "))
         .map(|(named, _)| named);
-    // A green status is the bot's verdict, which no comment overrides.
+    // A success posted for this PR is the bot's verdict, which no comment overrides.
     let human = if reviewed {
         Err(Vec::new())
     } else {
@@ -544,7 +544,7 @@ pub(crate) fn evaluate(
     let round_count = rounds.len() + recorded as usize;
     rounds.extend(records.into_iter().map(|(_, at, sha)| (at, sha)));
     rounds.sort_by(|a, b| a.0.cmp(&b.0));
-    // What lets the review's three lines pass without a green status.
+    // What lets the review's three lines pass without a success posted for this PR.
     let stand_in = by_human.or_else(|| {
         // A round's importants outlive its record on ci/review-metrics, which can fail to
         // persist, so a posted round rules the skip out.
@@ -648,7 +648,7 @@ pub(crate) fn evaluate(
         None => "no status on the head".to_owned(),
     };
     if foreign {
-        detail += "; posted for another PR";
+        detail += "; not posted for this PR";
     }
     for reason in human.as_ref().err().into_iter().flatten() {
         detail += &format!("; {reason}");
@@ -717,7 +717,7 @@ pub(crate) fn evaluate(
         Some(0) => "no blocking important in the head's verdict".to_owned(),
         Some(count) => format!("{count} blocking important finding(s) in the head's verdict"),
         None if reviewed => format!("the status counts no importants: {description}"),
-        None if foreign => "no verdict on the head: posted for another PR".to_owned(),
+        None if foreign => "no verdict on the head: not posted for this PR".to_owned(),
         None if description.is_empty() => "no verdict on the head".to_owned(),
         None => format!("no verdict on the head: {description}"),
     };
