@@ -915,7 +915,7 @@ fn allow_write_adds_the_projects_own_paths() {
 /// How many names, at the head of CREDENTIALS, are relative to a checkout.
 const HIDDEN: usize = 8;
 
-const CREDENTIALS: [&str; 33] = [
+const CREDENTIALS: [&str; 34] = [
     ".env*",
     "secrets.env*",
     "secrets.*.env",
@@ -949,6 +949,7 @@ const CREDENTIALS: [&str; 33] = [
     "~/.pypirc",
     "~/.config/gcloud",
     "~/.azure",
+    "~/Library/Keychains",
 ];
 
 // Each variable that moves a credential store, and what it moves under the path it names.

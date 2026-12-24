@@ -139,7 +139,7 @@ fn reserved(arg: &str) -> bool {
 
 // The user's credentials, which a worker could read and post in a comment on its own issue.
 // WORKER_ALLOWED_READS reopens to the sandbox what a worker needs of them.
-const DENIED_READS: [&str; 25] = [
+const DENIED_READS: [&str; 26] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -165,6 +165,8 @@ const DENIED_READS: [&str; 25] = [
     "~/.pypirc",
     "~/.config/gcloud",
     "~/.azure",
+    // macOS opens a keychain file in the reading process, so this deny covers its items.
+    "~/Library/Keychains",
 ];
 
 /// The paths a worker's sandbox hides from reads, as `Read` deny patterns: a deny added to
