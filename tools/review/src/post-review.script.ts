@@ -383,7 +383,7 @@ function markUnreviewed(repository: string, prNumber: number, sha: string): void
 
 /**
  * One request a comment, so that no review body appears beside the summary and one anchor GitHub
- * refuses (a force-push that drops the reviewed commit) costs that comment alone.
+ * refuses costs that comment alone.
  */
 function postEach(repository: string, prNumber: number, commitSha: string, comments: AnchoredComment[]) {
   const rejected: Finding[] = [];
@@ -402,7 +402,8 @@ function postEach(repository: string, prNumber: number, commitSha: string, comme
       );
       accepted++;
     } catch {
-      warn(`GitHub refused the comment on ${comment.path}:${comment.line}; the finding goes in the summary`);
+      // Quoted: a newline in the model's path would start a workflow command of its own.
+      warn(`GitHub refused the comment on ${JSON.stringify(comment.path)}:${comment.line}; the finding goes in the summary`);
       rejected.push(comment.finding);
     }
   }
