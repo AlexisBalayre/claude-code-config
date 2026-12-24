@@ -44,6 +44,13 @@ const PLUGIN_LIST_LIMIT: Duration = Duration::from_secs(10);
 
 const TITLE_WAIT: Duration = Duration::from_secs(5);
 
+// A token is a few hundred bytes.
+const TOKEN_LIMIT: u64 = 1 << 12;
+
+// Run in the worker's window with the token file as $1, then the claude command: the token goes
+// from the file to the environment, so no process argument holds it.
+const WITH_TOKEN: &str = r#"GH_TOKEN=$(tr -d '[:space:]' < "$1") && [ -n "$GH_TOKEN" ] || { echo 'worker-launch: the GitHub token file is empty or unreadable' >&2; exit 1; }; export GH_TOKEN; shift; exec "$@""#;
+
 // In the state directory: one launch a line, oldest first, as a JSON array of the worker's name
 // and its claude arguments.
 // Under launch/, which a worker is denied whole: on Linux, a rename over a file denied by itself
@@ -325,6 +332,40 @@ fn agent_socket(config: &Config) -> Result<Option<String>, String> {
         .ok_or_else(|| {
             format!("WORKER_SSH_AGENT_SOCK must name an existing socket by an absolute or ~/ path (got '{value}')")
         })
+}
+
+/// The paths of `WORKER_GH_TOKEN_FILE`, the file holding the token a worker's `gh` uses: as
+/// written and with links resolved; None when the key is empty. The file is read here only to
+/// stop a launch that would give the worker no token.
+fn token_file(config: &Config) -> Result<Option<[String; 2]>, String> {
+    let value = config.get("WORKER_GH_TOKEN_FILE");
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let path = match value.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME").map(|home| Path::new(&home).join(rest)),
+        None => Some(PathBuf::from(value)),
+    };
+    // The value is not echoed: it could be the token itself, pasted in place of a path.
+    let Some(path) = path.filter(|path| path.is_absolute()) else {
+        return Err("WORKER_GH_TOKEN_FILE must name a file by an absolute or ~/ path".into());
+    };
+    let failed = |reason: String| format!("WORKER_GH_TOKEN_FILE names {value}: {reason}");
+    let real = path
+        .canonicalize()
+        .map_err(|error| failed(error.to_string()))?;
+    let (Some(path), Some(real)) = (path.to_str(), real.to_str()) else {
+        return Err(failed("its path is not UTF-8".into()));
+    };
+    let bytes = read_regular(real, TOKEN_LIMIT).map_err(|error| failed(error.to_string()))?;
+    match bytes.trim_ascii() {
+        [] => Err(failed("it is empty".into())),
+        word if word.iter().all(u8::is_ascii_graphic) => {
+            Ok(Some([path.to_owned(), real.to_owned()]))
+        }
+        _ => Err(failed("it holds more than one word".into())),
+    }
 }
 
 /// `key`'s value in `config`, or `default` when it is unset or empty.
@@ -857,6 +898,7 @@ pub fn run(args: &[String]) {
     };
     // Before anything is created too.
     let agent = agent_socket(&config).unwrap_or_else(|error| refuse(&error));
+    let token = token_file(&config).unwrap_or_else(|error| refuse(&error));
     let read = |file: &str, built_in: &str| {
         template(&main, file, built_in).unwrap_or_else(|error| refuse(&error))
     };
@@ -1187,6 +1229,9 @@ pub fn run(args: &[String]) {
         // The main one is normally absent. Linux binds /dev/null over a missing denied path,
         // and git dies on an empty commondir.
         .chain(cfg!(target_os = "macos").then(|| format!("{git_dir}/commondir")));
+    // The `gh` configuration of a worker with a token: its own, since the user's folder is denied
+    // and `gh` stops on a config it cannot read.
+    let gh_config = token.as_ref().map(|_| format!("{work}/gh-config"));
     // All of .git/info, not only its attributes file: the sandbox follows links, so a worker
     // denied the file alone could swap in an info directory of its own. All of the worktree's
     // .claude: its hooks and status line run outside the sandbox from there, sessions load their
@@ -1207,6 +1252,10 @@ pub fn run(args: &[String]) {
             format!("{start}/.claude"),
             exe_path.clone(),
         ])
+        // Hooks run `gh` outside the sandbox with this config, and the next launch reads the
+        // token file outside it.
+        .chain(gh_config.clone())
+        .chain(token.iter().flatten().cloned())
         .collect();
 
     // The handoffs directory is outside the worktree, where acceptEdits stops: the worker's
@@ -1277,7 +1326,9 @@ pub fn run(args: &[String]) {
                 || name.starts_with("XDG_")
                 || name.starts_with("AGENT_")
                 // The agent's socket is opened to these commands.
-                || (agent.is_some() && name.as_str() == "SSH_AUTH_SOCK"))
+                || (agent.is_some() && name.as_str() == "SSH_AUTH_SOCK")
+                // The worker's own `gh` needs these.
+                || (token.is_some() && ["GH_TOKEN", "GH_CONFIG_DIR"].contains(&name.as_str())))
         })
         .map(|name| json!({"name": name, "mode": "deny"}))
         .collect();
@@ -1379,6 +1430,13 @@ pub fn run(args: &[String]) {
     let mcp_file = launch.join(format!("{name}.mcp.json"));
     write_private(&mcp_file, &mcp_config)
         .unwrap_or_else(|error| refuse(&format!("{}: {error}", mcp_file.display())));
+    if let Some(dir) = &gh_config {
+        if let Err(error) = std::fs::create_dir_all(dir) {
+            refuse(&format!("{dir}: {error}"))
+        }
+        // Without a version, `gh` rewrites the config on start, which the sandbox refuses.
+        write_or_refuse(&Path::new(dir).join("config.yml"), "version: \"1\"\n");
+    }
     // A set tracker tool means the ticket lives in that tracker: the GitHub issue of the same
     // number is another's, and the prompt must not send the worker to it.
     let tool = config.get("WORKER_TRACKER_TOOL");
@@ -1427,6 +1485,12 @@ pub fn run(args: &[String]) {
         .arg(format!("AGENT_APPROVED_PLANS={work}/approved-plans"))
         .arg(format!("AGENT_GIT_COMMON_DIR={git_dir}"))
         .args(agent.iter().map(|socket| format!("SSH_AUTH_SOCK={socket}")))
+        .args(gh_config.iter().map(|dir| format!("GH_CONFIG_DIR={dir}")))
+        .args(
+            token
+                .iter()
+                .flat_map(|[_, file]| ["sh", "-c", WITH_TOKEN, "sh", file]),
+        )
         .args(["claude", "--name", name])
         // A system prompt alone starts no turn. The first message sits between two single-value
         // options: after a variadic one such as --mcp-config, claude would read it as a value.

@@ -2,8 +2,8 @@
  * The `pending` description that replaces the verdict of a round whose pull
  * request changed base while it ran, or null when `viewBase` still answers
  * `reviewed`. `claude-review-base-change.yml` marks the head pending at the
- * retarget but keeps any status written after it, such as that verdict. A base
- * that cannot be read counts as moved. An empty `reviewed` checks nothing.
+ * retarget but keeps any status this PR posted after it, such as that verdict. A
+ * base that cannot be read counts as moved. An empty `reviewed` checks nothing.
  */
 export function movedBaseDescription(reviewed: string, viewBase: () => string): string | null {
   if (!reviewed) return null;

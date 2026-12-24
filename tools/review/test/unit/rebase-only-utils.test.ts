@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isRebaseOnly, replayOnTrunk, successVerdict, verdictLink } from "@src/rebase-only.utils";
+import { isRebaseOnly, ownReviewState, replayOnTrunk, successVerdict, verdictLink } from "@src/rebase-only.utils";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const LINES = "abcdefghijklmnop".split("").join("\n") + "\n";
@@ -164,6 +164,27 @@ describe("replayOnTrunk", () => {
     writeFileSync(join(repo, "f"), readFileSync(join(repo, "f"), "utf8").replace(/<<<<<<<[\s\S]*>>>>>>> [^\n]*\n/, "J3\n"));
     git("commit", "-qam", "resolve");
     expect(replay(prior)).toBeNull();
+  });
+});
+
+describe("ownReviewState", () => {
+  const status = (target_url: string | null) => ({
+    statuses: [{ context: "claude-review", state: "failure", description: "x", target_url }],
+  });
+
+  it("reads the state of a status posted for the PR", () => {
+    expect(ownReviewState(status(verdictLink("o/r", "1", 5)), "5")).toBe("failure");
+  });
+
+  it("yields nothing for a status posted for another PR, or for none it names", () => {
+    for (const link of [verdictLink("o/r", "1", 15), "https://github.com/o/r/actions/runs/1", null]) {
+      expect(ownReviewState(status(link), "5")).toBeNull();
+    }
+  });
+
+  it("yields nothing when the head has no claude-review status", () => {
+    expect(ownReviewState({ statuses: [] }, "5")).toBeNull();
+    expect(ownReviewState(null, "5")).toBeNull();
   });
 });
 

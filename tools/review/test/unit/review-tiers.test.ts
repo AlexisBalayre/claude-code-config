@@ -31,6 +31,24 @@ describe("the orchestrator's model", () => {
   });
 });
 
+describe("the pinned model ids", () => {
+  it("are the 5.6 ones, in the workflow and in the eval script", () => {
+    const script = read("tools/review/src/review-eval.script.ts");
+    // Whole lines, all of them: a suffixed, commented-out or second pin changes the list.
+    const aliases = (text: string) => text.match(/^ *ANTHROPIC_DEFAULT_\w+_MODEL:.*$/gm)?.map((line) => line.trim());
+
+    expect(aliases(workflow)).toEqual([
+      "ANTHROPIC_DEFAULT_OPUS_MODEL: claude-opus-5-6",
+      "ANTHROPIC_DEFAULT_SONNET_MODEL: claude-sonnet-5-6",
+    ]);
+    expect(aliases(script)).toEqual([
+      'ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-6",',
+      'ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-6",',
+    ]);
+    expect(script).toMatch(/"--model",\s+"claude-sonnet-5-6",/);
+  });
+});
+
 describe("the roster's limits", () => {
   it("caps an area at two instances, the second past the size gate", () => {
     expect(skill).toContain("**> ~800 changed lines OR > ~15 files** -> 2 instances; **hard cap 2**");

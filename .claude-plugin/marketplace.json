@@ -21,7 +21,7 @@
     {
       "name": "engineering",
       "source": "./plugins/engineering",
-      "description": "The house writing rules for skills, agents and AGENTS.md, on top of Matt Pocock's writing-for-agents."
+      "description": "The house writing rules for skills, agents and AGENTS.md, on top of Matt Pocock's writing-for-agents, and an Obsidian vault skill."
     },
     {
       "name": "lead-board",

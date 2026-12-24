@@ -93,17 +93,38 @@ export function verdictLink(repository: string, runId: string, pr: string | numb
   return `https://github.com/${repository}/actions/runs/${runId}?pr=${pr}`;
 }
 
-/** The `claude-review` status of `GET commits/<sha>/status`, or null unless it was posted for `pr`. */
-function ownReview(combinedStatus: unknown, pr: string): { state?: unknown; description?: unknown } | null {
+/** A head's `claude-review` status; `link` is its `target_url`, empty when it has none. */
+export interface HeadReview {
+  state: string;
+  description: string;
+  link: string;
+}
+
+/** The `claude-review` status of `GET commits/<sha>/status`, or null when the head has none. */
+export function headStatus(combinedStatus: unknown): HeadReview | null {
   const statuses = (combinedStatus as { statuses?: unknown } | null)?.statuses;
   if (!Array.isArray(statuses)) return null;
   const review = statuses.find((status) => status?.context === "claude-review");
-  return String(review?.target_url).endsWith(`?pr=${pr}`) ? review : null;
+  if (typeof review?.state !== "string") return null;
+  return { state: review.state, description: review.description ?? "", link: review.target_url ?? "" };
+}
+
+function postedFor(link: string, pr: string): boolean {
+  return link.endsWith(`?pr=${pr}`);
+}
+
+/**
+ * True only for a link that names another PR than `pr`. One that names none is
+ * not known to be another's: this guards what may be overwritten, while what
+ * grants a verdict asks for the PR's own link.
+ */
+export function namesAnotherPr(link: string, pr: string): boolean {
+  return /[?]pr=\d+$/.test(link) && !postedFor(link, pr);
 }
 
 export function ownReviewState(combinedStatus: unknown, pr: string): string | null {
-  const state = ownReview(combinedStatus, pr)?.state;
-  return typeof state === "string" ? state : null;
+  const review = headStatus(combinedStatus);
+  return review && postedFor(review.link, pr) ? review.state : null;
 }
 
 /**
@@ -112,6 +133,6 @@ export function ownReviewState(combinedStatus: unknown, pr: string): string | nu
  * verdict to copy.
  */
 export function successVerdict(combinedStatus: unknown, pr: string): string | null {
-  const review = ownReview(combinedStatus, pr);
-  return review?.state === "success" && typeof review.description === "string" ? review.description : null;
+  const review = headStatus(combinedStatus);
+  return review?.state === "success" && postedFor(review.link, pr) && review.description ? review.description : null;
 }

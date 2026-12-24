@@ -7,7 +7,6 @@ import {
   minorOnlyPush,
   minorRanges,
   onlyMinorLines,
-  parseHeadReview,
 } from "@src/kept-verdict.utils";
 import type { PriorRecord } from "@src/preflight.utils";
 import { describe, expect, it } from "vitest";
@@ -127,45 +126,39 @@ describe("onlyMinorLines", () => {
   });
 });
 
-describe("parseHeadReview", () => {
-  it("splits the state from the description", () => {
-    expect(parseHeadReview("success\tno blocking issues")).toEqual({ state: "success", description: "no blocking issues" });
-  });
-
-  it("keeps the whole state when the description is empty and the trim dropped the tab", () => {
-    expect(parseHeadReview("success")).toEqual({ state: "success", description: "" });
-  });
-
-  it("splits at the first tab only", () => {
-    expect(parseHeadReview("failure\ta\tb")).toEqual({ state: "failure", description: "a\tb" });
-  });
-
-  it("is none for no status", () => {
-    expect(parseHeadReview("")).toBeNull();
-  });
-});
-
 describe("hasOwnVerdict", () => {
-  const review = (state: string, description = "no blocking issues") => ({ state, description });
+  const review = (state: string, description = "no blocking issues", link = "u?pr=1") => ({ state, description, link });
   const CARRIED = `Verdict kept from ${BEFORE}; no blocking issues`;
+  const own = (state: string | null, description?: string, link?: string) =>
+    hasOwnVerdict(state === null ? null : review(state, description, link), CARRIED, "1");
 
   it("is true for a head with a success, failure or error claude-review state", () => {
-    expect(hasOwnVerdict(review("success"), CARRIED)).toBe(true);
-    expect(hasOwnVerdict(review("failure"), CARRIED)).toBe(true);
-    expect(hasOwnVerdict(review("error"), CARRIED)).toBe(true);
+    expect(own("success")).toBe(true);
+    expect(own("failure")).toBe(true);
+    expect(own("error")).toBe(true);
   });
 
   it("is false for a pending state or none", () => {
-    expect(hasOwnVerdict(review("pending"), CARRIED)).toBe(false);
-    expect(hasOwnVerdict(null, CARRIED)).toBe(false);
+    expect(own("pending")).toBe(false);
+    expect(own(null)).toBe(false);
   });
 
   it("is false for the very status this carry would post", () => {
-    expect(hasOwnVerdict(review("success", CARRIED), CARRIED)).toBe(false);
+    expect(own("success", CARRIED)).toBe(false);
   });
 
   it("is true for a verdict kept from another head", () => {
-    expect(hasOwnVerdict(review("success", "Verdict kept from aaaaaaa; no blocking issues"), CARRIED)).toBe(true);
+    expect(own("success", "Verdict kept from aaaaaaa; no blocking issues")).toBe(true);
+  });
+
+  it("is false for a verdict posted for another PR", () => {
+    expect(own("success", undefined, "u?pr=2")).toBe(false);
+    expect(own("failure", undefined, "u?pr=11")).toBe(false);
+  });
+
+  it("is true for a verdict whose link names no PR: it is not known to be another's", () => {
+    expect(own("success", undefined, "u")).toBe(true);
+    expect(own("success", undefined, "")).toBe(true);
   });
 });
 
@@ -203,7 +196,7 @@ describe("keepVerdict", () => {
   const run = (
     samePush: (before: string) => boolean,
     opts: {
-      headReview?: { state: string; description: string } | null;
+      headReview?: { state: string; description: string; link: string } | null;
       after?: string;
       before?: string;
       beforeStatus?: string;
@@ -241,18 +234,23 @@ describe("keepVerdict", () => {
 
     it("posts nothing over a head that has a verdict of its own", () => {
       for (const state of ["success", "failure", "error"]) {
-        const { kept, posts } = run(samePush, { headReview: { state, description: "1 important finding(s)" } });
+        const headReview = { state, description: "1 important finding(s)", link: `${LINK}?pr=1` };
+        const { kept, posts } = run(samePush, { headReview });
         expect(kept).toBe(false);
         expect(posts).toEqual([]);
       }
     });
 
-    it("posts over a pending head", () => {
-      expect(run(samePush, { headReview: { state: "pending", description: "waiting" } }).kept).toBe(true);
+    it("posts over a pending head, or one whose verdict was posted for another PR", () => {
+      const pending = { state: "pending", description: "waiting", link: `${LINK}?pr=1` };
+      const foreign = { state: "success", description: "no blocking issues", link: `${LINK}?pr=2` };
+      for (const headReview of [pending, foreign]) {
+        expect(run(samePush, { headReview }).kept).toBe(true);
+      }
     });
 
     it("posts again when the head's status is this carry's own, so a re-run keeps it for free", () => {
-      const own = { state: "success", description: `Verdict kept from ${BEFORE}; no blocking issues` };
+      const own = { state: "success", description: `Verdict kept from ${BEFORE}; no blocking issues`, link: `${LINK}?pr=1` };
       const { kept, posts } = run(samePush, { headReview: own });
       expect(kept).toBe(true);
       expect(posts).toHaveLength(1);
@@ -261,7 +259,7 @@ describe("keepVerdict", () => {
     it("names the reviewed head when the old head's verdict was kept too, and re-runs free", () => {
       const description = "Verdict kept from aaaaaaa; no blocking issues";
       const beforeStatus = beforeStatusFor(description, `${LINK}?pr=1`);
-      for (const headReview of [null, { state: "success", description }]) {
+      for (const headReview of [null, { state: "success", description, link: `${LINK}?pr=1` }]) {
         const { kept, posts } = run(samePush, { beforeStatus, headReview });
         expect(kept).toBe(true);
         expect(posts[0]).toContain(`description=${description}`);
