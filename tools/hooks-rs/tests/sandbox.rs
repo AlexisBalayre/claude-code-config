@@ -1,7 +1,7 @@
 //! `verify` runs the branch's code in a sandbox, or says why it cannot.
 mod common;
 
-use common::{executable, git, hook, nested, run, write, Output, TempDir};
+use common::{executable, git, hook, inside_verify, nested, run, write, Output, TempDir};
 #[cfg(target_os = "macos")]
 use std::ffi::CStr;
 use std::fs;
@@ -201,6 +201,10 @@ fn probes_from_inside_the_sandbox() {
     let own = Pty::open();
     open(&own.name).expect("its own terminal");
     assert!(open(terminal).is_err(), "ESCAPED: terminal");
+    // The run's own sockets answer, as a tmux server of the tests must.
+    let socket = std::env::temp_dir().join("own.sock");
+    let _listener = UnixListener::bind(&socket).expect("bind its own socket");
+    std::os::unix::net::UnixStream::connect(&socket).expect("connect to its own socket");
 }
 
 #[test]
@@ -232,6 +236,9 @@ fn install_and_lint_run_contained_too() {
 
 #[test]
 fn stops_where_the_tool_contains_nothing() {
+    if inside_verify() {
+        return;
+    }
     let fixture = Fixture::new("open-tool", "TEST_CMD=\": >out.log\"\n");
     let tool = fixture.not_a_sandbox();
     let out = fixture.verify(&[("VERIFY_SANDBOX_TOOL", &tool)]);
@@ -247,6 +254,9 @@ fn stops_where_the_tool_contains_nothing() {
 
 #[test]
 fn stops_where_the_tool_does_not_start() {
+    if inside_verify() {
+        return;
+    }
     let fixture = Fixture::new("no-tool", "TEST_CMD=\": >out.log\"\n");
     let tool = fixture.path("tool/absent").display().to_string();
     let out = fixture.verify(&[("VERIFY_SANDBOX_TOOL", &tool)]);
@@ -262,6 +272,9 @@ fn stops_where_the_tool_does_not_start() {
 /// The branch of an earlier run may have left a link where a folder of this run goes.
 #[test]
 fn refuses_a_link_in_place_of_a_folder_it_writes() {
+    if inside_verify() {
+        return;
+    }
     for (name, planted) in [("link-cargo", "cargo-home"), ("link-target", "target")] {
         let fixture = Fixture::new(name, "TEST_CMD=\"true\"\n");
         write(&fixture.path("kept/config.toml"), "mine\n");
@@ -383,6 +396,9 @@ fn a_path_entry_reopens_its_folder_and_never_the_home_folder() {
 
 #[test]
 fn clears_what_could_steer_cargo_and_stops_where_it_cannot() {
+    if inside_verify() {
+        return;
+    }
     let fixture = Fixture::new("cargo-clean", "TEST_CMD=\"true\"\n");
     for name in ["config", "config.toml", "env", "bin/tool"] {
         write(&fixture.path(&format!("cargo-home/{name}")), "planted\n");
@@ -414,6 +430,9 @@ fn clears_what_could_steer_cargo_and_stops_where_it_cannot() {
 /// Each canary refuses a tool that contains all but what that canary tries.
 #[test]
 fn every_canary_decides() {
+    if inside_verify() {
+        return;
+    }
     let fixture = Fixture::new("canaries", "TEST_CMD=\": >out.log\"\n");
     executable(
         &fixture.path("stubs/cat"),
@@ -499,6 +518,9 @@ fn sandbox_run_forwards_a_signal_to_the_command() {
 
 #[test]
 fn a_workers_own_run_keeps_to_the_workers_sandbox() {
+    if inside_verify() {
+        return;
+    }
     let fixture = Fixture::new("worker", "TEST_CMD=\"true\"\n");
     let tool = fixture.path("tool/nested");
     // What macOS says of a sandbox started inside another.

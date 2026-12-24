@@ -351,12 +351,15 @@ fn profile(rules: &Rules) -> String {
     });
     text += &format!("(deny file-write-unlink{roots})\n");
     text += "(deny network-outbound (remote unix-socket))
-(allow network-outbound (remote unix-socket (literal \"/private/var/run/mDNSResponder\")))
+(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))
 ";
-    text += &format!(
-        "(allow network-outbound (remote unix-socket{}))\n",
-        subpaths(&rules.writable)
-    );
+    // One rule a folder: paths listed in one filter matched no socket.
+    for path in &rules.writable {
+        text += &format!(
+            "(allow network-outbound (remote unix-socket (subpath {})))\n",
+            quoted(path)
+        );
+    }
     text
 }
 
