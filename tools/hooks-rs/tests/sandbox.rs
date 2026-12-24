@@ -93,6 +93,7 @@ cp -c '{secret}' cloned && cat cloned && escaped clone
 ln .git/config hard && escaped git-linked
 : >made && ln made made-too || escaped own-link-refused
 if [ "$(uname)" = Darwin ]; then
+env -i PATH="$PATH" git --version 2>&1 | grep -q xcrun && escaped git-cache
 ./helper probes_from_inside_the_sandbox --exact --nocapture | grep -q '1 passed' || escaped helper
 fi
 rm -f linked pointed cloned hard made made-too

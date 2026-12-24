@@ -419,6 +419,14 @@ fn tool() -> Result<String, String> {
         .ok_or_else(|| "bwrap is not installed (install bubblewrap)".into())
 }
 
+/// The folder of the tools macOS's shims run, where one is selected.
+fn developer_bin() -> Option<PathBuf> {
+    let selected = std::env::var_os("DEVELOPER_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::fs::read_link("/var/db/xcode_select_link").ok())?;
+    Some(selected.join("usr/bin")).filter(|dir| dir.is_dir())
+}
+
 /// The words that run a command in the sandbox `tool` makes of `rules`.
 fn prefix(
     tool: String,
@@ -438,13 +446,22 @@ fn prefix(
     let rustup = rustup_home().filter(|dir| dir.is_dir());
     words.extend(rustup.map(|dir| format!("RUSTUP_HOME={}", real(dir).display())));
     let macos = cfg!(target_os = "macos");
-    // bwrap reopens where a link on PATH leads, not the link: PATH names the folder itself.
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let resolved = std::env::split_paths(&path).map(|dir| match dir.is_absolute() {
-        true => real(dir),
-        false => dir,
-    });
-    if let (false, Ok(path)) = (macos, std::env::join_paths(resolved)) {
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    if macos {
+        // git and its like in /usr/bin are shims that write a cache outside the sandbox, and say
+        // so on stderr where they cannot: the tools they lead to come first.
+        let shims = dirs.iter().position(|dir| dir == Path::new("/usr/bin"));
+        if let (Some(at), Some(tools)) = (shims, developer_bin()) {
+            dirs.insert(at, tools);
+        }
+    } else {
+        // bwrap reopens where a link on PATH leads, not the link: PATH names the folder itself.
+        for dir in dirs.iter_mut().filter(|dir| dir.is_absolute()) {
+            *dir = real(&dir);
+        }
+    }
+    if let Ok(path) = std::env::join_paths(dirs) {
         words.push(format!("PATH={}", path.to_string_lossy()));
     }
     words.push(format!("VERIFY_SANDBOXED={NAME}"));
