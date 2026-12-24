@@ -12,13 +12,13 @@ import { z } from "zod";
 
 const MAX_BYTES = 64_000;
 const MAX_BODY = 4_000;
+const SAID = "fragment said on Comment { author { login } authorAssociation includesCreatedEdit createdAt body }";
 
 const QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       author { login }
       comments(last: 100) { totalCount nodes { ...said } }
-      reviews(last: 50) { totalCount nodes { state ...said } }
       reviewThreads(last: 100) {
         totalCount
         nodes { isResolved isOutdated path line originalLine comments(first: 20) { totalCount nodes { ...said } } }
@@ -26,7 +26,18 @@ const QUERY = `query($owner: String!, $name: String!, $number: Int!) {
     }
   }
 }
-fragment said on Comment { author { login } authorAssociation includesCreatedEdit createdAt body }`;
+${SAID}`;
+
+// Apart, and every page: each inline comment posted on its own is a review with no body, which
+// would fill a `last:` window, and GraphQL filters no review by body.
+const REVIEWS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { state ...said } }
+    }
+  }
+}
+${SAID}`;
 
 const author = z.object({ login: z.string() }).nullable();
 const message = z.object({
@@ -51,12 +62,22 @@ const response = z.object({
       pullRequest: z.object({
         author,
         comments: connection(message),
-        reviews: connection(message.extend({ state: z.string() })),
         reviewThreads: connection(thread),
       }),
     }),
   }),
 });
+const reviewPages = z.array(
+  z.object({
+    data: z.object({
+      repository: z.object({
+        pullRequest: z.object({
+          reviews: z.object({ nodes: z.array(message.extend({ state: z.string() })) }),
+        }),
+      }),
+    }),
+  }),
+);
 
 function said({ author, body, ...rest }: z.infer<typeof message>) {
   return {
@@ -73,27 +94,30 @@ function jsonLine(value: unknown): string {
 
 interface Entry {
   at: string;
-  /** Holds the owner's word, which the size cap keeps first. */
-  owner: boolean;
+  /** What the size cap keeps first: the owner's word, then the reviews with text. */
+  rank: number;
   text: string;
 }
 
-function entry(value: object, messages: z.infer<typeof message>[]): Entry {
+function entry(value: object, messages: z.infer<typeof message>[], rank = 0): Entry {
   return {
     at: messages[0]?.createdAt ?? "",
-    owner: messages.some((one) => one.authorAssociation === "OWNER"),
+    rank: messages.some((one) => one.authorAssociation === "OWNER") ? 2 : rank,
     text: jsonLine(value),
   };
 }
 
-function render(raw: unknown, number: number): string {
+function render(raw: unknown, pages: unknown, number: number): string {
   const pr = response.parse(raw).data.repository.pullRequest;
+  const reviews = reviewPages.parse(pages).flatMap((page) => page.data.repository.pullRequest.reviews.nodes);
   const entries = [
     ...pr.comments.nodes.map((comment) => entry({ kind: "comment", ...said(comment) }, [comment])),
-    ...pr.reviews.nodes
+    ...reviews
       // The empty review that only carries inline comments, which the threads hold.
       .filter((review) => review.body !== "" || review.state !== "COMMENTED")
-      .map((review) => entry({ kind: "review", ...said(review), state: review.state }, [review])),
+      .map((review) =>
+        entry({ kind: "review", ...said(review), state: review.state }, [review], review.body === "" ? 0 : 1),
+      ),
     ...pr.reviewThreads.nodes.map((one) =>
       entry(
         {
@@ -112,7 +136,7 @@ function render(raw: unknown, number: number): string {
 
   let room = MAX_BYTES;
   const kept = [...entries]
-    .sort((a, b) => Number(b.owner) - Number(a.owner) || b.at.localeCompare(a.at))
+    .sort((a, b) => b.rank - a.rank || b.at.localeCompare(a.at))
     .filter(({ text }) => {
       const size = Buffer.byteLength(text) + 1;
       if (size > room) return false;
@@ -121,7 +145,7 @@ function render(raw: unknown, number: number): string {
     })
     .sort((a, b) => a.at.localeCompare(b.at));
 
-  const unfetched = [pr.comments, pr.reviews, pr.reviewThreads].reduce(
+  const unfetched = [pr.comments, pr.reviewThreads].reduce(
     (sum, { totalCount, nodes }) => sum + totalCount - nodes.length,
     0,
   );
@@ -137,15 +161,16 @@ function render(raw: unknown, number: number): string {
 function main(): void {
   const number = Number(process.env.REVIEW_PR_NUMBER);
   const [owner, name] = (process.env.GITHUB_REPOSITORY ?? "").split("/");
+  const read = (query: string, ...flags: string[]): unknown => {
+    const fields = ["-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`];
+    const options = { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 } as const;
+    return JSON.parse(execFileSync("gh", ["api", "graphql", ...flags, ...fields], options));
+  };
   try {
-    const raw = execFileSync(
-      "gh",
-      ["api", "graphql", "-f", `query=${QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`],
-      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
-    );
+    const conversation = render(read(QUERY), read(REVIEWS_QUERY, "--paginate", "--slurp"), number);
     const output = process.env.REVIEW_CONVERSATION_OUTPUT ?? "conversation.jsonl";
     mkdirSync(dirname(output), { recursive: true });
-    writeFileSync(output, render(JSON.parse(raw), number));
+    writeFileSync(output, conversation);
     appendFileSync(process.env.GITHUB_OUTPUT ?? "preflight-output.txt", "conversation=true\n");
   } catch (error) {
     const why = error instanceof Error ? error.message.split("\n")[0] : String(error);
