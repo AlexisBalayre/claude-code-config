@@ -419,12 +419,12 @@ fn tool() -> Result<String, String> {
         .ok_or_else(|| "bwrap is not installed (install bubblewrap)".into())
 }
 
-/// The folder of the tools macOS's shims run, where one is selected.
-fn developer_bin() -> Option<PathBuf> {
+/// The git that macOS's shim runs, where developer tools are selected.
+fn developer_git() -> Option<PathBuf> {
     let selected = std::env::var_os("DEVELOPER_DIR")
         .map(PathBuf::from)
         .or_else(|| std::fs::read_link("/var/db/xcode_select_link").ok())?;
-    Some(selected.join("usr/bin")).filter(|dir| dir.is_dir())
+    Some(selected.join("usr/bin/git")).filter(|git| git.is_file())
 }
 
 /// The words that run a command in the sandbox `tool` makes of `rules`.
@@ -449,11 +449,16 @@ fn prefix(
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     if macos {
-        // git and its like in /usr/bin are shims that write a cache outside the sandbox, and say
-        // so on stderr where they cannot: the tools they lead to come first.
+        // /usr/bin/git is a shim that writes a cache outside the sandbox, and says so on stderr
+        // where it cannot: the git it leads to comes first. Its neighbours stay shims: the `cc`
+        // one finds the SDK.
         let shims = dirs.iter().position(|dir| dir == Path::new("/usr/bin"));
-        if let (Some(at), Some(tools)) = (shims, developer_bin()) {
-            dirs.insert(at, tools);
+        if let (Some(at), Some(git)) = (shims, developer_git()) {
+            let bin = scratch.join("bin");
+            std::fs::create_dir(&bin)
+                .and_then(|()| std::os::unix::fs::symlink(git, bin.join("git")))
+                .map_err(|error| error.to_string())?;
+            dirs.insert(at, bin);
         }
     } else {
         // bwrap reopens where a link on PATH leads, not the link: PATH names the folder itself.
