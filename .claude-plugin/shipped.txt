@@ -8,6 +8,7 @@ core/skills/file-ticket
 core/skills/pr-description
 core/skills/resolve-merge-conflicts
 engineering/skills/house-writing-rules
+engineering/skills/obsidian-vault
 guards/agents/comment-pruner
 guards/skills/ci-and-agent-config
 guards/skills/lead

@@ -1,7 +1,7 @@
 {
   "name": "engineering",
-  "version": "1.0.0",
-  "description": "This template's house rules for writing skills, agents and agent docs, read on top of Matt Pocock's writing skill.",
+  "version": "1.1.0",
+  "description": "This template's house rules for writing skills, agents and agent docs, read on top of Matt Pocock's writing skill, and an Obsidian vault skill.",
   "author": { "name": "AlexisBalayre" },
   "repository": "https://github.com/AlexisBalayre/claude-code-config",
   "license": "MIT"

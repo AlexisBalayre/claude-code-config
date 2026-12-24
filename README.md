@@ -1,6 +1,6 @@
 # claude-code-config
 
-**A complete Claude Code setup you can drop into any repo: path-scoped rules, 11 skills, 13
+**A complete Claude Code setup you can drop into any repo: path-scoped rules, 12 skills, 13
 subagents, 7 deterministic hooks, and a multi-agent PR review that runs in GitHub Actions.**
 
 [![Use this template](https://img.shields.io/badge/use%20this-template-2ea44f?style=flat-square&logo=github)](https://github.com/AlexisBalayre/claude-code-config/generate)
@@ -68,7 +68,7 @@ project's commands, conventions, architecture docs, and prunes what the project 
    - `core`: setup, the PR and issue skills and the proactive review agents.
    - `review`: the `pr-ci-review` skill, seven reviewers, an adjudicator and a validator, run by your own CI workflow and sandbox setup (the plugin carries neither), and `bugs-hunt` and `review-retro`, run by hand.
    - `guards`: the session hooks. Project scope only. They run `.claude/bin/claude-hooks` in the project, which step 1 installed, and refuse blocked calls until that binary is there, see [`plugins/guards/README.md`](plugins/guards/README.md) and [Adopt the plugins](docs/how-to/adopt-the-plugins.md).
-   - `engineering`: `house-writing-rules`, on top of Matt Pocock's `writing-for-agents`.
+   - `engineering`: `house-writing-rules`, on top of Matt Pocock's `writing-for-agents`, and `obsidian-vault`.
 
    The files the plugins cannot carry (the review workflow, managed settings, `project.env`, the `guards` deny rule) are walked through in [Adopt the plugins](docs/how-to/adopt-the-plugins.md). Later changes to them reach your copy with [`claude-hooks template-sync`](docs/how-to/sync-template-releases.md), or, for a private fork or mirror, [`scripts/upstream-sync.sh`](docs/how-to/upstream-sync.md).
 
@@ -145,7 +145,7 @@ around one stack. This one is built on three different bets:
 | **`plugins/core/`** | 9 | The [`core` plugin](plugins/core/README.md): `adapt-to-project`, `pr-description`, `file-ticket`, `resolve-merge-conflicts` and `address-review-comments`, plus four proactive agents (`core:convention-checker`, `core:migration-reviewer`, `core:security-reviewer`, `core:architecture-explainer`). |
 | **`plugins/review/`** | 12 | The [`review` plugin](plugins/review/README.md): `pr-ci-review` with its 9 `review-*` agents (7 reviewers, an adjudicator and a validator), `bugs-hunt` and `review-retro`. |
 | **`plugins/guards/`** | 3 | The [`guards` plugin](plugins/guards/README.md): the hooks below, the `comment-pruner` agent one of them dispatches, and the `lead` and `ci-and-agent-config` skills. |
-| **`plugins/engineering/`** | 1 | The [`engineering` plugin](plugins/engineering/README.md): `house-writing-rules`, read on top of Matt Pocock's `writing-for-agents`. General engineering skills (TDD, debugging, grilling, domain modeling, prototyping) come from [his plugin](https://github.com/mattpocock/skills), installed in step 2 of the [Quickstart](#quickstart). |
+| **`plugins/engineering/`** | 2 | The [`engineering` plugin](plugins/engineering/README.md): `house-writing-rules`, read on top of Matt Pocock's `writing-for-agents`, and `obsidian-vault`. General engineering skills (TDD, debugging, grilling, domain modeling, prototyping) come from [his plugin](https://github.com/mattpocock/skills), installed in step 2 of the [Quickstart](#quickstart). |
 | **hooks** | 11 | Zero-LLM subcommands of the `claude-hooks` binary on lifecycle events: quality gate, convention spot-check, comment-pruner dispatch, git safety, push gate, frozen paths, generated-file protection, file-naming validation, tool-result size warning, post-compaction state, binary source check. All stack-specific values come from `project.env`. |
 
 The full architecture — what loads when, the context budget, and how to extend each layer — is

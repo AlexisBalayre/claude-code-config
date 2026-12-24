@@ -380,7 +380,6 @@ fn refuses_what_may_not_ship() {
         "daily-note",
         "fix-sonar",
         "fix-wiz",
-        "obsidian-vault",
         "to-epic",
         "to-issues",
         "wiz",
