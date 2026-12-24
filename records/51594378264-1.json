@@ -1,0 +1,318 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-24T13:31:53.717Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51594378264",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51594378264",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8b854e1ccd039c385e0d4e49b4fcdd5b7019ebe0",
+  "source": "pr",
+  "pr_number": 570,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Mixed diff with new JSON text editing; reviewed the whole change."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "804 changed lines, past the ~800 gate; second instance ran the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Deny and sandbox templates are a trust boundary; floor for a mixed diff."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Second instance for the settings text editing, shell output and file access."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New Rust source with a large test addition."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New command doc and written conventions to check."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, under 1,000 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #528 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Two importants, on a settings-loss path and a test gap."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "231-244",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "redirect-truncates-settings",
+      "description": "`init` prints the whole file on stdout and says \"write it as printed\". The obvious way to do that is `claude-hooks init > .claude/settings.json`, which empties the file before `init` reads it. No message or doc warns about this.",
+      "body": "**Redirecting `init` onto the settings file destroys it.**\n\n`init` prints the merged file on stdout and says \"write it as printed\". The natural command for that is `claude-hooks init > .claude/settings.json`, but the shell empties the file before the binary starts.\n\n- **Settings already there:** `read()` gets an empty string, not the `{}` fallback (that applies only to a missing file). Parsing fails and `init` exits 1 with nothing on stdout. The previous settings are gone, including uncommitted edits.\n- **No settings yet, but `.claude/` exists:** the redirect creates an empty file, and every later run, `--check` included, fails on it until it is deleted.\n- **Nothing missing:** the file is still emptied, so a rerun meant to be safe wipes a complete file.\n\nThe binary cannot undo the truncation, so warn in the stderr hint and in `plugins/guards/docs/commands/init.md` (\"whoever runs `init` writes that text\"): never redirect onto the file itself; write to another file, then move it. Treating an empty file as `{}` would turn the loss into a silent success.\n\nThe loss is visible, since `init` errors out, and a tracked file can be restored from git.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/8b854e1ccd039c385e0d4e49b4fcdd5b7019ebe0/tools/hooks-rs/src/init.rs#L231-L244>\n<https://github.com/AlexisBalayre/claude-code-config/blob/8b854e1ccd039c385e0d4e49b4fcdd5b7019ebe0/tools/hooks-rs/src/init/settings.rs#L16-L22>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup_project.rs",
+      "line": "259-262",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "sandbox-block-values-unpinned",
+      "description": "Test adequacy: the `sandbox` block is only compared with its own source file, so weakening `allowUnsandboxedCommands` or emptying `denyWrite` passes the suite.",
+      "body": "**The sandbox block's `allowUnsandboxedCommands` and `denyWrite` values are not pinned by any test.**\n\nThis assertion takes both sides from `src/init/sandbox.json`, so an edit to that file still matches. `the_printed_settings_keep_the_users_text_and_values` pins `enabled` and `failIfUnavailable`, but not the other two. These changes would pass the suite:\n\n```json\n\"allowUnsandboxedCommands\": true,\n\"filesystem\": { \"denyWrite\": [] }\n```\n\nBoth values are guards. Compare with a literal instead, as suggested below.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/8b854e1ccd039c385e0d4e49b4fcdd5b7019ebe0/tools/hooks-rs/src/init/sandbox.json#L2-L9>\n<https://github.com/AlexisBalayre/claude-code-config/blob/8b854e1ccd039c385e0d4e49b4fcdd5b7019ebe0/tools/hooks-rs/tests/setup_project.rs#L259-L262>",
+      "suggestion": "    let block = serde_json::json!({\n        \"enabled\": true,\n        \"failIfUnavailable\": true,\n        \"allowUnsandboxedCommands\": false,\n        \"filesystem\": {\"denyWrite\": [\"./.claude/bin\", \"./.claude/project.env\", \"./.git\"]},\n    });\n    assert_eq!(json(&out.stdout)[\"sandbox\"], block);"
+    },
+    {
+      "file": "plugins/guards/docs/commands/init.md",
+      "line": "29",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "doc-omits-git-deny-under-sandbox",
+      "description": "The doc blames only `--sandbox` for blocked commits, worktree adds and `verify`, but the always-added `Edit(/.git)` rules likely do the same when a sandbox is already on from another settings file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "196",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "check-drops-collected-gaps",
+      "description": "With a `settings.json` that does not parse, `--check` exits before printing the missing files, lines and rule links it already found, and no test runs `--check` on such a file.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/init.md",
+      "line": "31",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "doc-repeated-key-overstated",
+      "description": "The doc says a repeated key exits 1, but it is refused only on the path to an entry being added; other repeated keys exit 0.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/init.md",
+      "line": "22, 41",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "doc-ignored-file-failure",
+      "description": "The git-ignored failure also covers `.claude/settings.json`, which `init` never creates, and `--check` fails on an ignored file even when nothing is missing; the doc says neither.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/init.md",
+      "line": "26, 37",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "doc-unconditional-output-claims",
+      "description": "\"Nothing on stdout means nothing is missing\" holds only on exit 0, and the `claudeMdExcludes` line is printed only when `settings.local.json` lacks it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init/settings.rs",
+      "line": "138-150",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "append-reindents-closing-bracket",
+      "description": "In a settings file using tabs, four spaces or CRLF, `append` rewrites the user's closing-bracket line with two-space LF indentation, so the text is not quite kept as written.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "187",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "non-utf8-agents-skips-table-check",
+      "description": "`--check` treats a failed read of `AGENTS.md` (for example one invalid UTF-8 byte) as no gap, so its table is never checked.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "223",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "exclude-hint-false-match",
+      "description": "Any line of `settings.local.json` containing `**/.worktrees/**`, such as a permission rule, hides the `claudeMdExcludes` hint.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "171",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "regular-file-rule-ignore-unchecked",
+      "description": "Plain `init` no longer refuses a git-ignored conventions rule that is a regular file, because `committed()` keeps only symlinks.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init/deny.json",
+      "line": "17-21",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "secret-read-denies-project-relative",
+      "description": "The `Read` denies are relative to the session's directory and miss stores such as `~/.aws/credentials`; they copy this repository's own settings, and a test ties the two, so a fix changes both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init/settings.rs",
+      "line": "16-22",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "settings-symlink-followed",
+      "description": "`read()` follows a symlinked `.claude/settings.json`, so `init` can print an outside JSON file, credentials included, and invite writing it into the project; refuse a link with exit 1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup_project.rs",
+      "line": "593-597",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "e2e-no-successful-push",
+      "description": "The end-to-end test shows `pre-push` refusing an unverified tree but never that `verify` passes with the generated `project.env` and lets a push through.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "214",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "separate-git-dir-no-lines",
+      "description": "Where `.git` is a file (a submodule or `--separate-git-dir` clone), the `lead`/`workers` functions and the `claudeMdExcludes` line are silently omitted.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "123-136",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-ignore-predicates",
+      "description": "`ignores_bin`, `ignores_worktrees`, the `Line` alias and the tuple table can collapse into one list of entries and one predicate (about -9 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The adjudicator brief gave the three importants verbatim but only summarized the nits, instead of carrying every description byte-identical."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.5243875,
+  "duration_ms": 250014,
+  "num_turns": 25,
+  "tokens": {
+    "input": 20,
+    "output": 22624,
+    "cache_read": 672986,
+    "cache_creation": 104717,
+    "total": 800347
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 80,
+      "output": 52879,
+      "cache_read": 1370711,
+      "cache_creation": 373541,
+      "cost_usd": 1.7569491000000004
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 64,
+      "output": 40189,
+      "cache_read": 870837,
+      "cache_creation": 357847,
+      "cost_usd": 2.7674384
+    }
+  ],
+  "permission_denials": []
+}
