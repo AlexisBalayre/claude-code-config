@@ -154,18 +154,34 @@ fn a_claude_md_that_agents_md_links_to_gets_no_import_of_itself() {
 fn a_linked_gitignore_is_not_reported_as_in_place() {
     let tmp = repository("init-linked-gitignore");
     let dir = tmp.path();
-    let lines = ".claude/bin/\n.worktrees/\n";
+    let lines = "node_modules\n";
     write(dir, "ignored", lines);
     symlink("ignored", dir.join(".gitignore")).expect("link .gitignore");
-    for out in [init(dir), init_with(dir, "--check")] {
+    let (set_up, asked) = (init(dir), init_with(dir, "--check"));
+    for out in [&set_up, &asked] {
         assert_eq!(out.code, 1, "{}", out.stderr);
         let why = "which git does not read";
         assert!(out.stderr.contains(why), "{}", out.stderr);
         assert!(!out.stderr.contains("kept .gitignore"), "{}", out.stderr);
+        let line = "lacks the line .claude/bin/";
+        assert!(!out.stderr.contains(line), "{}", out.stderr);
     }
     assert_eq!(read(dir, "ignored"), lines);
     // The other steps still run.
     assert!(rule(dir, "core").is_some());
+    assert_eq!(json(&set_up.stdout), template("deny.json"));
+}
+
+#[test]
+fn a_gitignore_that_is_no_file_is_not_reported_as_in_place() {
+    let tmp = repository("init-folder-gitignore");
+    let dir = tmp.path();
+    fs::create_dir(dir.join(".gitignore")).expect("make the folder");
+    let out = init(dir);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    let why = "which git does not read";
+    assert!(out.stderr.contains(why), "{}", out.stderr);
+    assert!(!out.stderr.contains("kept .gitignore"), "{}", out.stderr);
 }
 
 #[test]
@@ -176,6 +192,9 @@ fn an_import_written_another_way_gets_no_second_line() {
         "@./AGENTS.md\n",
         "Read @AGENTS.md first.\n",
         "```sh\nls\n```\n@AGENTS.md\n",
+        "`make` builds it.\n@AGENTS.md\n",
+        "```npm test``` runs the suite.\n@AGENTS.md\n",
+        "<!-- a note -->\n@AGENTS.md\n",
     ] {
         write(dir, "CLAUDE.md", text);
         let out = init(dir);
@@ -196,11 +215,33 @@ fn a_mention_that_imports_nothing_gets_the_line() {
         "~~~\n```\n@AGENTS.md\n~~~\n",
         "Never write `@AGENTS.md` twice.\n",
         "@AGENTS.md.bak\n",
+        "- step:\n\n  ```\n  @AGENTS.md\n  ```\n",
+        "```\n```sh\n@AGENTS.md\n```\n",
+        "Run `cat @AGENTS.md now`.\n",
+        "<!--\n@AGENTS.md\n-->\n",
     ] {
         write(dir, "CLAUDE.md", text);
+        for _ in 0..2 {
+            let out = init(dir);
+            assert_eq!(out.code, 0, "{}", out.stderr);
+            assert_eq!(read(dir, "CLAUDE.md"), format!("{text}@AGENTS.md\n"));
+        }
+    }
+}
+
+#[test]
+fn an_import_that_would_not_be_read_is_not_added() {
+    let tmp = repository("init-open-fence");
+    let dir = tmp.path();
+    for text in ["```\nls\n", "<!-- unclosed\n"] {
+        write(dir, "CLAUDE.md", text);
         let out = init(dir);
-        assert_eq!(out.code, 0, "{}", out.stderr);
-        assert_eq!(read(dir, "CLAUDE.md"), format!("{text}@AGENTS.md\n"));
+        assert_eq!(out.code, 1, "{}", out.stderr);
+        let why = "would not be read";
+        assert!(out.stderr.contains(why), "{}", out.stderr);
+        assert_eq!(read(dir, "CLAUDE.md"), text);
+        // The other steps still run.
+        assert!(rule(dir, "core").is_some());
     }
 }
 

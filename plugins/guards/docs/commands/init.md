@@ -9,13 +9,13 @@ Creates the project files no plugin can hold. Run it from the root of a git repo
 ## What it creates
 
 - `.claude/project.env`, `AGENTS.md`, `docs/conventions/core.md` and `testing.md`, when missing.
-- The line `@AGENTS.md` in `CLAUDE.md`, unless `AGENTS.md` links to it or `CLAUDE.md` already imports it: `@AGENTS.md` or `@./AGENTS.md` as a word of its own, outside a code fence.
+- The line `@AGENTS.md` in `CLAUDE.md`, unless `AGENTS.md` links to it or `CLAUDE.md` already imports it: `@AGENTS.md` or `@./AGENTS.md` as a word of its own, outside code fences, code spans and HTML comments. Where a line added at the end would not be read, after an unclosed fence or comment, it adds none.
 - The lines `.claude/bin/` and `.worktrees/` in `.gitignore`.
 - `.claude/rules/<area>-conventions.md`, a link to each of the two docs that lists `paths:`.
 
 It fails when git ignores one of them, since it would reach no commit.
 
-It names a doc that gets no rule link because it lists no `paths:` block list. It also exits 1, after its other steps, for a `.gitignore` that is a link or not a file, which git does not read, and for a rule `check-agent-config` refuses: anything but the expected link, or a rule for a doc with no `paths:`.
+It names a doc that gets no rule link because it lists no `paths:` block list. It also exits 1, after its other steps, for a `.gitignore` that is a link or not a file, which git does not read, for an import it cannot add, and when `check-agent-config` refuses the rule of either doc: anything but the expected link, or a rule for a doc with no `paths:`.
 
 ## `.claude/settings.json`
 

@@ -55,7 +55,7 @@ fn memory_files(dir: &Path) -> std::io::Result<Vec<String>> {
 /// The lines of `text` with their numbers, fenced blocks left out and inline code spans cut:
 /// a note that quotes `[[ -f x ]]` is not linking. A backtick later on a ``` line makes it
 /// an inline span, not a fence.
-fn prose(text: &str) -> Vec<(usize, String)> {
+pub(crate) fn prose(text: &str) -> Vec<(usize, String)> {
     let code = Regex::new("``.*?``|`[^`]*`").expect("a valid pattern");
     let mut fence = None;
     let mut out = Vec::new();

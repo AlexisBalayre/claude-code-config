@@ -6,7 +6,9 @@ mod settings;
 
 use crate::check_agent_config::{lists_paths, rule_drift, rules_drift};
 use crate::common::git_command;
+use crate::memory_lint::prose;
 use crate::nofollow::{Dir, Kind};
+use regex_lite::Regex;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::exit;
@@ -62,8 +64,14 @@ fn add_line(path: &str, line: &str, is_there: Has) -> io::Result<&'static str> {
                 None | Some(b'\n') => "",
                 Some(_) => "\n",
             };
+            let added = format!("{gap}{line}\n");
+            if !is_there(&format!("{}{added}", String::from_utf8_lossy(&bytes))) {
+                let why = "a line added at the end would not be read: \
+                           close the open code fence or comment";
+                return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+            }
             dir.open(name, libc::O_WRONLY | libc::O_APPEND)?
-                .write_all(format!("{gap}{line}\n").as_bytes())?;
+                .write_all(added.as_bytes())?;
             Ok("added a line to")
         }
         Some(_) => Ok("kept"),
@@ -128,29 +136,14 @@ fn refuse_ignored(paths: &[&str]) {
     exit(1)
 }
 
-/// The code fence a line opens or closes: its character and how many.
-fn fence(line: &str) -> Option<(char, usize)> {
-    let line = line.trim_start();
-    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let run = line.len() - line.trim_start_matches(mark).len();
-    (run >= 3).then_some((mark, run))
-}
-
-/// Whether Claude Code imports AGENTS.md from this text: a word of its own, outside code fences.
+/// Whether this text imports AGENTS.md: a word of its own, outside code and HTML comments.
 fn imports(text: &str) -> bool {
-    let mut open = None;
-    text.lines().any(|line| {
-        match (open, fence(line)) {
-            (None, Some(found)) => open = Some(found),
-            (Some((mark, run)), Some((found, long))) if found == mark && long >= run => open = None,
-            (None, None) => {
-                let mut words = line.split_whitespace();
-                return words.any(|word| matches!(word, "@AGENTS.md" | "@./AGENTS.md"));
-            }
-            _ => {}
-        }
-        false
-    })
+    let lines: Vec<String> = prose(text).into_iter().map(|(_, line)| line).collect();
+    let comment = Regex::new("(?s)<!--.*?(-->|$)").expect("a valid pattern");
+    comment
+        .replace_all(&lines.join("\n"), " ")
+        .split_whitespace()
+        .any(|word| matches!(word, "@AGENTS.md" | "@./AGENTS.md"))
 }
 
 fn names(text: &str, folder: &str) -> bool {
@@ -317,14 +310,20 @@ pub fn run(args: &[String]) {
             parent(path).and_then(|(dir, name)| report(dir.create(name, text))),
         );
     }
+    // Something here will not work: the other steps still run, then init fails.
+    let mut sound = true;
     // Where AGENTS.md links to CLAUDE.md, the import would make the file import itself.
     if links_to("AGENTS.md", "CLAUDE.md") {
         say("CLAUDE.md", Ok("kept"));
     } else {
-        say("CLAUDE.md", add_line("CLAUDE.md", "@AGENTS.md", imports));
+        match add_line("CLAUDE.md", "@AGENTS.md", imports) {
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                eprintln!("init: CLAUDE.md: {error}");
+                sound = false;
+            }
+            done => say("CLAUDE.md", done),
+        }
     }
-    // Something here will not work: the other steps still run, then init fails.
-    let mut sound = true;
     if let Some(why) = unread_ignore() {
         eprintln!("init: {why}");
         sound = false;

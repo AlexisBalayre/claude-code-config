@@ -82,7 +82,7 @@ pub fn rule_drift(area: &str) -> Option<String> {
 pub fn rules_drift() -> Vec<String> {
     let mut drift: Vec<String> = names_in("docs/conventions", ".md")
         .iter()
-        .filter_map(|name| rule_drift(name.trim_end_matches(".md")))
+        .filter_map(|name| rule_drift(name.strip_suffix(".md")?))
         .collect();
     for name in names_in(".claude/rules", "-conventions.md") {
         let area = name.trim_end_matches("-conventions.md");
