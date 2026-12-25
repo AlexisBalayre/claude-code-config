@@ -111,13 +111,15 @@ fn files_already_there_get_only_the_missing_line() {
     write(dir, "docs/conventions/core.md", "# My rules\n");
     let out = init(dir);
     assert_eq!(out.code, 0, "{}", out.stderr);
-    assert_eq!(read(dir, "CLAUDE.md"), "# Mine\n@AGENTS.md\n");
+    assert_eq!(read(dir, "CLAUDE.md"), "@AGENTS.md\n\n# Mine");
     let ignored = "node_modules\n.claude/bin/\n.worktrees/\n";
     assert_eq!(read(dir, ".gitignore"), ignored);
     assert_eq!(read(dir, "docs/conventions/core.md"), "# My rules\n");
     // A doc with no `paths:` must have no rule.
     assert_eq!(rule(dir, "core"), None);
     assert!(rule(dir, "testing").is_some());
+    let named = "no rule for docs/conventions/core.md: it lists no `paths:` block list";
+    assert!(out.stderr.contains(named), "{}", out.stderr);
 
     write(dir, ".gitignore", "/.claude/bin\n/.worktrees\n");
     assert_eq!(init(dir).code, 0);
@@ -146,6 +148,248 @@ fn a_claude_md_that_agents_md_links_to_gets_no_import_of_itself() {
     let out = init(dir);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(read(dir, "CLAUDE.md"), "# Both\n");
+}
+
+#[test]
+fn a_linked_gitignore_is_not_reported_as_in_place() {
+    let tmp = repository("init-linked-gitignore");
+    let dir = tmp.path();
+    let lines = "node_modules\n";
+    write(dir, "ignored", lines);
+    symlink("ignored", dir.join(".gitignore")).expect("link .gitignore");
+    let (set_up, asked) = (init(dir), init_with(dir, "--check"));
+    for out in [&set_up, &asked] {
+        assert_eq!(out.code, 1, "{}", out.stderr);
+        let why = "which git does not read";
+        assert!(out.stderr.contains(why), "{}", out.stderr);
+        assert!(!out.stderr.contains("kept .gitignore"), "{}", out.stderr);
+        let line = "lacks the line .claude/bin/";
+        assert!(!out.stderr.contains(line), "{}", out.stderr);
+    }
+    assert_eq!(read(dir, "ignored"), lines);
+    // The other steps still run.
+    assert!(rule(dir, "core").is_some());
+    assert_eq!(json(&set_up.stdout), template("deny.json"));
+}
+
+#[test]
+fn a_gitignore_that_is_no_file_is_not_reported_as_in_place() {
+    let tmp = repository("init-folder-gitignore");
+    let dir = tmp.path();
+    fs::create_dir(dir.join(".gitignore")).expect("make the folder");
+    let out = init(dir);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    let why = "which git does not read";
+    assert!(out.stderr.contains(why), "{}", out.stderr);
+    assert!(!out.stderr.contains("kept .gitignore"), "{}", out.stderr);
+}
+
+#[test]
+fn an_import_written_another_way_gets_no_second_line() {
+    let tmp = repository("init-imports");
+    let dir = tmp.path();
+    for text in [
+        "@./AGENTS.md\n",
+        "Read @AGENTS.md first.\n",
+        "- @AGENTS.md\n",
+        "* @AGENTS.md\n",
+        "# Title\n\nSee it.\r\n@AGENTS.md\r\n",
+        "@AGENTS.md\n`make` builds it.\n",
+        "---\nkey: `v` [a]\n---\n@AGENTS.md\n",
+        "\u{feff}@AGENTS.md\n",
+    ] {
+        write(dir, "CLAUDE.md", text);
+        let out = init(dir);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        assert_eq!(read(dir, "CLAUDE.md"), text);
+        let asked = init_with(dir, "--check").stderr;
+        assert!(!asked.contains("no @AGENTS.md import"), "{asked}");
+    }
+}
+
+#[test]
+fn a_file_with_no_sure_import_gets_the_line_at_the_top() {
+    let tmp = repository("init-mentions");
+    let dir = tmp.path();
+    for text in [
+        "```\n@AGENTS.md\n```\n",
+        "````\n```\n@AGENTS.md\n````\n",
+        "~~~\n```\n@AGENTS.md\n~~~\n",
+        "Never write `@AGENTS.md` twice.\n",
+        "@AGENTS.md.bak\n",
+        "- step:\n\n  ```\n  @AGENTS.md\n  ```\n",
+        "```\n```sh\n@AGENTS.md\n```\n",
+        "Run `cat @AGENTS.md now`.\n",
+        "Run `cat\n@AGENTS.md` now.\n",
+        "``a ` b\n@AGENTS.md``\n",
+        "<!--\n@AGENTS.md\n-->\n",
+        "text <!--\n@AGENTS.md\n-->\n",
+        "    cat @AGENTS.md\n",
+        "> @AGENTS.md\n",
+        "> ```\n> @AGENTS.md\n> ```\n",
+        "- ```sh\n  ls\n  ```\n@AGENTS.md\n",
+        "1. ```\n@AGENTS.md\n   ```\n",
+        "```\nls\n",
+        "<!-- unclosed\n",
+        "~~~\n@AGENTS.md\n~~~\n",
+        "  ~~~\n@AGENTS.md\n  ~~~\n",
+        "\t@AGENTS.md\n",
+        "-     cat @AGENTS.md\n",
+        "- Write ` for a tick\n- Run `cat @AGENTS.md now`\n- End with `\n",
+        "\\`a` @AGENTS.md `b`\n",
+        "<details>\n```sh\nls\n\npwd\n```\n</details>\n\n@AGENTS.md\n",
+        "<div>\n@AGENTS.md\n</div>\n",
+        "[a]: @AGENTS.md\n",
+        "[x]:\n@AGENTS.md\n",
+        "See [x](/url \"read @AGENTS.md now\")\n",
+        "![alt\n@AGENTS.md\nmore](x.png)\n",
+        "Title\r\r    cat @AGENTS.md\n",
+        "---\n@AGENTS.md\n",
+        "see\u{a0}@AGENTS.md\n",
+    ] {
+        write(dir, "CLAUDE.md", text);
+        let asked = init_with(dir, "--check").stderr;
+        assert!(asked.contains("no @AGENTS.md import"), "{text:?}: {asked}");
+        for _ in 0..2 {
+            let out = init(dir);
+            assert_eq!(out.code, 0, "{}", out.stderr);
+            assert_eq!(read(dir, "CLAUDE.md"), format!("@AGENTS.md\n\n{text}"));
+        }
+    }
+}
+
+#[test]
+fn the_line_goes_after_frontmatter_and_keeps_the_rest_of_the_file() {
+    let tmp = repository("init-frontmatter");
+    let dir = tmp.path();
+    let claude = dir.join("CLAUDE.md");
+    let cases: [(&[u8], &[u8]); 7] = [
+        (
+            b"---\r\nk: v\r\n---\r\n# Mine\r\n",
+            b"---\r\nk: v\r\n---\r\n@AGENTS.md\n\n# Mine\r\n",
+        ),
+        (
+            b"\xef\xbb\xbf---\nk: v\n---\n# Mine\n",
+            b"\xef\xbb\xbf---\nk: v\n---\n@AGENTS.md\n\n# Mine\n",
+        ),
+        (b"\n# Mine\n", b"@AGENTS.md\n\n# Mine\n"),
+        (
+            b"---\nk: v\n---\n# Mine\n",
+            b"---\nk: v\n---\n@AGENTS.md\n\n# Mine\n",
+        ),
+        (b"---\nk: v\n---", b"---\nk: v\n---\n@AGENTS.md\n"),
+        (
+            b"\xef\xbb\xbf\r\nMine \xff\r\n",
+            b"\xef\xbb\xbf@AGENTS.md\n\r\nMine \xff\r\n",
+        ),
+        (b"---\nno end\n", b"@AGENTS.md\n\n---\nno end\n"),
+    ];
+    for (before, after) in cases {
+        fs::write(&claude, before).expect("write CLAUDE.md");
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o640)).expect("set the mode");
+        let out = init(dir);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        assert_eq!(fs::read(&claude).expect("read CLAUDE.md"), after);
+        let mode = fs::metadata(&claude).expect("stat CLAUDE.md").permissions();
+        assert_eq!(mode.mode() & 0o777, 0o640);
+    }
+    // No temporary file stays behind.
+    for entry in fs::read_dir(dir).expect("list the folder") {
+        let name = entry.expect("an entry").file_name();
+        assert!(!name.to_string_lossy().contains(".init-"), "{name:?}");
+    }
+}
+
+#[test]
+fn a_failed_replace_leaves_claude_md_and_no_file_of_its_own() {
+    let tmp = repository("init-replace");
+    let dir = tmp.path();
+    assert_eq!(init(dir).code, 0);
+    write(dir, "CLAUDE.md", "# Mine\n");
+    let bin = env!("CARGO_BIN_EXE_claude-hooks");
+    // No file may grow, and the signal for it is ignored, so the write fails.
+    let full = "trap '' XFSZ; ulimit -f 0; exec \"$0\" init";
+    let out = run(dir, "sh", &["-c", full, bin]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(read(dir, "CLAUDE.md"), "# Mine\n");
+    for entry in fs::read_dir(dir).expect("list the folder") {
+        let name = entry.expect("an entry").file_name();
+        assert!(!name.to_string_lossy().contains(".init-"), "{name:?}");
+    }
+
+    // `exec` keeps the shell's pid, so the temporary name is known.
+    write(dir, "victim", "kept\n");
+    let taken = "ln victim .CLAUDE.md.init-$$; exec \"$0\" init";
+    let out = run(dir, "sh", &["-c", taken, bin]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(read(dir, "victim"), "kept\n");
+    assert_eq!(read(dir, "CLAUDE.md"), "# Mine\n");
+}
+
+#[test]
+fn a_replace_cut_short_leaves_only_a_private_copy() {
+    let tmp = repository("init-cut-short");
+    let dir = tmp.path();
+    assert_eq!(init(dir).code, 0);
+    write(dir, "CLAUDE.md", "# Mine\n");
+    let bin = env!("CARGO_BIN_EXE_claude-hooks");
+    // The signal kills `init` at its first write, before it can clean up.
+    let out = run(dir, "sh", &["-c", "ulimit -f 0; exec \"$0\" init", bin]);
+    assert_ne!(out.code, 0, "{}", out.stderr);
+    let left = fs::read_dir(dir)
+        .expect("list the folder")
+        .map(|entry| entry.expect("an entry"))
+        .find(|entry| entry.file_name().to_string_lossy().contains(".init-"))
+        .expect("the temporary file");
+    let mode = left.metadata().expect("stat it").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(read(dir, "CLAUDE.md"), "# Mine\n");
+}
+
+#[test]
+fn a_read_only_claude_md_is_left_unless_it_already_imports() {
+    let tmp = repository("init-read-only");
+    let dir = tmp.path();
+    let claude = dir.join("CLAUDE.md");
+    for (text, code) in [("# Mine\n", 1), ("@AGENTS.md\n", 0)] {
+        let _ = fs::remove_file(&claude);
+        fs::write(&claude, text).expect("write CLAUDE.md");
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o444)).expect("set the mode");
+        let out = init(dir);
+        assert_eq!(out.code, code, "{}", out.stderr);
+        assert_eq!(read(dir, "CLAUDE.md"), text);
+    }
+}
+
+#[test]
+fn a_rule_that_is_not_the_expected_link_is_named_and_left() {
+    let tmp = repository("init-wrong-rule");
+    let dir = tmp.path();
+    write(dir, ".claude/rules/core-conventions.md", "mine\n");
+    let testing = dir.join(".claude/rules/testing-conventions.md");
+    symlink("nowhere", testing).expect("link the rule");
+    let out = init(dir);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    for area in AREAS {
+        let named = format!(".claude/rules/{area}-conventions.md must be a symlink to");
+        assert!(out.stderr.contains(&named), "{}", out.stderr);
+    }
+    assert!(!out.stderr.contains("kept .claude/rules"), "{}", out.stderr);
+    assert_eq!(read(dir, ".claude/rules/core-conventions.md"), "mine\n");
+    assert_eq!(rule(dir, "testing").as_deref(), Some("nowhere"));
+}
+
+#[test]
+fn a_rule_beside_a_doc_with_no_paths_is_named() {
+    let tmp = repository("init-stray-rule");
+    let dir = tmp.path();
+    assert_eq!(init(dir).code, 0);
+    write(dir, "docs/conventions/core.md", "# My rules\n");
+    let out = init(dir);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    let named = "has no paths:, so .claude/rules/core-conventions.md must not exist";
+    assert!(out.stderr.contains(named), "{}", out.stderr);
+    assert!(rule(dir, "core").is_some());
 }
 
 #[test]
@@ -394,7 +638,7 @@ fn check_asks_no_import_of_linked_files() {
         write(tmp.path(), file, "# Both\n");
         symlink(file, tmp.path().join(link)).expect("link");
         let out = init_with(tmp.path(), "--check");
-        let asked = out.stderr.contains("lacks the line @AGENTS.md");
+        let asked = out.stderr.contains("no @AGENTS.md import");
         assert!(!asked, "{file}: {}", out.stderr);
     }
 }
@@ -422,7 +666,7 @@ fn check_names_each_thing_missing_and_writes_nothing() {
     assert_eq!(out.code, 1, "{}", out.stderr);
     for gap in [
         ".claude/project.env is missing",
-        "CLAUDE.md lacks the line @AGENTS.md",
+        "CLAUDE.md has no @AGENTS.md import",
         ".gitignore lacks the line .claude/bin/",
         "lacks the deny rule Edit(/.git)",
     ] {

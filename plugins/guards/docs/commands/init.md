@@ -9,11 +9,13 @@ Creates the project files no plugin can hold. Run it from the root of a git repo
 ## What it creates
 
 - `.claude/project.env`, `AGENTS.md`, `docs/conventions/core.md` and `testing.md`, when missing.
-- The line `@AGENTS.md` in `CLAUDE.md`, unless `AGENTS.md` links to it.
+- The line `@AGENTS.md` in `CLAUDE.md`, unless `AGENTS.md` links to it or `CLAUDE.md` already imports it. It goes at the top, below any frontmatter, and the file is rewritten by a rename, which keeps its mode and breaks a hard link to it; a read-only file is left, and `init` exits 1. An import counts when `@AGENTS.md` or `@./AGENTS.md` is a word of a line that starts with a letter, `@`, `- @` or `* @`, above the first line holding a backtick, `<`, `[`, `~~~` or a lone carriage return. Anything else gets the line, and a second import is harmless.
 - The lines `.claude/bin/` and `.worktrees/` in `.gitignore`.
 - `.claude/rules/<area>-conventions.md`, a link to each of the two docs that lists `paths:`.
 
 It fails when git ignores one of them, since it would reach no commit.
+
+It names a doc that gets no rule link because it lists no `paths:` block list. It also exits 1, after its other steps, for a `.gitignore` that is a link or not a file, which git does not read, and when `check-agent-config` refuses the rule of either doc: anything but the expected link, or a rule for a doc with no `paths:`.
 
 ## `.claude/settings.json`
 
@@ -34,4 +36,4 @@ In the main checkout, stderr ends with the `lead` and `workers` shell functions 
 
 ## `--check`
 
-Writes nothing. Exits 1 and names each missing file, line, rule link, deny rule, or the table under `## Conventions` in `AGENTS.md`. The sandbox block is not checked.
+Writes nothing. Exits 1 and names a `.gitignore` git does not read, and each missing file, line, import it cannot be sure of, rule link, deny rule, or the table under `## Conventions` in `AGENTS.md`. The sandbox block is not checked.
