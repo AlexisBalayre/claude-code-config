@@ -193,6 +193,20 @@ fn a_path_entry_through_a_link_is_the_branchs() {
     assert!(under(&dir.0.join("loop"), &roots), "a loop");
 }
 
+/// On a disk that folds case, as macOS's does, `co` names the folder `Co`.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_path_entry_in_another_case_is_the_branchs() {
+    let dir = Dir::new("case");
+    dir.write("Co/bin/tool");
+    dir.write("home/tool");
+    symlink(dir.0.join("home"), dir.0.join("Co/out")).expect("link");
+    let roots = [dir.0.join("Co")];
+    for entry in ["co/bin", "co/missing", "co/out", "co/out/missing"] {
+        assert!(under(&dir.0.join(entry), &roots), "{entry}");
+    }
+}
+
 /// An earlier run in the main checkout left the link, which a worktree's run must not follow.
 #[test]
 fn a_link_left_in_the_main_checkout_reopens_nothing() {

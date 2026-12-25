@@ -106,7 +106,12 @@ fn under(path: &Path, roots: &[PathBuf]) -> bool {
         } else {
             at.push(part);
         }
-        if roots.iter().any(|root| at.starts_with(root)) {
+        // Resolved too: that gives the name the disk holds, on one that folds case.
+        let led = real(&at);
+        if roots
+            .iter()
+            .any(|root| at.starts_with(root) || led.starts_with(root))
+        {
             return true;
         }
         if let Ok(target) = std::fs::read_link(&at) {
