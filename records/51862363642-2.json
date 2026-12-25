@@ -1,0 +1,527 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T23:28:04.814Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51862363642",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51862363642",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7763be4a2c1db3f9c0be72eac207a6352b07aadc",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 574,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Whole-change pass over a new ~1,080-line sandbox on a mixed diff."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Depth lens: data, lifecycle and callers, on a diff over 800 lines."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Seatbelt and bwrap containment of hostile branch code."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Unsandboxed commands, PATH trust and config sources around the sandbox."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "About 1,400 lines of new tests and CI changes to check against the source."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, CI workflow and comments changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Over 1,000 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #552 read; a short Done list to check."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Importants sit on a trust boundary with secret exposure."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "357-364, 458-462",
+      "description": "The closed main checkout refuses reads but still answers `stat`. Tools that search parent folders find a file they then cannot open. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "235-254, 463, 486-491",
+      "description": "The new guard on main-checkout links checks only the `PATH` entry itself, and only that it stays inside the main checkout. Three paths still reopen what an earlier run left there: (a) the `lib`/`libexec`/`include` siblings are pushed unresolved and unchecked; (b) an entry linked to another folder of the main checkout is reopened, including that folder's `.env`; (c) `VERIFY_ALLOWED_READS` paths under the main checkout are resolved through such links by `expand`. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "138-150, 454-457",
+      "description": "`let main = anchor_here().ok().flatten().map(|(main, _)| main);` is `None` in a linked worktree kept outside `.worktrees/`. The main checkout is then missing from `written`, and its `PATH` entries stay trusted for `verify`'s own unsandboxed `git` and `bwrap`. Worktrees kept elsewhere are also missing from both this list and the `branches` list in `rules`. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "457",
+      "description": "Test adequacy: no test fails if `rules` passes no main checkout to `toolchain`. The mutant `toolchain(&gate_path(), &closed, &branches, None)` passes. `a_link_left_in_the_main_checkout_reopens_nothing` calls `toolchain` directly. I checked the other `rules` tests in `sandbox_test.rs` and the `PATH` tests in `tests/sandbox.rs` (`a_sibling_worktrees_path_folder_stays_closed`, `a_path_entry_reopens_its_folder_and_never_the_home_folder`, `takes_no_command_of_its_own_from_the_checkout`). None puts a link from the main checkout into a closed folder on a worktree's `PATH`. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "325-327",
+      "description": "Test adequacy: the new walk's skip of `node_modules` and `target` is not pinned. The mutant `![\"site-packages\"].iter().any(|skipped| name == *skipped)` passes. `secrets_are_hidden_and_library_files_are_not` lists only a `site-packages` file and a `DEPS_DIRS` file as shown. `a_secret_stays_hidden_on_the_next_run` never gets a file into `node_modules/`, because the move fails. A search of the integration tests found no secret-named file under either folder that must stay readable. It is tagged `important` because the line is a filter. The behaviour itself predates the delta. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "106-112",
+      "description": "A `verify` ended by a signal (Ctrl-C, or a caller's timeout) never reaches `leave`. A step that deleted a linked secret and then hangs gives no warning, and the next run lets the branch read the secret. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "365-371, 850-871, 922-925",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "moved-secret-check-ignores-link-target",
+      "description": "`moved()` compares only the inode of the hidden path itself. A step can change where a linked secret leads without changing that inode, so `verify` ends with no warning. The next run then no longer hides the real secret, and the branch reads it with the network open.",
+      "body": "**A step can repoint a linked secret without `verify` noticing, and the next `verify` lets the branch read it.**\n\n[`moved`](https://github.com/AlexisBalayre/claude-code-config/blob/7763be4a2c1db3f9c0be72eac207a6352b07aadc/tools/hooks-rs/src/sandbox.rs#L850-L871) compares only the inode of each hidden path. [`live_secrets`](https://github.com/AlexisBalayre/claude-code-config/blob/7763be4a2c1db3f9c0be72eac207a6352b07aadc/tools/hooks-rs/src/sandbox.rs#L365-L371) hides a link and its final target, never the links between them.\n\n- **A link in the middle.** Take an ignored `.env -> conf/prod`, where `conf` is an ignored link to `a`. A step repoints `conf` to `b`. The inodes of `.env` and `a/prod` do not change, so the run is green. On the next run `.env` resolves to `b/prod`, nothing hides `a/prod`, and the branch reads it with the network open. macOS [sets no pins at all](https://github.com/AlexisBalayre/claude-code-config/blob/7763be4a2c1db3f9c0be72eac207a6352b07aadc/tools/hooks-rs/src/sandbox.rs#L922-L925).\n- **A reused inode (Linux).** A step deletes the link and makes new ones until one gets the freed inode number. This depends on the filesystem.\n\nThis is not the interrupted run of #607: the run ends normally and the check passes. Traced in the code, not run.\n\n**Fix:** keep, for each hidden path, where it leads (`real(path)`) as well as its inode, and stop when either differs. Drop the Linux-only condition around `PINS.set`. Add the middle-link case beside `stops_when_the_last_step_deleted_a_linked_secret`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "381-384",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "nested-gate-lock-before-lock",
+      "description": "The sandbox bypass in `hold` needs both `VERIFY_SANDBOXED` and `GATE_LOCK_HELD`. A bare `verify` runs the install and the lint in the sandbox before it takes the lock, so `GATE_LOCK_HELD` is unset there. `gate-lock` then fails on the read-only `.git`, and the step is red. Before this PR it queued and ran.",
+      "body": "**An `INSTALL_CMD` or `LINT_CMD` that calls `gate-lock` now makes a bare `verify` red.**\n\n[`hold`](https://github.com/AlexisBalayre/claude-code-config/blob/7763be4a2c1db3f9c0be72eac207a6352b07aadc/tools/hooks-rs/src/gate_lock.rs#L381-L399) runs a nested command directly only when both `VERIFY_SANDBOXED` and `GATE_LOCK_HELD` are set. That holds for the locked gates and for `verify <commit id>`, but not for two steps of a bare `verify`, which run sandboxed before any lock is taken: [the install](https://github.com/AlexisBalayre/claude-code-config/blob/7763be4a2c1db3f9c0be72eac207a6352b07aadc/tools/hooks-rs/src/verify.rs#L54-L58) and [the lint](https://github.com/AlexisBalayre/claude-code-config/blob/7763be4a2c1db3f9c0be72eac207a6352b07aadc/tools/hooks-rs/src/verify.rs#L158-L180). There `hold` reaches its `access(common_dir, W_OK)` check, the git directory is read-only, and it exits 1 with `gate-lock: cannot create ...`.\n\nExample: `LINT_CMD=\".claude/bin/claude-hooks gate-lock npx eslint\"`. Before this PR it waited its turn and ran.\n\n**Fix:** let `VERIFY_SANDBOXED` alone run the command directly, since no lock can be taken inside the sandbox, and say in the docs that it then does not queue. Add a contained case with `gate-lock` in `LINT_CMD`; `a_nested_gate_lock_runs_its_command` sets both variables and misses this one.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "497-507",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "secret-exposure-launch-denies-skipped",
+      "description": "`rules` hides `denied_reads()` but not `launch_denies()`, the other half of what a worker's launch denies. A bare `verify` in the main checkout therefore lets the branch read the `WORKER_MCP_CONFIG` file, which can hold tokens. `verify.md` says the credential paths a worker's launch denies stay unreadable.",
+      "body": "**A `verify` in the main checkout lets the branch read the `WORKER_MCP_CONFIG` file, which a worker is denied because it can hold tokens.**\n\n[`rules`](https://github.com/AlexisBalayre/claude-code-config/blob/7763be4a2c1db3f9c0be72eac207a6352b07aadc/tools/hooks-rs/src/sandbox.rs#L497-L507) builds `hidden` from `denied_reads()` and the secret-named files. A worker's launch also denies [`launch_denies()`](https://github.com/AlexisBalayre/claude-code-config/blob/7763be4a2c1db3f9c0be72eac207a6352b07aadc/tools/hooks-rs/src/worker_launch.rs#L240-L258), which includes the MCP config file and what it links to. Such a file inside the main checkout (for example `.claude/worker/mcp.json`) matches no secret name, so a bare `verify` there leaves it readable with the network open. `verify.md` says the credential paths a worker's launch denies stay unreadable.\n\n**Fix:** add that file to `hidden`. In the main checkout the branch wrote `project.env`, so do not take the key's value from that tree alone: use the environment or the trunk's committed copy. Or state the limit in `verify.md`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "521",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-record-moved-check",
+      "description": "Test adequacy: deleting `sandbox::check_moved();` from `record` passes the suite. It is the only check after a green lint when there are no locked steps.",
+      "body": "**Nothing tests the moved-secret check after a green lint.**\n\n[`record`](https://github.com/AlexisBalayre/claude-code-config/blob/7763be4a2c1db3f9c0be72eac207a6352b07aadc/tools/hooks-rs/src/verify.rs#L520-L521) calls `check_moved`. With no locked steps, `run_steps` returns early, so this is the only check after the lint. Without the line, a lint that runs `rm .env` and succeeds gets a green stamp with no warning, and the next run no longer hides the link's target. Both cases of `stops_when_the_last_step_deleted_a_linked_secret` are caught elsewhere.\n\nAdd this case to that loop in `tools/hooks-rs/tests/sandbox.rs`:\n\n```rust\n(\"moved-lint\", \"SOURCE_EXTENSIONS=\\\"ts\\\"\\nLINT_CMD=\\\"rm .env; true\\\"\\n\"),\n```\n\nAnother way is to delete the duplicate check in `run_steps`, so that the existing `TEST_CMD` case pins this one.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "438",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-lead-main-checkout",
+      "description": "Test adequacy: `let main = None;` passes the suite. The lead's run would then neither close its main checkout nor read the profile's `VERIFY_ALLOWED_READS`.",
+      "body": "**Nothing tests that the lead's run passes its main checkout to the sandbox.**\n\n[`lead_store::verify`](https://github.com/AlexisBalayre/claude-code-config/blob/7763be4a2c1db3f9c0be72eac207a6352b07aadc/tools/hooks-rs/src/lead_store.rs#L437-L439) passes `Some(lead.pinned.main())` to `contain`. With `None`, a main checkout outside the closed folders stays readable to the commit's code, env files included, and the lead's `VERIFY_ALLOWED_READS` is ignored. `the_lead_s_run_of_a_commit_is_contained` still passes, and the other lead fixtures turn the sandbox off.\n\nIn that test, write a file under the fixture's home, list it in the lead profile's `VERIFY_ALLOWED_READS`, and have `TEST_CMD` read it:\n\n```rust\nwrite(&home.join(\"allowed\"), \"a\\n\");\nlet notes = home.join(\"notes\").display().to_string();\nlet allowed = home.join(\"allowed\").display().to_string();\nlet test = format!(\"INSTALL_CMD=\\\"! cat '{notes}'\\\"\\nTEST_CMD=\\\"cat '{allowed}' && ! cat '{notes}'\\\"\\n\");\nlet lead = format!(\"VERIFY_SANDBOX=\\\"off\\\"\\nVERIFY_ALLOWED_READS=\\\"~/allowed\\\"\\n{test}\");\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "338-355",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "secret-exposure-tracked-is-not-public",
+      "description": "`live_secrets` leaves any file in git's index readable, on the assumption that its content is already committed. That is false for `assume-unchanged` and `skip-worktree` entries, and for files with a clean/smudge filter such as git-crypt. In each case `git status` is clean, `verify` runs, and the branch's code reads the real secret with the network open.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "104",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "macos-unit-tests-not-run",
+      "description": "Test adequacy: the macOS job runs `--test sandbox` only, which skips the binary's unit tests. `a_path_entry_in_another_case_is_the_branchs` is `cfg(target_os = \"macos\")`, so it runs nowhere in CI.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "493",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-git-dirs-reopen",
+      "description": "Test adequacy: no test runs git in a gate from a linked worktree, so deleting `open.extend(git_dirs.iter().map(real));` passes the suite; on macOS gates there could then not read the git directories.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "831",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "opt-out-is-per-caller",
+      "description": "The ticked box says `verify` stops \"unless the project opts out\", but no `project.env` can switch the sandbox off; only the caller's environment can, as the PR body declares, so reword the box or confirm the change to the ticket.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "414-421",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "worker-fallback-blocked-by-cargo-home",
+      "description": "A `config`, `env` or `bin` left in the shared `verify-cargo-home` cannot be removed from inside a macOS worker's sandbox, so that worker's `verify` stays red before it reaches the worker fallback, until someone outside deletes the entry.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "240, 763",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "canary-dir-not-swept",
+      "description": "`canaries` makes its outside folder with `scratch_dir(\"chc\")`, but `sweep` deletes only names that start with `chv-`, so a run killed during the canaries leaves `/tmp/chc-*` for good.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "773",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "canary-runs-branch-binary",
+      "description": "The canaries run `bash`, `cat` and `ln` by bare name on the caller's whole `PATH`, so a committed `bash` on an in-checkout entry can pass them without testing anything; run `/bin/bash` with a fixed `PATH`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "471-477",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "outside-worktree-readable",
+      "description": "A worktree kept elsewhere is not closed, so a branch verified in the main checkout can read its `.env` when it lies outside the closed folders; this is a further case of the #607 item on such worktrees.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "380-383, 483",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "build-dir-through-main-link",
+      "description": "A link left in the main checkout above `CARGO_TARGET_DIR` is followed by a worktree's run, which then makes its target writable to the branch; this is a further case of the #607 item on links left in the main checkout.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "384",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-gate-lock-guard",
+      "description": "Test adequacy: dropping `&& set(\"GATE_LOCK_HELD\")` passes, because `a_nested_gate_lock_runs_its_command` never tries `VERIFY_SANDBOXED` alone.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "1046-1048, 1064-1069",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-sandbox-run-signals",
+      "description": "Test adequacy: deleting the SIGINT re-raise or the `SIG_IGN` restore of `sandbox-run` passes the suite, since its signal test only traps SIGTERM.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "23",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "moved-check-timing-doc",
+      "description": "\"It looks before a step\" reads as before each gate, but the locked gates share one `wrap`, so a later gate still runs after an earlier one moved a hidden file; say it looks before and after the locked gates as a whole.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/skills/lead/SKILL.md",
+      "line": "76",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-prose-lead-skill",
+      "description": "This untouched line still says `verify` runs the branch's code \"outside any sandbox\", which this PR makes false; fixing it needs a plugin version bump.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "224",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-prose-adopt-plugins",
+      "description": "This untouched line still says `verify` runs your commands with your own rights, which is now true only of the commit hooks.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "20",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "closed-folders-doc",
+      "description": "The list of unreadable places omits `/run`, which is also closed on Linux.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "57, 958",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "prefix-doc-comment",
+      "description": "Two doc comments say no words precede the command without a sandbox, but with `off` or under a worker's sandbox the prefix is `/usr/bin/env -u VERIFY_GATE_PATH PATH=...`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "2",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "module-doc-writable-folders",
+      "description": "The module doc omits the cargo home and `verify-data`, both writable and kept across runs and branches.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "22",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "canary-comment-overclaims",
+      "description": "The comment says a tool cannot pass the canaries without being a sandbox, but they try only a read, a hard-link read and a write against one folder under `/tmp`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/sandbox-run.md",
+      "line": "6",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "sandbox-run-kept-env-doc",
+      "description": "The page's list of kept environment variables omits `PATH`, the user, `CI` and the gate-lock variables that `KEPT_ENV` also keeps.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/sandbox.rs",
+      "line": "47",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicated-verify-invocation",
+      "description": "Four tests rebuild the `hook(\"verify\")` block by hand; a `verify_in(tree, env)` method on `Fixture` would cut about 16 lines net.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/sandbox.rs",
+      "line": "971",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "single-caller-shut-guard",
+      "description": "`struct Shut` has one caller that drops it by hand; a mode closure taking a path does the same (about -16 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox_test.rs",
+      "line": "54-59, 233-238",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "reuse-git-in",
+      "description": "Both `git init` blocks can use the file's own `git_in` helper (about -10 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox_test.rs",
+      "line": "31, 151, 284",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "rules-default-in-tests",
+      "description": "Deriving `Default` on `Rules` removes the empty-vector padding in three test literals (about -8 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "581, 587, 601",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unreachable-empty-guards",
+      "description": "`profile`'s three `is_empty` guards can never be false for rules built by `rules()`; drop them (-6 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "88, 119, 744",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-sandbox-off-env",
+      "description": "`Repo::env` already sets `VERIFY_SANDBOX=off`, so these three repeats can go (-5 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "409, 428-430, 469, 936",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "reuse-common-helpers",
+      "description": "Line 936 repeats `common::in_worker()`, and the `to_str()` conversions before `agent_work` are unneeded since it takes `AsRef<Path>`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "quality",
+      "description": "The skeleton/ twins and tools/hooks-rs/src/init/ that AGENTS.md names were not found in the checkout, so no twin of security-model.md was checked."
+    }
+  ],
+  "comments_posted_actual": 5,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 11.845088100000003,
+  "duration_ms": 511644,
+  "num_turns": 28,
+  "tokens": {
+    "input": 24,
+    "output": 32945,
+    "cache_read": 1173069,
+    "cache_creation": 129237,
+    "total": 1335275
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 90,
+      "output": 72281,
+      "cache_read": 3964865,
+      "cache_creation": 493035,
+      "cost_usd": 2.5459194999999992
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 110,
+      "output": 116869,
+      "cache_read": 3667618,
+      "cache_creation": 1245565,
+      "cost_usd": 9.2991686
+    }
+  ],
+  "permission_denials": []
+}
