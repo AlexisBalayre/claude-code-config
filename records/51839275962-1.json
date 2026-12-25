@@ -1,0 +1,171 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T19:54:57.157Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51839275962",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51839275962",
+  "actor": "AlexisBalayre",
+  "commit_sha": "cff919222e806b7be46b781333ec03621119e6e0",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 603,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Symlink and path logic changed in init; this instance also carried the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff floor: the change decides which linked paths init accepts."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with testable source and reworked tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Doc prose, comments and messages changed in a hook tool."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with about 160 changed lines of added code."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Issue 587 was read as the ticket."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "482-487",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "check-drops-gaps-on-settings-error",
+      "description": "`init --check` exits on a malformed or unreadable `.claude/settings.json` before it prints the gaps it has collected, so every unfit file is lost from that run; pushing the settings error into `gaps` would keep them.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/init.md",
+      "line": "11",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-doc-condition",
+      "description": "The new sentence repeats the linked-folder and submodule conditions for a link's target that the sentence before it already states; dropping the earlier \", and not in a submodule or other nested repository\" loses nothing.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup_project.rs",
+      "line": "1154-1166",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-test",
+      "description": "`a_link_inside_another_repository_is_named` is now largely redundant: `outside` refuses the path before the link is read, the same branch `a_file_in_a_submodule_is_named` covers, so it can be deleted (only the second-folder-level case of the same loop is lost).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup_project.rs",
+      "line": "1072-1081",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-test-case",
+      "description": "In `a_file_behind_a_linked_folder_is_named_and_nothing_is_written`, `Some(&[])` and `None` take the same path (`outside` returns on the linked folder), so the `Option` can go and the loop can run over `[&DOCS[..], &[]]`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "74-76",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "one-use-binding",
+      "description": "`straight` is now a one-use binding left from the old multi-line expression; fold it into the `let ... else`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.535718,
+  "duration_ms": 85925,
+  "num_turns": 17,
+  "tokens": {
+    "input": 10,
+    "output": 11630,
+    "cache_read": 231614,
+    "cache_creation": 50573,
+    "total": 293827
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 44,
+      "output": 27160,
+      "cache_read": 441329,
+      "cache_creation": 185812,
+      "cost_usd": 0.8562104
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 18,
+      "output": 9484,
+      "cache_read": 141653,
+      "cache_creation": 92285,
+      "cost_usd": 0.6795075999999999
+    }
+  ],
+  "permission_denials": []
+}
