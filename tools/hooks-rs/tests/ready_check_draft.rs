@@ -375,6 +375,42 @@ fn a_pattern_that_is_no_regex_passes_no_id_and_is_named() {
 }
 
 #[test]
+fn an_id_above_the_merge_danger_heading_is_no_closing_line() {
+    let tmp = TempDir::new("rcd-id-above");
+    write(
+        &tmp.path().join(".claude/project.env"),
+        "TRACKER_ID_PATTERN='ENG-[0-9]+'\n",
+    );
+    let body = GOOD
+        .replace("Closes #1\n\n", "")
+        .replace("## Done", "Closes ENG-12\n\n## Done");
+    let out = check(tmp.path(), &body, None);
+    assert!(out.stdout.contains(NO_CLOSING), "{}", out.stdout);
+}
+
+#[test]
+fn the_pattern_is_read_from_the_main_checkout_not_the_worktree() {
+    let tmp = TempDir::new("rcd-main-pattern");
+    let main = tmp.path().canonicalize().expect("resolve the temp dir");
+    git(&main, &["init", "-q"]);
+    git(&main, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    git(&main, &["worktree", "add", "-q", "-b", "w", ".worktrees/w"]);
+    let tree = main.join(".worktrees/w");
+    let body = GOOD.replace("Closes #1", "Closes ENG-12");
+    let env = "TRACKER_ID_PATTERN='ENG-[0-9]+'\n";
+    write(&tree.join(".claude/project.env"), env);
+    let own = check(&tree, &body, None);
+    assert!(own.stdout.contains(NO_CLOSING), "{}", own.stdout);
+    write(&main.join(".claude/project.env"), env);
+    let recorded = check(&tree, &body, None);
+    assert!(
+        recorded.stdout.contains("PASS body:"),
+        "{}",
+        recorded.stdout
+    );
+}
+
+#[test]
 fn the_pattern_is_never_read_from_the_environment() {
     let tmp = TempDir::new("rcd-env-pattern");
     let file = tmp.path().join("pr.md");

@@ -42,7 +42,7 @@ The check promises nothing for any other form, and a way past through one is by 
 With a tracker recorded in the main checkout's `.claude/project.env` (`TRACKER_ID_PATTERN` or `WORKER_TRACKER_TOOL`, see [`worker-launch`](worker-launch.md)), the worker's ticket is not the GitHub issue of the same number, so after every deny a Bash call that holds either of these, with options anywhere before the verb or the path, gets `ask`, which `worker-permission` turns into a request for the lead's grant:
 
 - `gh issue close`, `comment`, `delete`, `develop`, `edit`, `lock`, `pin`, `reopen`, `transfer`, `unlock` or `unpin`, on any number;
-- `gh api` with `issues/<N>` in a word, `<N>` the worker's own issue number, whatever the method, so a read asks too.
+- `gh api` with `issues/<N>` in a word, `<N>` the worker's own issue number (the digits of a tracker id such as `ENG-12`), whatever the method, so a read asks too.
 
 Without the ask, auto-allow would run a sandboxed call with no dialog. A `gh issue` call with none of those verbs among its words after `issue`, such as a plain `view`, `list`, `status` or `create`, gets no decision.
 It catches accidents: a GraphQL mutation by node id and `issues/comments/<id>` name no issue number and go unchecked.

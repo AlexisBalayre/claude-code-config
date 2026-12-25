@@ -936,15 +936,18 @@ pub fn run_secrets() {
 }
 
 /// The `gh` call the words hold that can write a GitHub issue: a writing `gh issue` verb, or a
-/// `gh api` call of any method on `issues/<issue>`, with options anywhere before either. It
-/// catches accidents: a GraphQL or comment id names no issue number, and code a wrapper is handed
+/// `gh api` call of any method on `issues/<N>`, `<N>` the issue's number (a tracker id's digits,
+/// which a worker may take for a GitHub number), with options anywhere before either. It
+/// catches accidents:a GraphQL or comment id names no issue number, and code a wrapper is handed
 /// in quotes is one word, which `push-gate` asks on.
 fn issue_write(words: &[String], issue: Option<&str>) -> Option<String> {
     const VERBS: [&str; 11] = [
         "close", "comment", "delete", "develop", "edit", "lock", "pin", "reopen", "transfer",
         "unlock", "unpin",
     ];
-    let own = issue.map(|issue| pattern(&format!(r"issues/{issue}\b")));
+    let own = issue
+        .and_then(|issue| issue.rsplit('-').next())
+        .map(|number| pattern(&format!(r"issues/{number}\b")));
     let separator = |word: &String| matches!(word.as_str(), "|" | "||" | "&&" | ";" | "&");
     words.split(separator).find_map(|command| {
         let at = command

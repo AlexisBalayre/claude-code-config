@@ -4759,6 +4759,23 @@ fn a_recorded_pattern_launches_a_worker_for_a_matching_id() {
 }
 
 #[test]
+fn a_recorded_pattern_is_held_to_the_prefixed_id() {
+    let fixture = Fixture::new("pattern-prefixed");
+    fixture.worktree("issue-12");
+    fixture.project_env("TRACKER_ID_PATTERN='T-[0-9]+'\nWORKER_TRACKER_ID_PREFIX=T-\n");
+    let out = fixture.launch(&["w5-12"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let prompt = fixture.record(&fixture.work.join("launch/w5-12.prompt.md"));
+    for filled in [
+        "tracker ticket `T-12`",
+        "It is not GitHub issue #12",
+        "write no `#12`",
+    ] {
+        assert!(prompt.contains(filled), "no {filled:?} in {prompt}");
+    }
+}
+
+#[test]
 fn a_ticket_id_the_record_does_not_allow_refuses_before_any_tmux_call() {
     let prefixed = "TRACKER_ID_PATTERN='T-[0-9]+'\nWORKER_TRACKER_ID_PREFIX=T-\n";
     for (at, (env, name, why)) in [
