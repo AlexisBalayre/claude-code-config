@@ -1,0 +1,92 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T17:57:54.093Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51825242429",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51825242429",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b1c0944f518adaf15fb4fce1916913d548cbdcaa",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 585,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "A 4-line tests-only delta adding one workflow-text assertion."
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "d1928921cb1bbd1fd87f75c4f94e905ae9e37a0c",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".github/workflows/claude-review-base-change.yml",
+      "line": "44",
+      "description": "Test adequacy: no test fails if `ACTION: ${{ github.event.action }}` (added at line 44) is deleted. The suite passes the mutant where the step's `env:` has no `ACTION`, because the harness supplies `ACTION` itself. In CI the script would then treat every base change as a fork push.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": ".github/workflows/claude-review-base-change.yml",
+      "line": "71-76",
+      "description": "Ticket #581 item, claimed via `Closes #581`: \"After a change of base on a fork PR, `claude-review` on the head is not `success` until a review of the new diff passes, and a test shows it for the script's side.\" It is not met when the fork head's latest `claude-review` status names another PR. The script then exits without writing, so a `success` stays on the retargeted head with no review of the new diff. The test `leaves a fork head whose latest status is another PR's` asserts this. The PR body and the how-to state the exception, but the ticket item allows none; only its conflicted-PR item allows \"stated as not covered\".",
+      "status": "unresolved",
+      "resolution": null
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The carried important at .github/workflows/claude-review-base-change.yml:71-76 stays unresolved, although issue #581's first item now reads \"unless the head's latest status names another PR\", which allows the behaviour it flagged. The earlier thread offered amending #581 as one way to accept the exception, but REVIEW.md §2 closes an important only by a fix on the head or the owner's cut or overrule, and no such comment is in the conversation. If the owner accepts the exception, a PR comment with the line `review-overrule: .github/workflows/claude-review-base-change.yml:71-76` clears it on the next round."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.3092469,
+  "duration_ms": 46005,
+  "num_turns": 12,
+  "tokens": {
+    "input": 10,
+    "output": 5601,
+    "cache_read": 223103,
+    "cache_creation": 39093,
+    "total": 267807
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 16,
+      "output": 6767,
+      "cache_read": 256629,
+      "cache_creation": 62897,
+      "cost_usd": 0.3092469
+    }
+  ],
+  "permission_denials": []
+}
