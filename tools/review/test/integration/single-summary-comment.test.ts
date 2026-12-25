@@ -90,8 +90,9 @@ jq -c "$2" "$dir/listed"
     },
   });
   const calls = readFileSync(join(dir, "gh.log"), "utf8").split("\n").filter(Boolean);
-  const sent = (pattern: RegExp): string[] =>
-    calls.filter((call) => pattern.test(call)).map((call) => JSON.parse(call.slice(call.indexOf("--input - ") + 10)).body);
+  const payloads = (pattern: RegExp): { body: string; commit_id?: string; path?: string }[] =>
+    calls.filter((call) => pattern.test(call)).map((call) => JSON.parse(call.slice(call.indexOf("--input - ") + 10)));
+  const sent = (pattern: RegExp): string[] => payloads(pattern).map(({ body }) => body);
   return {
     status: result.status,
     head,
@@ -100,6 +101,8 @@ jq -c "$2" "$dir/listed"
     created: sent(/--method POST repos\/owner\/repo\/issues\/1\/comments /),
     edited: sent(/--method PATCH repos\/owner\/repo\/issues\/comments\/7 /),
     reviews: sent(/--method POST repos\/owner\/repo\/pulls\/1\/reviews /),
+    reviewCommits: payloads(/--method POST repos\/owner\/repo\/pulls\/1\/reviews /).map(({ commit_id }) => commit_id),
+    inline: payloads(/--method POST repos\/owner\/repo\/pulls\/1\/comments /),
   };
 }
 
@@ -197,11 +200,11 @@ describe("the review's one summary comment", () => {
     expect(body).not.toContain("review-counted");
   });
 
-  it("counts the inline comments GitHub took one by one when it refused the batch", () => {
+  it("lists only the finding GitHub refused, and counts the comments it took", () => {
     const run = post(
       { REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks"), finding("leaks")])) },
       [],
-      "pulls/1/reviews|pulls/1/comments .*leaks",
+      "pulls/1/comments .*leaks",
     );
     const [onDiff, unanchored] = run.created[0].split("with no line in this diff to anchor to");
     expect(onDiff).toContain("1 important finding on the diff");
@@ -210,15 +213,24 @@ describe("the review's one summary comment", () => {
     expect(run.postedCount).toBe(1);
   });
 
-  it("leaves the inline comments to a review whose body ready-check counts as no round", () => {
-    const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks")])) });
-    expect(run.reviews).toEqual(["Important findings of this round, on the diff."]);
-    expect(run.created[0]).toContain("1 important finding on the diff.");
-    expect(run.calls.join("\n")).toContain('"description":"1 important finding(s)"');
+  it("posts each important as its own inline comment on the reviewed commit, with no review", () => {
+    const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks"), finding("leaks")])) });
+    expect(run.inline).toMatchObject([
+      { path: "a.ts", commit_id: run.head, body: expect.stringContaining("breaks") },
+      { path: "a.ts", commit_id: run.head, body: expect.stringContaining("leaks") },
+    ]);
+    expect(run.reviews).toEqual([]);
+    expect(run.created[0]).toContain("2 important findings on the diff.");
+    expect(run.calls.join("\n")).toContain('"description":"2 important finding(s)"');
   });
 
-  it("lists a finding whose inline comment GitHub refused both ways", () => {
-    const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks")])) }, [], "pulls/1/(reviews|comments)");
+  it("names no commit on a review when the run has no sha", () => {
+    const run = post({ REVIEW_COMMIT_SHA: "" }, [], "--method POST repos/owner/repo/issues/1/comments");
+    expect(run.reviewCommits).toEqual([undefined]);
+  });
+
+  it("lists a finding whose inline comment GitHub refused", () => {
+    const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks")])) }, [], "pulls/1/comments");
     expect(run.created[0]).toContain("with no line in this diff to anchor to");
     expect(run.created[0]).toContain("breaks");
   });
@@ -244,6 +256,8 @@ describe("the review's one summary comment", () => {
     expect(run.reviews).toHaveLength(1);
     expect(run.reviews[0].startsWith("## Claude code review\n")).toBe(true);
     expect(run.reviews[0]).toContain("No issues found.");
+    // `ready-check` reads this review's commit as the round's reviewed head.
+    expect(run.reviewCommits).toEqual([run.head]);
     expect(run.status).toBe(0);
   });
 

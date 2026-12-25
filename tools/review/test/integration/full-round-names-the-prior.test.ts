@@ -36,7 +36,7 @@ function preflight(comment: string, trigger = "comment", recorded = true, file =
   git("checkout", "-q", "--orphan", "metrics");
   git("rm", "-rqf", ".");
   mkdirSync(join(repo, "records"));
-  const record = { pr_number: 1, commit_sha: prior, timestamp: "1", is_error: false };
+  const record = { pr_number: 1, commit_sha: prior, timestamp: "1", is_error: false, base_ref: "main" };
   writeFileSync(join(repo, "records", "1.json"), JSON.stringify(record, null, 2));
   git("add", "records");
   git("commit", "-q", "-m", "records");

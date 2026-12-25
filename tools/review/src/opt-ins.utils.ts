@@ -42,6 +42,15 @@ export function dislikeLogins(profile: string): string[] {
 }
 
 /**
+ * Whether `REVIEW_HOLD_READY_PUSHES` holds a push to a ready PR for a comment:
+ * only `true` does, and null when the value cannot be read.
+ */
+export function holdReadyPushes(profile: string): boolean | null {
+  const value = setting(profile, "REVIEW_HOLD_READY_PUSHES");
+  return value === null ? null : value === "true";
+}
+
+/**
  * The changed lines of a PR under `REVIEW_SMALL_PR_LINES`, lockfiles aside, or
  * null when it gets its review: the key unset or 0, the PR not under it, or a
  * change a line count cannot size (a never-small path

@@ -33,11 +33,6 @@ const TEMPLATE: &str = "AlexisBalayre/claude-code-config";
 /// Three kinds of tree hold these tests:
 /// - a tree with no `plugins/guards/PIN`, such as one that holds the plugins only under
 ///   `vendor/claude-code-config/`, has no plugin to check, so both tests skip;
-/// - a copy made by the README Quickstart's `cp -R` takes `.claude/`, `docs/`, `tools/`,
-///   `plugins/guards` and `plugins/lead-board` (the hooks crate's build script needs the first
-///   plugin's worker templates, and the lead finds its board in the second), but not `.git`: it
-///   has no release tags, and its `origin` is its owner's repository, or none. The pinned-commands
-///   test skips there on the missing tag, and the settings test skips on a foreign `origin`;
 /// - a "Use this template" copy holds the plugin but is no longer the template: its owner edits
 ///   the settings and it has no release tags, so both tests skip there too, which the
 ///   `origin` remote tells;
@@ -65,30 +60,7 @@ fn origin_is_the_template_or_absent() -> bool {
         || url.ends_with(&format!("github.com:{TEMPLATE}"))
 }
 
-/// The build script panics without `plugins/guards/worker`, and the lead starts with no board
-/// without `plugins/lead-board`: the Quickstart's copy must take both, or its tree does not build.
-#[test]
-fn the_quickstart_copies_the_plugins_the_crate_needs() {
-    let Ok(readme) = std::fs::read_to_string(root().join("README.md")) else {
-        return;
-    };
-    let Some(copy) = readme.lines().find(|line| line.contains("cp -R plugins/")) else {
-        // A project's own README has no Quickstart to lose; the template's, by its title, does.
-        assert!(
-            !readme.starts_with("# claude-code-config\n"),
-            "the README Quickstart has no `cp -R plugins/...` line"
-        );
-        return;
-    };
-    for plugin in ["guards", "lead-board"] {
-        assert!(
-            copy.contains(&format!("plugins/{plugin} ")),
-            "the README Quickstart's copy does not take plugins/{plugin}: {copy}"
-        );
-    }
-}
-
-/// Whether this tree is the template itself. A copy by the Quickstart takes no `.claude-plugin/`.
+/// Whether this tree is the template itself. A partial copy may take no `.claude-plugin/`.
 fn is_the_template() -> bool {
     !is_a_copy() && root().join(".claude-plugin").is_dir() && origin_is_the_template_or_absent()
 }
@@ -262,4 +234,8 @@ fn the_plugin_names_only_commands_the_pinned_release_ships() {
             "{tag} ships no {name} command"
         );
     }
+    assert!(
+        main.contains("\"init\" =>"),
+        "{tag} ships no init command, which guards:setup-project runs"
+    );
 }

@@ -76,7 +76,7 @@ echo '{}'
     git("update-ref", "refs/remotes/origin/ci/review-metrics", "HEAD");
   }
   const { GITHUB_STEP_SUMMARY: _summary, ...inherited } = process.env;
-  spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src", script)], {
+  const run = spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src", script)], {
     cwd: PACKAGE_DIR,
     encoding: "utf8",
     env: {
@@ -102,6 +102,7 @@ echo '{}'
     }
   };
   return {
+    stdout: run.stdout,
     output: read("output.txt"),
     record: read("review-metrics.json"),
     ghCalls: read("gh.log"),
@@ -140,9 +141,14 @@ describe("the reaction the poster hands to the comment", () => {
 });
 
 describe("a partial pass's commit status", () => {
-  const partialPass = (structuredOutput: string, statuses: object[] | null) =>
-    runScript("post-review.script.ts", { REVIEW_VERDICT_FILE: verdictFile(structuredOutput), REVIEW_PARTIAL: "true" }, [], [], statuses)
-      .ghCalls;
+  const partialRun = (structuredOutput: string, statuses: object[] | null) =>
+    runScript("post-review.script.ts", { REVIEW_VERDICT_FILE: verdictFile(structuredOutput), REVIEW_PARTIAL: "true" }, [], [], statuses);
+  const partialPass = (structuredOutput: string, statuses: object[] | null) => partialRun(structuredOutput, statuses).ghCalls;
+
+  it("reads a status with no link without a warning", () => {
+    const { stdout } = partialRun(verdict(), [{ context: "claude-review", state: "pending", target_url: null }]);
+    expect(stdout).not.toContain("could not read the claude-review commit status");
+  });
 
   it.each([
     ["reaches a verdict", verdict()],
@@ -154,6 +160,16 @@ describe("a partial pass's commit status", () => {
 
   it.each(["success", "failure", "pending"])("leaves a %s status the head already has", (state) => {
     expect(partialPass(verdict(), [{ context: "claude-review", state }])).not.toContain('"context":"claude-review"');
+  });
+
+  const postedFor = (pr: number) => [{ context: "claude-review", state: "success", target_url: `u?pr=${pr}` }];
+
+  it("is pending on a head whose status was posted for another PR", () => {
+    expect(partialPass(verdict(), postedFor(11))).toContain('"state":"pending","context":"claude-review"');
+  });
+
+  it("leaves a status posted for this PR", () => {
+    expect(partialPass(verdict(), postedFor(1))).not.toContain('"context":"claude-review"');
   });
 
   it("writes none when the head's statuses cannot be read", () => {

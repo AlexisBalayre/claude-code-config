@@ -1,6 +1,6 @@
 # The `.claude/` directory and the plugins
 
-`.claude/` holds the project's settings, profile and rules, which a plugin cannot carry; the skills, agents and hooks come from the [plugins](#6-plugins) ([ADR 0005](../adr/0005-claude-holds-what-a-plugin-cannot-carry.md)). Run `/core:adapt-to-project` once after copying the template in and installing them; it fills every `TODO(adapt)` slot and prunes what the project can't use. All of it extends Claude's agentic loop: the cycle of reasoning, tool use, and iteration that powers every session.
+`.claude/` holds the project's settings, profile and rules, which a plugin cannot carry; the skills, agents and hooks come from the [plugins](#6-plugins) ([ADR 0005](../adr/0005-claude-holds-what-a-plugin-cannot-carry.md)). Run `/guards:setup-project` after installing them; it creates these files and fills them from the code. All of it extends Claude's agentic loop: the cycle of reasoning, tool use, and iteration that powers every session.
 
 ## How It All Fits Together
 
@@ -78,7 +78,7 @@ This repository tracks five files there, each for a reason:
 | `rules/core-conventions.md` | Claude Code loads a path-scoped rule from a project or a user, never from a plugin |
 | `rules/testing-conventions.md` | the same, for the testing doc |
 
-A project may add its own: skills, agents, `worker/` templates, `spot-checks.tsv`, and a `review-manifest.md` of rules every CI reviewer applies, which the review reads from the default branch and `/core:adapt-to-project` writes. `bin/`, `settings.local.json` and `template.lock` are written by a tool or by you, and no plugin ships them.
+A project may add its own: skills, agents, `worker/` templates, `spot-checks.tsv`, and a `review-manifest.md` of rules every CI reviewer applies, which the review reads from the default branch and `/guards:setup-project` writes. `bin/`, `settings.local.json` and `template.lock` are written by a tool or by you, and no plugin ships them.
 
 ---
 
@@ -216,7 +216,7 @@ A change under `plugins/<name>/`, or to a file a plugin links to, raises `versio
 ### 7. `settings.json`: Permissions & Plugins
 
 Shared project configuration. Contains:
-- **`permissions.allow`**: pre-approved tool patterns (the worktree, verify and gate-lock commands, git, MCP tools; `/core:adapt-to-project` adds the project's commands)
+- **`permissions.allow`**: pre-approved tool patterns (the worktree, verify and gate-lock commands, git, MCP tools; `/guards:setup-project` adds the project's commands)
 - **`permissions.deny`**: explicitly blocked operations (force push, hard reset, rm -rf, reading secrets, editing settings and shell rc files outside the project)
 - **`permissions.ask`**: operations that need the user each time (merge, rebase, branch deletion, git flags that run a command or write a file)
 - **`extraKnownMarketplaces`** and **`enabledPlugins`**: this template's marketplace and Matt Pocock's, pinned to a tag, and the plugins a session loads. No `hooks` key: the `guards` plugin wires them
@@ -239,7 +239,7 @@ A rule matches the command's text and `*` matches any text, so these rules back 
 - `git -C * worktree remove*--force*` is denied.
 - `git -C * worktree remove* -f*` is denied.
 
-**`settings.local.json`** (gitignored) extends this with personal preferences: additional MCP servers, machine-specific permissions, etc. Copy [`settings.local.json.example`](../../plugins/core/skills/adapt-to-project/settings.local.json.example) to `.claude/settings.local.json` to start; it is merged on top of `settings.json`, never replacing it. The example asks before an issue tracker's MCP write tools, matched by verb (`save_*`, `update_*`, `delete_*`, `create_*`).
+**`settings.local.json`** (gitignored) extends this with personal preferences: additional MCP servers, machine-specific permissions, etc. Copy [`settings.local.json.example`](../../plugins/guards/skills/setup-project/settings.local.json.example) to `.claude/settings.local.json` to start; it is merged on top of `settings.json`, never replacing it. The example asks before an issue tracker's MCP write tools, matched by verb (`save_*`, `update_*`, `delete_*`, `create_*`).
 
 ---
 

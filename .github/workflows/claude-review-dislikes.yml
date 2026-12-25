@@ -1,0 +1,74 @@
+# The 👎 given on a finding of a closed pull request, weekly: GitHub sends no event for a reaction,
+# and a 👎 no later review round matches would be recorded nowhere. Off unless REVIEW_DISLIKE_LOGINS is set in
+# the default branch's .claude/project.env. No model runs.
+#
+# Setup: the CI review's ci/review-metrics branch (docs/how-to/use-the-ci-review.md).
+name: Claude review dislikes
+
+on:
+  schedule:
+    - cron: "30 6 * * 1"
+  workflow_dispatch:
+  workflow_call:
+
+permissions: {}
+
+concurrency:
+  group: claude-review-dislikes
+  cancel-in-progress: false
+
+jobs:
+  record:
+    # The tooling runs from the ref, with a write token: the default branch's only.
+    if: github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      REVIEW_TOOLING: ${{ github.workspace }}/../review-tooling
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Stage the review tooling
+        env:
+          # Not github.event.repository: a scheduled run's payload carries none.
+          DEFAULT_BRANCH: ${{ github.ref_name }}
+          TEMPLATE_REPOSITORY: ${{ job.workflow_repository }}
+          TEMPLATE_SHA: ${{ job.workflow_sha }}
+        run: |
+          from=. ref="refs/remotes/origin/$DEFAULT_BRANCH"
+          if [ -n "$TEMPLATE_REPOSITORY" ] && [ "$TEMPLATE_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+            from="$RUNNER_TEMP/template" ref="$TEMPLATE_SHA"
+            git init -q "$from"
+            git -C "$from" fetch -q --depth=1 "$GITHUB_SERVER_URL/$TEMPLATE_REPOSITORY" "$TEMPLATE_SHA"
+          fi
+          mkdir -p "$REVIEW_TOOLING"
+          git -C "$from" archive "$ref:tools/review" | tar -x -C "$REVIEW_TOOLING"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ../review-tooling/package.json
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install review tooling
+        run: |
+          pnpm install --dir "$REVIEW_TOOLING" --frozen-lockfile
+          chmod -R a-w "$REVIEW_TOOLING"
+
+      - name: Record the 👎 on closed pull requests
+        working-directory: ${{ env.REVIEW_TOOLING }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node node_modules/tsx/dist/cli.mjs src/record-dislikes.script.ts

@@ -9,7 +9,7 @@
  * Right-side line numbers a comment may anchor to, read from `--unified=0` hunk
  * headers. Deliberately a subset of what GitHub accepts, whose diff view also
  * carries three context lines either side: every line here is certainly in the
- * PR's diff, which is what keeps the batch post from 422ing on a bad position.
+ * PR's diff, which is what keeps a comment's post from 422ing on a bad position.
  * A pure-deletion hunk (`+n,0`) contributes nothing, having no right side.
  */
 export function commentableLines(diff: string): number[] {

@@ -9,10 +9,13 @@ const WORKFLOW = readFileSync(join(ROOT, ".github/workflows/claude-code-review.y
 // A project that copies this package does not copy the how-to.
 const HOW_TO = join(ROOT, "docs/how-to/use-the-ci-review.md");
 const SECRETS = [...new Set([...WORKFLOW.matchAll(/secrets\.([A-Z_]+)/g)].map(([, name]) => name!))].sort();
+// Optional in a project that copies this package: empty without it, and its tests are skipped.
+const DISLIKES_PATH = join(ROOT, ".github/workflows/claude-review-dislikes.yml");
+const DISLIKES = existsSync(DISLIKES_PATH) ? readFileSync(DISLIKES_PATH, "utf8") : "";
 
 /** Every step of that name, as its whole text in the workflow. */
-function steps(name: string): string[] {
-  return WORKFLOW.split(/\n(?= {6}(?:#|- ))|\n(?= {2}\S)/).filter((block) => block.startsWith(`      - name: ${name}\n`));
+function steps(name: string, workflow = WORKFLOW): string[] {
+  return workflow.split(/\n(?= {6}(?:#|- ))|\n(?= {2}\S)/).filter((block) => block.startsWith(`      - name: ${name}\n`));
 }
 
 /** The script of a step's `run: |` block, as the runner would get it. */
@@ -49,10 +52,16 @@ const files = (from: string) => ({
 });
 
 /**
- * Runs the two staging steps in a checkout, as a job of `repo` would. The checkout's default
- * branch holds `checkoutFiles`, its base branch `release` and its HEAD (the PR) each their own.
+ * Runs the workflow's staging steps in a checkout, as a job of `repo` would. The checkout's
+ * default branch holds `checkoutFiles`, its base branch `release` and its HEAD (the PR) each
+ * their own.
  */
-function stage(repo: string, checkoutFiles: Record<string, string>, workflowRepository = "template/repo") {
+function stage(
+  repo: string,
+  checkoutFiles: Record<string, string>,
+  workflowRepository = "template/repo",
+  workflow = WORKFLOW,
+) {
   const scratch = mkdtempSync(join(tmpdir(), "stage-"));
   const server = join(scratch, "server");
   const sha = repository(join(server, "template/repo"), files("pinned"));
@@ -79,15 +88,15 @@ function stage(repo: string, checkoutFiles: Record<string, string>, workflowRepo
     RUNNER_TEMP: runnerTemp,
     REVIEW_TOOLING: join(scratch, "review-tooling"),
   };
-  const [tooling] = steps("Stage the review tooling");
-  const [plugin] = steps("Set the review plugin aside");
-  for (const step of [tooling, plugin]) {
+  const [tooling] = steps("Stage the review tooling", workflow);
+  const [plugin] = steps("Set the review plugin aside", workflow);
+  for (const step of plugin ? [tooling, plugin] : [tooling]) {
     const run = spawnSync("bash", ["-e", "-c", script(step!)], { cwd: checkout, env, encoding: "utf8" });
     expect(run.status, run.stderr).toBe(0);
   }
   return {
     tooling: readFileSync(join(env.REVIEW_TOOLING, "package.json"), "utf8"),
-    plugin: readFileSync(join(runnerTemp, "plugins/review/plugin.json"), "utf8"),
+    plugin: plugin ? readFileSync(join(runnerTemp, "plugins/review/plugin.json"), "utf8") : null,
     fetched: existsSync(join(runnerTemp, "template")),
   };
 }
@@ -153,5 +162,35 @@ describe("the review workflow called from another repository", () => {
     for (const secret of SECRETS) {
       expect(example).toContain(`${secret}: \${{ secrets.${secret} }}`);
     }
+  });
+});
+
+describe.skipIf(!DISLIKES)("the 👎 workflow", () => {
+  it("stages the pinned tooling for a caller, and this repository's default branch otherwise", () => {
+    expect(stage("caller/repo", files("caller"), "template/repo", DISLIKES)).toMatchObject({
+      tooling: "pinned",
+      fetched: true,
+    });
+    expect(stage("template/repo", files("own"), "template/repo", DISLIKES)).toMatchObject({
+      tooling: "own",
+      fetched: false,
+    });
+  });
+
+  it("names the called workflow and the ref to the staging step", () => {
+    const [step] = steps("Stage the review tooling", DISLIKES);
+    expect(step).toContain("DEFAULT_BRANCH: ${{ github.ref_name }}");
+    expect(step).toContain("TEMPLATE_REPOSITORY: ${{ job.workflow_repository }}");
+    expect(step).toContain("TEMPLATE_SHA: ${{ job.workflow_sha }}");
+  });
+
+  it.skipIf(!existsSync(HOW_TO))("gets every permission it uses from the how-to's caller", () => {
+    const [, example = ""] = [...readFileSync(HOW_TO, "utf8").matchAll(/```yaml\n([\s\S]*?)```/g)]
+      .map(([, block]) => block!)
+      .filter((block) => block.includes("uses: AlexisBalayre/"));
+    expect(example).toContain("/.github/workflows/claude-review-dislikes.yml@<");
+    const permissions = (text: string) =>
+      [...text.matchAll(/^ {6}([a-z-]+): (read|write)$/gm)].map(([, scope, level]) => `${scope}: ${level}`);
+    expect(permissions(example)).toEqual(permissions(DISLIKES));
   });
 });

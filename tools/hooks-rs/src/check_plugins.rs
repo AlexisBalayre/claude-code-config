@@ -17,12 +17,11 @@ const MARKETPLACE: &str = ".claude-plugin/marketplace.json";
 const SHIPPED: &str = ".claude-plugin/shipped.txt";
 
 /// Skills private to one organization: refused even when the shipped list names them.
-const NEVER: [&str; 8] = [
+const NEVER: [&str; 7] = [
     "backfill-issues",
     "daily-note",
     "fix-sonar",
     "fix-wiz",
-    "obsidian-vault",
     "to-epic",
     "to-issues",
     "wiz",

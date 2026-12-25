@@ -57,7 +57,7 @@ function preflight(reviewed: string): string {
   git(gate, "checkout", "-q", "--orphan", "metrics");
   git(gate, "rm", "-rfq", ".");
   mkdirSync(join(gate, "records"));
-  const record = { pr_number: 1, commit_sha: reviewed, timestamp: "2026-01-01T00:00:00Z" };
+  const record = { pr_number: 1, commit_sha: reviewed, timestamp: "2026-01-01T00:00:00Z", base_ref: "main" };
   writeFileSync(join(gate, "records/1.json"), JSON.stringify(record, null, 2));
   git(gate, "add", "records");
   git(gate, "commit", "-qm", "record");

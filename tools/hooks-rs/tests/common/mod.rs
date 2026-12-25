@@ -591,7 +591,11 @@ pub fn head_state(state: &str, description: &str, resolved: &[bool]) -> serde_js
         .collect();
     serde_json::json!({"data": {"repository": {
         "pullRequest": {"reviewThreads": {"totalCount": threads.len(), "nodes": threads}},
-        "object": {"status": {"context": {"state": state, "description": description}}},
+        "object": {"status": {"context": {
+            "state": state,
+            "description": description,
+            "targetUrl": "https://github.com/o/r/actions/runs/1?pr=1",
+        }}},
     }}})
 }
 
@@ -748,7 +752,8 @@ impl LeadRepo {
         LeadRepo { tmp, repo, head }
     }
 
-    /// Serve `prs` as the open pull requests, each with `state` as its head state.
+    /// Serve `prs` as the open pull requests, each with `state` as its head state,
+    /// the link of `head_state`'s status naming the PR served.
     pub fn serve(&self, prs: &[serde_json::Value], state: &serde_json::Value) {
         let fixtures = self.tmp.path().join("gh");
         write(
@@ -756,9 +761,12 @@ impl LeadRepo {
             &serde_json::json!(prs).to_string(),
         );
         for pr in prs {
+            let own = state
+                .to_string()
+                .replace("?pr=1\"", &format!("?pr={}\"", pr["number"]));
             write(
                 &fixtures.join(format!("graphql-{}.json", pr["number"])),
-                &state.to_string(),
+                &own,
             );
             write(
                 &fixtures.join(format!("pr-view-{}.json", pr["number"])),

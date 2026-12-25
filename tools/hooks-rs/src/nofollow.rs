@@ -235,6 +235,16 @@ impl Dir {
         self.open(name, flags)?.write_all(text.as_bytes())
     }
 
+    /// A new file at `name` that only its owner can read; it fails when anything is there.
+    pub fn create_private(&self, name: &str) -> io::Result<File> {
+        let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC;
+        let mode = 0o600 as libc::c_uint;
+        match unsafe { libc::openat(self.fd(), c(name).as_ptr(), flags, mode) } {
+            fd if fd < 0 => Err(io::Error::last_os_error()),
+            fd => Ok(unsafe { File::from_raw_fd(fd) }),
+        }
+    }
+
     /// Set the modification time of the file at `name` to now, making an empty one if none is.
     pub fn touch(&self, name: &str) -> Result<(), String> {
         let file = match self.open(name, libc::O_WRONLY | libc::O_CREAT) {
@@ -287,7 +297,7 @@ impl Dir {
 mod tests {
     use super::Dir;
     use std::fs;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{symlink, PermissionsExt};
     use std::path::{Path, PathBuf};
 
     fn scratch(test: &str) -> PathBuf {
@@ -308,6 +318,20 @@ mod tests {
         assert!(open(&dir).create("pid", "7\n").is_err());
         let target = fs::read_to_string(dir.join("target"));
         assert_eq!(target.ok().as_deref(), Some("kept\n"));
+        fs::remove_dir_all(&dir).expect("remove the directory");
+    }
+
+    #[test]
+    fn creates_a_private_file_only_where_nothing_is() {
+        let dir = scratch("private");
+        assert!(open(&dir).create_private("new").is_ok());
+        let mode = fs::metadata(dir.join("new")).map(|found| found.permissions().mode());
+        assert_eq!(mode.ok().map(|mode| mode & 0o777), Some(0o600));
+        symlink(dir.join("absent"), dir.join("link")).expect("plant the link");
+        for name in ["new", "link"] {
+            assert!(open(&dir).create_private(name).is_err(), "{name}");
+        }
+        assert!(!dir.join("absent").exists());
         fs::remove_dir_all(&dir).expect("remove the directory");
     }
 

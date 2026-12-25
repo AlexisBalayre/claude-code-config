@@ -370,7 +370,6 @@ fn fails_a_head_with_only_not_reviewed_passes() {
 /// A PR the review left as small, unreviewed, with the default branch's profile serving `profile`.
 fn small_pr(test: &str, description: &str, profile: Option<&str>) -> ReadyCheck {
     let mut fixture = ReadyCheck::new(test).with_status("PENDING", description);
-    *link(&mut fixture) = json!("https://github.com/o/r/actions/runs/1?pr=1");
     fixture.pr["reviews"] = json!([]);
     fixture.pr["mergeStateStatus"] = json!("UNSTABLE");
     fixture = fixture.with_checks(json!([
@@ -405,6 +404,29 @@ fn passes_no_small_status_posted_for_another_pr() {
         *link(&mut fixture) = target.clone();
         let rows = fixture.rows("claude-review");
         assert!(rows[0].starts_with("FAIL "), "{target}: {rows:?}");
+    }
+}
+
+#[test]
+fn passes_no_success_posted_for_another_pr() {
+    for (case, target) in [
+        json!(null),
+        json!("https://github.com/o/r/actions/runs/1"),
+        json!("https://github.com/o/r/actions/runs/1?pr=11"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let test = format!("rc-success-link-{case}");
+        let mut fixture = ReadyCheck::new(&test).with_status("SUCCESS", "no blocking issues");
+        *link(&mut fixture) = target.clone();
+        let out = fixture.check();
+        for row in [
+            "FAIL claude-review: SUCCESS (no blocking issues); not posted for this PR",
+            "FAIL importants: no verdict on the head: not posted for this PR",
+        ] {
+            assert!(out.stdout.contains(row), "{target}: {}", out.stdout);
+        }
     }
 }
 
@@ -710,7 +732,6 @@ fn strips_line_separators_and_bidi_marks_from_a_title() {
     );
 }
 
-/// The summary comment the poster edits each round, as `HEAD_STATE` lists it.
 #[test]
 fn reads_a_round_that_left_only_its_summary_comment() {
     for end in ["comments", "opening"] {

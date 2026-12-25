@@ -1,5 +1,5 @@
 import { ownMinors, type PriorRecord } from "./preflight.utils";
-import { successVerdict, verdictLink } from "./rebase-only.utils";
+import { type HeadReview, namesAnotherPr, successVerdict, verdictLink } from "./rebase-only.utils";
 
 /** The most lines one nit may span for its round to be a base for a kept verdict. */
 const MAX_MINOR_LINES = 20;
@@ -11,6 +11,13 @@ export interface MinorRange {
   to: number;
 }
 
+const KEPT_FROM = /^Verdict kept from ([0-9a-f]{7,40}); /;
+
+/** The head a verdict posted on `sha` was reviewed on: an earlier one when it was itself kept. */
+export function reviewedHead(sha: string, verdict: string): string {
+  return KEPT_FROM.exec(verdict)?.[1] ?? sha;
+}
+
 /**
  * The status description a kept verdict carries: the reviewed head it came
  * from in full, which `ready-check` and `board` match against the newest round
@@ -20,10 +27,9 @@ export interface MinorRange {
  * characters of it would be shared by a commit an author can grind.
  */
 export function keptDescription(before: string, verdict: string): string {
-  const kept = /^Verdict kept from ([0-9a-f]{7,40}); /.exec(verdict);
   const cut = verdict.lastIndexOf("; ");
   const count = cut < 0 ? verdict : verdict.slice(cut + 2);
-  return `Verdict kept from ${kept?.[1] ?? before}; ${count}`;
+  return `Verdict kept from ${reviewedHead(before, verdict)}; ${count}`;
 }
 
 /**
@@ -84,31 +90,15 @@ export function onlyMinorLines(diff: string, minors: MinorRange[]): boolean {
   return true;
 }
 
-/** A head's `claude-review` status. */
-export interface HeadReview {
-  state: string;
-  description: string;
-}
-
-/**
- * Reads the `<state>\t<description>` line the status query prints. The caller's
- * trim drops the tab of an empty description, so a line with no tab is a state
- * alone; an empty line is no status.
- */
-export function parseHeadReview(line: string): HeadReview | null {
-  if (line === "") return null;
-  const tab = line.indexOf("\t");
-  return tab < 0 ? { state: line, description: "" } : { state: line.slice(0, tab), description: line.slice(tab + 1) };
-}
-
 /**
  * True when the head's `claude-review` status is already a verdict of its own
  * (anything but unset or `pending`, which is only a wait): a carry never
  * overwrites it. A success that already reads `carried`, the description this
- * carry would post, is no verdict of its own, so a re-run re-carries for free.
+ * carry would post, is no verdict of its own, so a re-run re-carries for free,
+ * and neither is a status posted for another PR than `pr`.
  */
-export function hasOwnVerdict(review: HeadReview | null, carried: string): boolean {
-  if (review === null || review.state === "pending") return false;
+export function hasOwnVerdict(review: HeadReview | null, carried: string, pr: string): boolean {
+  if (review === null || review.state === "pending" || namesAnotherPr(review.link, pr)) return false;
   return !(review.state === "success" && review.description === carried);
 }
 
@@ -116,8 +106,9 @@ export function hasOwnVerdict(review: HeadReview | null, carried: string): boole
  * Copies `before`'s `success` verdict to `head` and returns true, or returns
  * false having posted nothing: the event must be this push (`before` a full sha
  * other than `head`, `after` the head), `head` must have no verdict of its own,
- * `before` must hold a `success` verdict posted for `pr`, and `samePush` must
- * clear the push.
+ * `before` must hold a `success` verdict posted for `pr`, the head it was
+ * reviewed on must be `reviewedOnBase`, and `samePush` must clear the push. A
+ * base that `movedBase` reports after the write turns the head back to `pending`.
  * Any failure along the way answers false, so the PR reviews as usual.
  */
 export function keepVerdict(args: {
@@ -131,31 +122,37 @@ export function keepVerdict(args: {
   headReview: (sha: string) => HeadReview | null;
   fetchBefore: (before: string) => boolean;
   samePush: (before: string) => boolean;
+  reviewedOnBase: (sha: string) => boolean;
+  movedBase: () => string | null;
 }): boolean {
   const { head, before, after, repository, runId, pr, gh, headReview, fetchBefore, samePush } = args;
-  if (!/^[0-9a-f]{40}$/.test(before) || before === head || after !== head) return false;
-  try {
-    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status?per_page=100`)), pr);
-    if (verdict === null) return false;
-    const carried = keptDescription(before, verdict);
-    // A re-sent run replays its old event: never post over a head that already has a verdict of its own.
-    if (hasOwnVerdict(headReview(head), carried)) return false;
-    if (!fetchBefore(before)) return false;
-    if (!samePush(before)) return false;
+  const post = (state: "success" | "pending", description: string) =>
     gh(
       "api",
       "--method",
       "POST",
       `repos/${repository}/statuses/${head}`,
       "-f",
-      "state=success",
+      `state=${state}`,
       "-f",
       "context=claude-review",
       "-f",
-      `description=${carried}`,
+      `description=${description}`,
       "-f",
       `target_url=${verdictLink(repository, runId, pr)}`,
     );
+  if (!/^[0-9a-f]{40}$/.test(before) || before === head || after !== head) return false;
+  try {
+    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status?per_page=100`)), pr);
+    if (verdict === null || !args.reviewedOnBase(reviewedHead(before, verdict))) return false;
+    const carried = keptDescription(before, verdict);
+    // A re-sent run replays its old event: never post over a head that already has a verdict of its own.
+    if (hasOwnVerdict(headReview(head), carried, pr)) return false;
+    if (!fetchBefore(before)) return false;
+    if (!samePush(before)) return false;
+    post("success", carried);
+    const moved = args.movedBase();
+    if (moved !== null) post("pending", moved);
     return true;
   } catch {
     return false;

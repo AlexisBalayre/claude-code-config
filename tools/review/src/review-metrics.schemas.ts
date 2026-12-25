@@ -45,6 +45,8 @@ const processComponentSchema = z.enum([
 
 const reviewModeSchema = z.enum(["full", "incremental"]);
 
+const impactSchema = z.enum(["low", "medium", "high"]);
+
 const priorImportantSchema = z.object({
   file: z.string().nullable().describe("Repo-relative file path from the prior record."),
   line: z.string().nullable().describe("Line number or range from the prior record."),
@@ -147,6 +149,17 @@ export const reviewSummarySchema = z.object({
   process_issues: z
     .array(processIssueSchema)
     .describe("Problems in the review process itself, not the code. Empty when it ran clean."),
+  confidence_score: z
+    .number()
+    .nullish()
+    .describe(
+      "1 to 5, how safe the whole PR is to merge as it stands: 5 safe, 3 merge after the important findings are fixed or, with none, review the risk first, 1 do not merge. Null when no reviewer was spawned.",
+    ),
+  impact: impactSchema
+    .nullish()
+    .describe(
+      "How much of the product a regression in the whole PR would reach: low for docs, tests, tooling and one screen, medium for one feature or service path, high for auth, billing, data, a shared library or every user. Null when no reviewer was spawned.",
+    ),
 });
 
 const tokensSchema = z.object({
@@ -179,6 +192,7 @@ export const metricsRecordSchema = z.object({
   run_url: z.string().nullable(),
   actor: z.string().nullable(),
   commit_sha: z.string().nullable(),
+  base_ref: z.string().nullable().describe("The base branch the round's diff was computed against; null when the poster recorded none."),
   source: z.literal("pr"),
   pr_number: z.number().int().nullable(),
   action: z.literal("review"),
@@ -205,6 +219,12 @@ export const metricsRecordSchema = z.object({
   prior_importants: z.array(priorImportantSchema).nullable(),
   findings: z.array(findingSchema).nullable(),
   refuted_findings: z.array(refutedFindingSchema).nullable(),
+  confidence_score: z
+    .number()
+    .int()
+    .nullable()
+    .describe("The score the summary comment shows, capped at 3 under a blocking finding; null when the round judged none."),
+  impact: impactSchema.nullable(),
   suppressed_findings: z
     .array(suppressedFindingSchema)
     .nullable()
@@ -222,7 +242,7 @@ export const metricsRecordSchema = z.object({
     .string()
     .nullable()
     .describe(
-      "Why the round is no verdict on the diff: the review step did not succeed, it left no structured output that matches the schema, a full review spawned no reviewer, or a spawned reviewer never returned. It also sets is_error; null when the record is a verdict.",
+      "Why the round is no verdict on the diff: the review step did not succeed, it left no structured output that matches the schema, a full review spawned no reviewer, a spawned reviewer never returned, or no read of the PR's title and body is known to have succeeded. It also sets is_error; null when the record is a verdict.",
     ),
   cost_usd: z.number().nullable(),
   duration_ms: z.number().int().nullable(),
@@ -244,15 +264,43 @@ export const metricsRecordSchema = z.object({
     ),
 });
 
+/**
+ * A listed login's 👎 on a finding of a closed PR, one per comment, as
+ * `dislikes/<comment_id>.json` on `ci/review-metrics`. Not a run record, and not under
+ * `records/`, which the preflight reads as earlier rounds.
+ */
+export const dislikeRecordSchema = z.object({
+  schema_version: z.literal(1),
+  timestamp: z.string(),
+  repository: z.string(),
+  pr_number: z.number().int(),
+  pr_state: z.enum(["CLOSED", "MERGED"]),
+  pr_closed_at: z.string().nullable(),
+  comment_id: z.number().int(),
+  comment_url: z.string(),
+  file: z.string(),
+  finding_id: z.string(),
+  // The reviewer that raised it, from the PR's run records; null when they name none or more than one.
+  area: reviewerAreaSchema.nullable(),
+  fingerprint: z.string().nullable(),
+  // The comment as posted, marker line aside, cut to 2000 characters.
+  // `text` and `file` are untrusted: the text quotes the PR, and its author chose the path.
+  text: z.string(),
+  disliked_by: z.array(z.object({ login: z.string(), at: z.string() })),
+});
+
 /** The poster's hand-off to the metrics step, written as `posted.json`. */
 export const postedRecordSchema = z.object({
   comments_posted: z.number().int(),
+  base_ref: z.string().optional(),
   // With the owner's cuts carried: the record takes it over the model's list.
   prior_importants: z.array(priorImportantSchema).optional(),
   // Only with REVIEW_DISLIKE_LOGINS set: the findings as posted, duplicates merged, so a
   // duplicate worded otherwise is not carried into the next round, and those a 👎 took out.
   findings: z.array(findingSchema).optional(),
   suppressed_findings: z.array(suppressedFindingSchema).optional(),
+  confidence_score: z.number().int().optional(),
+  impact: impactSchema.optional(),
 });
 
 export type ReviewerArea = z.infer<typeof reviewerAreaSchema>;

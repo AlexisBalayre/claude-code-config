@@ -9,7 +9,7 @@ const skill = read("plugins/review/skills/pr-ci-review/SKILL.md");
 
 describe("the orchestrator's model", () => {
   it("is Sonnet, at high effort on a deep request only", () => {
-    expect(workflow).toContain('--model "claude-sonnet-5-5"');
+    expect(workflow).toContain('--model "claude-sonnet-5-6"');
     expect(workflow).toContain("--effort ${{ needs.review-gate.outputs.depth == 'deep' && 'high' || 'medium' }}");
   });
 
@@ -28,6 +28,26 @@ describe("the orchestrator's model", () => {
     expect(workflow).toContain("format('Diff type: {0}', needs.review-gate.outputs.diff_type)");
     expect(workflow).toContain("REVIEW_DIFF_TYPE: ${{ needs.review-gate.outputs.diff_type }}");
     expect(workflow).toContain("diff_type: ${{ steps.preflight.outputs.diff_type }}");
+  });
+});
+
+describe("the pinned model ids", () => {
+  it("are the 5.6 ones, in the workflow and in the eval script", () => {
+    const script = read("tools/review/src/review-eval.script.ts");
+    // Whole lines, all of them: a suffixed, commented-out or second pin changes the list.
+    const aliases = (text: string) => text.match(/^.*ANTHROPIC_DEFAULT_\w+_MODEL.*$/gm)?.map((line) => line.trim());
+
+    expect(aliases('  "ANTHROPIC_DEFAULT_OPUS_MODEL": "x"')).toHaveLength(1);
+
+    expect(aliases(workflow)).toEqual([
+      "ANTHROPIC_DEFAULT_OPUS_MODEL: claude-opus-5-6",
+      "ANTHROPIC_DEFAULT_SONNET_MODEL: claude-sonnet-5-6",
+    ]);
+    expect(aliases(script)).toEqual([
+      'ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-6",',
+      'ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-6",',
+    ]);
+    expect(script).toMatch(/"--model",\s+"claude-sonnet-5-6",/);
   });
 });
 

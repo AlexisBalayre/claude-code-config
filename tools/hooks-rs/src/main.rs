@@ -15,8 +15,10 @@ mod frozen_paths;
 mod gate_lock;
 mod git_safety;
 mod grant;
+mod init;
 mod install_drafts;
 mod install_left;
+mod installed_plugins;
 mod lead;
 mod lead_store;
 mod memory_lint;
@@ -112,6 +114,7 @@ fn main() {
         "worktree-create" => worktree_create::run(rest),
         "worktree-remove" => worktree_remove::run(rest),
         "grant" => grant::run(rest),
+        "init" => init::run(rest),
         "lead" => lead::lead(rest),
         "workers" => lead::workers(rest),
         "memory-lint" => memory_lint::run(rest),
@@ -144,7 +147,7 @@ fn main() {
         // Exit 2 so a typo in the hook wiring blocks instead of failing open.
         _ => {
             eprintln!(
-                "claude-hooks: unknown command '{name}': this binary may be older than the checkout, so run `bash setup.sh`"
+                "claude-hooks: unknown command '{name}': this binary may be older than the checkout, so run `bash setup.sh`, or the guards plugin's `claude-hooks-setup`"
             );
             std::process::exit(2)
         }

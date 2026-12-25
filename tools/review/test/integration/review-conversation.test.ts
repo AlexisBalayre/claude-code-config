@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { GH_PR_GRAPHQL } from "../fixtures/gh-pr-graphql";
 
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
 const ROOT = resolve(PACKAGE_DIR, "../..");
@@ -34,12 +35,11 @@ const pullRequest = (over: Record<string, unknown> = {}) => ({
   },
 });
 
-/** Runs the gate's step, with `gh` answered by a stub that returns `response`, or fails on `null`. */
+/** Runs the gate's step, with `gh` answered by a stub from `response`, or failing on `null`. */
 function read(response: object | null) {
   const dir = mkdtempSync(join(tmpdir(), "review-tooling-"));
   writeFileSync(join(dir, "response.json"), JSON.stringify(response));
-  const answer = response ? `cat "${join(dir, "response.json")}"` : "exit 1";
-  writeFileSync(join(dir, "gh"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(dir, "args")}"\n${answer}\n`);
+  writeFileSync(join(dir, "gh"), GH_PR_GRAPHQL);
   chmodSync(join(dir, "gh"), 0o755);
   writeFileSync(join(dir, "output.txt"), "");
   const script = join(PACKAGE_DIR, "src/review-conversation.script.ts");
@@ -118,7 +118,57 @@ describe("the PR's conversation", () => {
     expect(args).toContain("isResolved isOutdated path line originalLine");
     expect(args).toContain("authorAssociation includesCreatedEdit createdAt body");
     expect(args).toContain("nodes { state ...said }");
+    // Each query defines what it uses: GitHub rejects one that does not.
+    expect(args.match(/fragment said on Comment/g)).toHaveLength(2);
+    expect(args).toContain("$endCursor: String");
     expect(args).toContain("-F\nnumber=7\n");
+  });
+
+  const later = (body: string, over: Record<string, unknown> = {}) =>
+    said(body, { createdAt: "2026-01-03T00:00:00Z", ...over });
+
+  it("keeps a review with text that many inline findings were posted after", () => {
+    // Each inline finding is posted on its own, which GitHub records as a review with no body.
+    const carriers = Array.from({ length: 120 }, () => later("", { state: "COMMENTED" }));
+    const findings = Array.from({ length: 60 }, () => ({
+      isResolved: false,
+      isOutdated: false,
+      path: "a.ts",
+      line: 1,
+      originalLine: 1,
+      comments: connection([later("y".repeat(1_500))]),
+    }));
+    // Longer than any thread, so the room the cap leaves over cannot hold it without its rank.
+    const first = said(`the first round ${"x".repeat(2_000)}`, { state: "COMMENTED" });
+    const last = later("the last round", { state: "COMMENTED" });
+    const run = read(
+      pullRequest({ reviews: connection([first, ...carriers, last]), reviewThreads: connection(findings) }),
+    );
+    const reviews = run.entries.filter((entry) => entry.kind === "review");
+    expect(reviews.map((review) => review.body)).toEqual([first.body, "the last round"]);
+    // Only the threads the size cap dropped: an empty review is no omission.
+    expect(run.header.omitted).toBe(62 - run.entries.length);
+  });
+
+  it("keeps the owner's entry over a review with text when the cap is reached", () => {
+    const reviews = Array.from({ length: 20 }, () => later("y".repeat(5_000), { state: "COMMENTED" }));
+    const owner = said(`the owner's word ${"z".repeat(3_900)}`, { authorAssociation: "OWNER" });
+    const run = read(pullRequest({ comments: connection([owner]), reviews: connection(reviews) }));
+    expect(run.entries[0].body).toBe(owner.body);
+  });
+
+  it("ranks an empty approval with the other entries", () => {
+    const approvals = Array.from({ length: 100 }, () => said("", { state: "APPROVED" }));
+    const newer = Array.from({ length: 20 }, () => later("y".repeat(5_000)));
+    const run = read(pullRequest({ comments: connection(newer), reviews: connection(approvals) }));
+    expect(run.entries.filter((entry) => entry.kind === "comment")).toHaveLength(15);
+  });
+
+  it("is left out, with a warning, when its reviews cannot be read", () => {
+    const run = read(pullRequest({ reviews: null }));
+    expect(run.stdout).toContain("::warning::could not read the PR's conversation");
+    expect(run.output).toBe("");
+    expect(run.file).toBe("");
   });
 
   it("keeps the entry of a deleted account", () => {

@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { type HeadReview, keepVerdict, minorOnlyPush, minorRanges, parseHeadReview } from "./kept-verdict.utils";
-import { smallPrLines } from "./opt-ins.utils";
+import { movedBaseDescription } from "./base-moved.utils";
+import { keepVerdict, minorOnlyPush, minorRanges, reviewedHead } from "./kept-verdict.utils";
+import { holdReadyPushes, smallPrLines } from "./opt-ins.utils";
 import {
-  budgetDecision,
   decideMode,
   diffType,
   generatedPathsRegex,
@@ -13,12 +13,22 @@ import {
   parseReviewRequest,
   porcelainPaths,
   positiveInt,
+  pushDecision,
+  recordedBase,
   reviewableChanges,
   skippedLine,
   workflowPath,
 } from "./preflight.utils";
 import { METRICS_REF, storedRecords } from "./prior-records.utils";
-import { isRebaseOnly, replayOnTrunk, verdictLink } from "./rebase-only.utils";
+import {
+  type HeadReview,
+  headStatus,
+  isRebaseOnly,
+  namesAnotherPr,
+  postedFor,
+  replayOnTrunk,
+  verdictLink,
+} from "./rebase-only.utils";
 
 /**
  * Deterministic review preflight. Asserts the working
@@ -81,17 +91,14 @@ function headRefOid(prNumber: string): string {
 
 // The combined status lists each context once, at its latest state.
 function headReview(sha: string): HeadReview | null {
-  const line = gh(
-    "api",
-    `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status?per_page=100`,
-    "--jq",
-    '.statuses[] | select(.context == "claude-review") | .state + "\\t" + (.description // "")',
-  );
-  return parseHeadReview(line);
+  const status = gh("api", `repos/${process.env.GITHUB_REPOSITORY}/commits/${sha}/status?per_page=100`);
+  return headStatus(JSON.parse(status || "null"));
 }
 
-function headReviewState(sha: string): string | null {
-  return headReview(sha)?.state ?? null;
+/** The head's state if it was posted for this PR: a commit two PRs share carries one status. */
+function ownHeadState(prNumber: string, sha: string): string | null {
+  const review = headReview(sha);
+  return review && postedFor(review.link, prNumber) ? review.state : null;
 }
 
 /** A `claude-review` status that leaves the head unreviewed, and says why. */
@@ -115,7 +122,7 @@ function postPending(prNumber: string, sha: string, description: string): void {
 /**
  * Leaves a PR under `REVIEW_SMALL_PR_LINES` unreviewed, with a pending status
  * that only `ready-check` accepts, and only with the key set. A head that holds
- * a verdict keeps it, and any doubt reviews.
+ * a verdict posted for this PR keeps it, and any doubt reviews.
  */
 function skipSmallPr(prNumber: string, headSha: string, mergeBase: string): boolean {
   const defaultBranch = process.env.REVIEW_DEFAULT_BRANCH;
@@ -128,7 +135,7 @@ function skipSmallPr(prNumber: string, headSha: string, mergeBase: string): bool
       numstatZ: diff("--numstat"),
     });
     if (lines === null) return false;
-    const state = headReviewState(headSha);
+    const state = ownHeadState(prNumber, headSha);
     if (state === "success" || state === "failure") return false;
     postPending(prNumber, headSha, `Not reviewed (small): ${lines} changed lines`);
     process.stdout.write(`::notice::${lines} changed lines, under REVIEW_SMALL_PR_LINES; no model review of ${headSha}\n`);
@@ -139,10 +146,58 @@ function skipSmallPr(prNumber: string, headSha: string, mergeBase: string): bool
   }
 }
 
+/**
+ * On a head this PR already reviewed, another PR's verdict may have replaced
+ * its own: mark the head pending, so that verdict does not stand for this PR.
+ */
+function dropForeignVerdict(prNumber: string, sha: string): void {
+  try {
+    const review = headReview(sha);
+    if (review === null || review.state === "pending" || !namesAnotherPr(review.link, prNumber)) return;
+    postPending(prNumber, sha, "Not reviewed: the head's status was another PR's verdict; comment @claude review");
+  } catch {
+    warn("could not replace another PR's claude-review verdict on the head");
+  }
+}
+
+/**
+ * True when the PR's newest round, or the round behind the head's verdict, was
+ * reviewed against another base than `baseRef`. That verdict of this PR then
+ * turns `pending`: the retarget's own workflow may not have run.
+ */
+function dropOldBaseVerdict(prNumber: string, sha: string, records: PriorRecord[], baseRef: string): boolean {
+  const newest = newestCleanRecord(records);
+  if (newest === null) return false;
+  let verdict: HeadReview | null = null;
+  try {
+    const review = headReview(sha);
+    if (review && review.state !== "pending" && postedFor(review.link, prNumber)) verdict = review;
+  } catch {
+    warn("could not read the head's claude-review status");
+  }
+  const behind = verdict ? recordedBase(records, reviewedHead(sha, verdict.description)) : undefined;
+  const moved = newest.base_ref !== baseRef || (behind !== undefined && behind !== baseRef);
+  if (moved && verdict) {
+    postPending(prNumber, sha, `Not reviewed on base ${baseRef.slice(0, 40)}; comment @claude review full`);
+  }
+  return moved;
+}
+
+/** `REVIEW_HOLD_READY_PUSHES` on the default branch; any doubt reviews. */
+function holdSet(): boolean {
+  const defaultBranch = process.env.REVIEW_DEFAULT_BRANCH;
+  const profile = `refs/remotes/origin/${defaultBranch}:.claude/project.env`;
+  if (!defaultBranch || !gitOk("cat-file", "-e", profile)) return false;
+  const hold = holdReadyPushes(git("show", profile));
+  if (hold === null) warn("cannot read the value of REVIEW_HOLD_READY_PUSHES; reviewing the push");
+  return hold === true;
+}
+
 function priorRecords(prNumber: string): PriorRecord[] {
   return storedRecords(prNumber, git, warn).map(({ path, record }) => ({
     path,
     commit_sha: typeof record.commit_sha === "string" ? record.commit_sha : null,
+    base_ref: typeof record.base_ref === "string" ? record.base_ref : null,
     timestamp: typeof record.timestamp === "string" ? record.timestamp : "",
     is_error: record.is_error === true,
     partial: isPartialReview(record.review_depth, record.review_areas),
@@ -156,10 +211,13 @@ function priorRecords(prNumber: string): PriorRecord[] {
  * and skip the paid round. The description names the old head and ends with its
  * count text (`keptDescription`): the state labels and ready-check parse the
  * importants count after the last `; `, and the run link marks the copy. Every
- * other case, including any failure along the way, returns false and reviews as usual.
+ * other case, including any failure along the way, returns false and reviews as
+ * usual.
  */
-function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string): boolean {
-  return carry(headSha, (before) => isRebaseOnly({ cwd: process.env.GITHUB_WORKSPACE, baseRef, before, head: headSha, mergeBase }));
+function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string, records: PriorRecord[]): boolean {
+  return carry(headSha, baseRef, records, (before) =>
+    isRebaseOnly({ cwd: process.env.GITHUB_WORKSPACE, baseRef, before, head: headSha, mergeBase }),
+  );
 }
 
 /**
@@ -168,11 +226,13 @@ function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string): 
  * own record is a base, so a kept head never chains into another kept one; a
  * merge in the range, a force-push or any doubt reviews as usual.
  */
-function carryMinorOnlyVerdict(headSha: string, records: PriorRecord[]): boolean {
-  return carry(headSha, (before) => minorOnlyPush({ before, head: headSha, records, git, gitOk }));
+function carryMinorOnlyVerdict(headSha: string, baseRef: string, records: PriorRecord[]): boolean {
+  return carry(headSha, baseRef, records, (before) => minorOnlyPush({ before, head: headSha, records, git, gitOk }));
 }
 
-function carry(headSha: string, samePush: (before: string) => boolean): boolean {
+/** Copies a verdict only when the round that reviewed it was on the PR's base, and checks the base after the write. */
+function carry(headSha: string, baseRef: string, records: PriorRecord[], samePush: (before: string) => boolean): boolean {
+  const pr = process.env.REVIEW_PR_NUMBER ?? "";
   return keepVerdict({
     head: headSha,
     before: process.env.REVIEW_BEFORE_SHA ?? "",
@@ -182,8 +242,10 @@ function carry(headSha: string, samePush: (before: string) => boolean): boolean 
     gh,
     headReview,
     fetchBefore: (before) => gitOk(...GH_CREDENTIAL, "fetch", "origin", before),
-    pr: process.env.REVIEW_PR_NUMBER ?? "",
+    pr,
     samePush,
+    reviewedOnBase: (sha) => recordedBase(records, sha) === baseRef,
+    movedBase: () => movedBaseDescription(baseRef, () => gh("pr", "view", pr, "--json", "baseRefName")),
   });
 }
 
@@ -236,12 +298,6 @@ function main(): void {
   out("merge_base", mergeBase);
   out("base_ref", baseRef);
 
-  if (trigger === "synchronize" && carryOverVerdict(headSha, baseRef, mergeBase)) {
-    process.stdout.write(`::notice::${headSha} is the previous head's patch rebased; its claude-review verdict was copied\n`);
-    out("skip", "true");
-    return;
-  }
-
   // The checkout's refs date from the start of the run; refresh so a record the
   // previous run persisted minutes ago is visible. Absence tolerated: no ref
   // means no prior record, which resolves to a full review, never a halt.
@@ -249,7 +305,18 @@ function main(): void {
   if (!fetched) warn("could not fetch ci/review-metrics; resolving mode as full");
   const records = priorRecords(prNumber);
 
-  if (trigger === "synchronize" && carryMinorOnlyVerdict(headSha, records)) {
+  const baseChanged = dropOldBaseVerdict(prNumber, headSha, records, baseRef);
+
+  // A head with a record of this PR is not carried over: its own round may sit
+  // there, hidden under another PR's status.
+  const recorded = records.some((record) => record.commit_sha === headSha);
+  if (trigger === "synchronize" && !recorded && carryOverVerdict(headSha, baseRef, mergeBase, records)) {
+    process.stdout.write(`::notice::${headSha} is the previous head's patch rebased; its claude-review verdict was copied\n`);
+    out("skip", "true");
+    return;
+  }
+
+  if (trigger === "synchronize" && carryMinorOnlyVerdict(headSha, baseRef, records)) {
     process.stdout.write(`::notice::${headSha} changes only the lines of the previous head's minors; its claude-review verdict was kept\n`);
     out("skip", "true");
     return;
@@ -277,6 +344,7 @@ function main(): void {
     headSha,
     trigger,
     forceFull: request.full,
+    baseChanged,
     isAncestor: priorSha !== null && gitOk("merge-base", "--is-ancestor", priorSha, "HEAD"),
     hasMerges,
     trunkReplay:
@@ -287,17 +355,28 @@ function main(): void {
 
   if (decision.kind === "skip-duplicate") {
     process.stdout.write(`::notice::head ${headSha} already reviewed (${decision.priorPath}); nothing new to review\n`);
+    dropForeignVerdict(prNumber, headSha);
     out("skip", "true");
     return;
   }
   // After the duplicate skip, so a ready_for_review on a head already reviewed
   // keeps its verdict instead of turning pending. A comment is a person asking
-  // on purpose, so only a push is held to the budget; `pending` keeps the
-  // required check from passing an unreviewed head.
+  // on purpose, so only a push is held, by the budget or by the opt-in;
+  // `pending` keeps the required check from passing an unreviewed head.
   const budget = positiveInt(process.env.REVIEW_MAX_ROUNDS, 5);
-  const spend = trigger === "comment" ? "review" : budgetDecision(records, budget, headReviewState(headSha));
+  const hold = trigger === "synchronize" && holdSet();
+  const spend =
+    trigger === "comment"
+      ? "review"
+      : pushDecision(records, budget, baseChanged ? null : ownHeadState(prNumber, headSha), hold);
   if (spend === "keep") {
     process.stdout.write(`::notice::head ${headSha} already carries a review verdict; keeping it\n`);
+    out("skip", "true");
+    return;
+  }
+  if (spend === "held") {
+    postPending(prNumber, headSha, "Not reviewed: held after a push; comment @claude review to run it");
+    process.stdout.write(`::notice::REVIEW_HOLD_READY_PUSHES holds ${headSha}; no model review until @claude review\n`);
     out("skip", "true");
     return;
   }

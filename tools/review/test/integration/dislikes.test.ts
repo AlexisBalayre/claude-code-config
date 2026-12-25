@@ -89,7 +89,14 @@ function post({
   const reactors = Object.fromEntries(
     disliked.map(({ by = ["octo"], editor }, index) => [
       `node${index}`,
-      { editor: editor ? { login: editor } : null, reactions: { nodes: by.map((login) => ({ user: { login } })) } },
+      {
+        editor: editor ? { login: editor } : null,
+        body: "",
+        path: "a.ts",
+        url: "",
+        pullRequest: { state: "OPEN", closedAt: null },
+        reactions: { nodes: by.map((login) => ({ createdAt: "2026-01-01T00:00:00Z", user: { login } })) },
+      },
     ]),
   );
   writeFileSync(join(dir, "profile"), `${profile}\n`);
@@ -176,9 +183,7 @@ esac
     head,
     calls,
     summary,
-    inline: sent(/--method POST repos\/owner\/repo\/pulls\/1\/reviews /).flatMap((review) =>
-      review.comments.map((comment: { body: string }) => comment.body),
-    ) as string[],
+    inline: sent(/--method POST repos\/owner\/repo\/pulls\/1\/comments /).map(({ body }) => body) as string[],
     verdict: sent(/--method POST repos\/owner\/repo\/statuses\//)[0].description as string,
     posted: JSON.parse(readFileSync(join(dir, "posted.json"), "utf8")),
     /** The run record the metrics step builds from this round's hand-off. */
