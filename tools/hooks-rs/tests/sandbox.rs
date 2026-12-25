@@ -308,6 +308,25 @@ fn install_and_lint_run_contained_too() {
     }
 }
 
+/// The install and the lint run before verify takes the lock, so none is held inside.
+#[test]
+fn a_lint_that_takes_the_gate_lock_runs() {
+    if nested() {
+        return;
+    }
+    let env = "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"./hooks gate-lock true && : >out.log\"\n";
+    let fixture = Fixture::new("locked-lint", env);
+    write(&fixture.path("r/.gitignore"), "out.log\nhooks\n");
+    write(&fixture.path("r/a.ts"), "let a\n");
+    fixture.commit();
+    // The binary of this build, which the sandbox's closed home folders do not hold.
+    fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), fixture.path("r/hooks")).expect("copy the hooks");
+
+    let out = fixture.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(fixture.path("r/out.log").exists(), "the lint did not run");
+}
+
 #[test]
 fn stops_where_the_tool_contains_nothing() {
     if inside_verify() {
@@ -662,9 +681,14 @@ fn stops_when_the_last_step_deleted_a_linked_secret() {
     if nested() {
         return;
     }
-    // A red lint ends the run before any later step looks.
+    // A red lint ends the run before any later step looks, and with no locked step the stamp is
+    // the only look after a green one.
     for (name, env) in [
         ("moved", "TEST_CMD=\"rm .env\"\n"),
+        (
+            "moved-lint",
+            "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"rm .env; true\"\n",
+        ),
         (
             "moved-red",
             "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"rm .env; false\"\n",
@@ -826,7 +850,7 @@ fn hands_the_gates_the_callers_path() {
     assert_eq!(out.code, 0, "{}", out.text());
 }
 
-/// In verify's sandbox the git directory is read-only, and the lock is verify's already.
+/// In verify's sandbox the git directory is read-only, so no lock can be taken.
 #[test]
 fn a_nested_gate_lock_runs_its_command() {
     let fixture = Fixture::new("nested-lock", "");
@@ -844,15 +868,17 @@ fn a_nested_gate_lock_runs_its_command() {
     };
     let inside = [("VERIFY_SANDBOXED", "bwrap"), ("GATE_LOCK_HELD", "1")];
     mode(0o555);
-    let ran = lock(&inside);
+    let runs = [lock(&inside), lock(&inside[..1])];
     let waits = lock(&inside[1..]);
     mode(0o755);
-    assert_eq!(
-        (ran.code, ran.stdout.as_str()),
-        (0, "ran\n"),
-        "{}",
-        ran.text()
-    );
+    for ran in runs {
+        assert_eq!(
+            (ran.code, ran.stdout.as_str()),
+            (0, "ran\n"),
+            "{}",
+            ran.text()
+        );
+    }
     assert_eq!(waits.code, 1, "{}", waits.text());
 }
 
