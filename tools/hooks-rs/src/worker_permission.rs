@@ -1321,13 +1321,6 @@ pub fn run() {
         allow();
     }
 
-    // A subagent's refusal asks the lead for nothing, and it spends no grant of its worker's.
-    if SUBAGENT.load(Ordering::Relaxed) {
-        deny(&format!(
-            "rule: no standing allow ({STANDING}), and a subagent's call has no grant route."
-        ));
-    }
-
     // A grant is for the HEAD the lead saw: a retry after a commit is a new request. A
     // directory with no commit fails here and hashes an empty HEAD.
     let rev = (tool == "Bash")
@@ -1367,6 +1360,13 @@ pub fn run() {
         {
             allow();
         }
+    }
+
+    // A subagent's refusal asks the lead for nothing, and it spends no grant of its worker's.
+    if SUBAGENT.load(Ordering::Relaxed) {
+        deny(&format!(
+            "rule: no standing allow ({STANDING}), and a subagent's call has no grant route."
+        ));
     }
 
     // A grant is also for the files the call can run: a script edited since the request makes

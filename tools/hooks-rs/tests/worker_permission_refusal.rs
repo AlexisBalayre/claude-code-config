@@ -327,6 +327,16 @@ fn a_subagent_keeps_the_standing_allows_and_the_refusals_with_no_grant_route() {
 }
 
 #[test]
+fn a_call_that_only_mentions_gh_is_not_refused_for_its_shape() {
+    let lead = Lead::new("wpr-gh-mention");
+    let repo = lead.repo("repo", "feature/issue-12");
+    let read = ask_with(&lead, &repo, "grep -n 'gh in a shape' notes", &json!({}));
+    assert_eq!(read.behavior, "allow", "{}", read.message);
+    let commit = ask_with(&lead, &repo, "git commit -m 'fix: gh shapes'", &json!({}));
+    assert!(!commit.id().is_empty(), "{}", commit.message);
+}
+
+#[test]
 fn a_named_segment_reaches_the_worker_escaped() {
     let verdict = bash("wpr-bidi", "op read \u{202e}x");
     let escaped = concat!("op read ", '\\', "u202ex");

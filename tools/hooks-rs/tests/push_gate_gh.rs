@@ -446,6 +446,7 @@ fn defers_for_inert_calls_that_only_mention_gh() {
         "git commit -F notes/gh-shapes.md",
         "git commit -Fnotes/gh-shapes.md",
         "git commit --file=notes/gh-shapes.md",
+        "git commit --file notes/gh-shapes.md",
     ]);
 }
 
@@ -479,6 +480,9 @@ fn asks_when_mentioned_text_may_run() {
         "git commit --trailer 'gh pr merge 5' -m x",
         "git commit -m 'gh pr merge 5' && git commit --amend",
         "git commit -m 'gh pr merge 5' notes",
+        "git commit -m 'gh pr merge 5' -",
+        "echo 'gh pr merge 5' && git commit --message",
+        "echo 'gh pr merge 5' && git commit -m",
         "git add -p 'gh pr merge 5'",
         "git rebase -x 'gh pr merge 5' main",
         "git config alias.m '!gh pr merge 5'",
