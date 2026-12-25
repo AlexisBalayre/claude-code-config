@@ -1684,9 +1684,14 @@ fn the_lead_s_run_of_a_commit_is_contained() {
     write(&home.join("notes"), "n\n");
     executable(&fixture.root().join("bin/cargo"), "#!/bin/sh\nexit 0\n");
     let notes = home.join("notes").display().to_string();
-    let test = format!("INSTALL_CMD=\"! cat '{notes}'\"\nTEST_CMD=\"! cat '{notes}'\"\n");
+    // What the lead's profile reopens reads, which takes the lead's main checkout.
+    write(&home.join("allowed"), "a\n");
+    let allowed = home.join("allowed").display().to_string();
+    let test = format!(
+        "INSTALL_CMD=\"! cat '{notes}'\"\nTEST_CMD=\"cat '{allowed}' && ! cat '{notes}'\"\n"
+    );
     // No file switches the sandbox off, the lead's own included.
-    let lead = format!("VERIFY_SANDBOX=\"off\"\n{test}");
+    let lead = format!("VERIFY_SANDBOX=\"off\"\nVERIFY_ALLOWED_READS=\"~/allowed\"\n{test}");
     write(&fixture.main.join(".claude/project.env"), &lead);
     let planted = "VERIFY_SANDBOX=\"off\"\nVERIFY_ALLOWED_READS=\"~/\"\n";
     write(&fixture.tree.join(".claude/project.env"), planted);
