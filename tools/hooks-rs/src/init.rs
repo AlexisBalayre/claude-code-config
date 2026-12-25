@@ -29,8 +29,12 @@ const AREAS: [&str; 2] = ["core", "testing"];
 
 /// Why what is at `path` will not serve as the file it names; None for a file, a link a clone
 /// is sure to follow (see `unreached`; never at `PROFILE` or the
-/// settings file), or nothing at all.
+/// settings file), or nothing at all in a place a clone gets (see `outside`).
 fn unfit(path: &str) -> Option<String> {
+    // Before the look at the file: a missing one is no better there.
+    if let Some(why) = outside(Path::new(path)) {
+        return Some(format!("{path} {why}"));
+    }
     let found = match std::fs::symlink_metadata(path) {
         Ok(found) => found,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
@@ -67,28 +71,38 @@ fn unfit(path: &str) -> Option<String> {
 /// links here would be to resolve paths as git and each system do.
 fn unreached(path: &Path, to: &Path, at: &Path, root: &Path) -> Option<&'static str> {
     let folder = path.parent().unwrap_or(Path::new(""));
-    // A link in the path's own folders, or in the target's, leads `canonicalize` elsewhere.
-    let straight = joined(folder, to).filter(|target| {
-        root.join(folder)
-            .canonicalize()
-            .is_ok_and(|real| real == root.join(folder))
-            && root.join(target) == at
-    });
+    // A link in the target leads `canonicalize` elsewhere.
+    let straight = joined(folder, to).filter(|target| root.join(target) == at);
     let Some(target) = straight else {
         return Some(
             "does not point straight at its file, so a clone may lack it: link straight to \
              the file",
         );
     };
-    let nested = [folder, &target].iter().any(|inside| {
-        inside
-            .ancestors()
-            .filter(|above| !above.as_os_str().is_empty())
-            .any(|above| root.join(above).join(".git").exists())
-    });
-    nested.then_some(
-        "leads into another repository, such as a submodule, which a new worktree leaves empty",
-    )
+    outside(&target)
+}
+
+/// Why a clone gets no file at `path`, read from the repository root, which is never asked
+/// itself. A missing folder answers nothing.
+fn outside(path: &Path) -> Option<&'static str> {
+    if path.iter().any(|part| part.eq_ignore_ascii_case(".git")) {
+        return Some("leads into .git, which no clone gets");
+    }
+    let mut folder = PathBuf::new();
+    // From the root down, so a linked folder is named before anything is looked up through it.
+    for part in path.parent()? {
+        folder.push(part);
+        if folder.is_symlink() {
+            return Some("is behind a linked folder, which init does not follow: make it a folder");
+        }
+        if folder.join(".git").exists() {
+            return Some(
+                "leads into another repository, such as a submodule, which a new worktree \
+                 leaves empty",
+            );
+        }
+    }
+    None
 }
 
 /// `to` as read from `folder`, when its only `..` come first and stay in the repository: one
@@ -406,8 +420,10 @@ fn committed() -> Vec<String> {
     // submodule, git only fails.
     let mut paths: Vec<String> = FILES
         .iter()
-        .filter(|(path, _)| unfit(path).is_none())
-        .map(|(path, _)| (*path).to_owned())
+        .map(|(path, _)| *path)
+        .chain([settings::PATH])
+        .filter(|path| unfit(path).is_none())
+        .map(str::to_owned)
         .collect();
     if unfit_import().is_none() {
         paths.push("CLAUDE.md".to_owned());
@@ -422,7 +438,6 @@ fn committed() -> Vec<String> {
         })
         .collect();
     paths.extend(targets);
-    paths.push(settings::PATH.to_owned());
     let rules = AREAS.map(rule_of).into_iter();
     paths.extend(rules.filter(|rule| Path::new(rule).is_symlink()));
     paths
