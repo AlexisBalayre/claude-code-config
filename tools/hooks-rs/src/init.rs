@@ -5,7 +5,7 @@
 mod settings;
 
 use crate::check_agent_config::{lists_paths, rule_drift, rules_drift};
-use crate::common::git_command;
+use crate::common::{git_command, same_place};
 use crate::nofollow::{Dir, Kind};
 use std::fs::Permissions;
 use std::io::{self, Read, Write};
@@ -24,7 +24,52 @@ const FILES: [(&str, &str); 4] = [
         include_str!("init/testing-template.md"),
     ),
 ];
+const PROFILE: &str = FILES[0].0;
 const AREAS: [&str; 2] = ["core", "testing"];
+
+/// Why what is at `path` will not serve as the file it names; None for a file, a relative link
+/// to one inside the repository, or nothing at all.
+fn unfit(path: &str) -> Option<String> {
+    let found = match std::fs::symlink_metadata(path) {
+        Ok(found) => found,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => return Some(format!("{path}: {error}")),
+    };
+    let link = found.is_symlink();
+    let why = if link && path == PROFILE {
+        "is a link, which the worker launch refuses: make it a file"
+    } else if link && std::fs::read_link(path).is_ok_and(|to| to.is_absolute()) {
+        "is an absolute link, which leads a clone or worktree to no file of its own: \
+         make it relative"
+    } else {
+        match (
+            Path::new(path).canonicalize(),
+            Path::new(".").canonicalize(),
+        ) {
+            (Ok(at), Ok(root)) if !at.starts_with(&root) => {
+                "leads out of the repository, so a clone lacks it"
+            }
+            (Ok(at), Ok(_)) if at.is_file() => return None,
+            (Ok(_), Ok(_)) => "is not a file",
+            _ => "is a link to nothing",
+        }
+    };
+    Some(format!("{path} {why}"))
+}
+
+/// As `unfit`, for CLAUDE.md, whose import is sure to be read through a link only when the link
+/// leads to AGENTS.md.
+fn unfit_import() -> Option<String> {
+    unfit("CLAUDE.md").or_else(|| {
+        let elsewhere = Path::new("CLAUDE.md").is_symlink() && !imports_itself();
+        elsewhere.then(|| "CLAUDE.md links to a file other than AGENTS.md: make it a file".into())
+    })
+}
+
+/// Whether CLAUDE.md and AGENTS.md are one file, which needs no import.
+fn imports_itself() -> bool {
+    same_place(Path::new("CLAUDE.md"), Path::new("AGENTS.md"))
+}
 
 /// The folder that holds `path`, made when missing, and the name in it; no link is followed on
 /// the way, so nothing is written outside the repository.
@@ -222,7 +267,8 @@ fn imports(text: &str) -> bool {
 
 fn names(text: &str, folder: &str) -> bool {
     text.lines()
-        .any(|line| line.trim().trim_matches('/') == folder)
+        // Git drops trailing spaces and keeps leading ones.
+        .any(|line| line.trim_end_matches(' ').trim_matches('/') == folder)
 }
 
 fn ignores_bin(text: &str) -> bool {
@@ -252,8 +298,15 @@ fn unread_ignore() -> Option<&'static str> {
         .then_some(".gitignore is a link or not a file, which git does not read: make it a file")
 }
 
-fn links_to(path: &str, name: &str) -> bool {
-    std::fs::read_link(path).is_ok_and(|to| to.ends_with(name))
+/// Why git does not ignore the path `line` names, though `.gitignore` holds the line.
+fn not_ignored(line: &str) -> Option<String> {
+    let out = git_command()
+        .args(["check-ignore", "-q", "--no-index", "--", line])
+        .output();
+    // Only exit 1 says "not ignored"; `refuse_ignored` reports a git that fails.
+    out.is_ok_and(|out| out.status.code() == Some(1)).then(|| {
+        format!("git does not ignore {line}: a later `!` line or another ignore file undoes it")
+    })
 }
 
 /// Whether AGENTS.md has a table under its `## Conventions` heading.
@@ -289,12 +342,15 @@ fn committed() -> Vec<String> {
 fn check() {
     let mut gaps = Vec::new();
     for (path, _) in FILES {
-        if !Path::new(path).is_file() {
+        if let Some(why) = unfit(path) {
+            gaps.push(why);
+        } else if !Path::new(path).is_file() {
             gaps.push(format!("{path} is missing"));
         }
     }
-    let linked = links_to("AGENTS.md", "CLAUDE.md") || links_to("CLAUDE.md", "AGENTS.md");
-    if !linked && !has_line("CLAUDE.md", imports) {
+    if let Some(why) = unfit_import() {
+        gaps.push(why);
+    } else if !imports_itself() && !has_line("CLAUDE.md", imports) {
         let gap = "CLAUDE.md has no @AGENTS.md import that init can be sure is read";
         gaps.push(gap.to_owned());
     }
@@ -307,6 +363,8 @@ fn check() {
         for (line, is_there) in IGNORED {
             if !has_line(".gitignore", is_there) {
                 gaps.push(format!(".gitignore lacks the line {line}"));
+            } else if let Some(why) = not_ignored(line) {
+                gaps.push(why);
             }
         }
     }
@@ -379,6 +437,14 @@ pub fn run(args: &[String]) {
     if only_check {
         return check();
     }
+    // All of them, before anything is written.
+    let bad: Vec<String> = FILES.iter().filter_map(|(path, _)| unfit(path)).collect();
+    if !bad.is_empty() {
+        for why in bad {
+            eprintln!("init: {why}");
+        }
+        exit(1)
+    }
     for (path, text) in FILES {
         say(
             path,
@@ -387,8 +453,11 @@ pub fn run(args: &[String]) {
     }
     // Something here will not work: the other steps still run, then init fails.
     let mut sound = true;
-    // Where AGENTS.md links to CLAUDE.md, the import would make the file import itself.
-    if links_to("AGENTS.md", "CLAUDE.md") {
+    // Where the two are one file, the import would make it import itself.
+    if let Some(why) = unfit_import() {
+        eprintln!("init: {why}");
+        sound = false;
+    } else if imports_itself() {
         say("CLAUDE.md", Ok("kept"));
     } else {
         say("CLAUDE.md", add_import());
@@ -398,7 +467,16 @@ pub fn run(args: &[String]) {
         sound = false;
     } else {
         for (line, is_there) in IGNORED {
-            say(".gitignore", add_line(".gitignore", line, is_there));
+            let done = add_line(".gitignore", line, is_there);
+            let why = done.as_ref().ok().and_then(|_| not_ignored(line));
+            // A line that does not work is not reported as kept.
+            if why.is_none() || !matches!(done, Ok("kept")) {
+                say(".gitignore", done);
+            }
+            if let Some(why) = why {
+                eprintln!("init: {why}");
+                sound = false;
+            }
         }
     }
     for area in AREAS {

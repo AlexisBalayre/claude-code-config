@@ -885,3 +885,175 @@ fn the_templates_name_nothing_a_new_project_lacks() {
         assert!(documented.contains(&key), "{key}");
     }
 }
+
+/// Both runs fail and say `why` of `path`, and neither calls it kept.
+fn refused(dir: &Path, path: &str, why: &str) {
+    for out in [init(dir), init_with(dir, "--check")] {
+        assert_eq!(out.code, 1, "{path}: {}", out.stderr);
+        let named = format!("init: {path} {why}");
+        assert!(out.stderr.contains(&named), "{named}: {}", out.stderr);
+        let kept = format!("kept {path}");
+        assert!(!out.stderr.contains(&kept), "{}", out.stderr);
+    }
+}
+
+#[test]
+fn a_line_that_a_later_one_undoes_is_named() {
+    for line in [".claude/bin/", ".worktrees/"] {
+        let tmp = repository("init-negated");
+        let dir = tmp.path();
+        let text = format!(".claude/bin/\n.worktrees/\n!{line}\n");
+        write(dir, ".gitignore", &text);
+        for out in [init(dir), init_with(dir, "--check")] {
+            assert_eq!(out.code, 1, "{line}: {}", out.stderr);
+            let named = format!("git does not ignore {line}");
+            assert_eq!(out.stderr.matches(&named).count(), 1, "{}", out.stderr);
+        }
+        assert_eq!(read(dir, ".gitignore"), text);
+    }
+}
+
+#[test]
+fn a_line_with_leading_spaces_counts_as_absent() {
+    let tmp = repository("init-spaced");
+    let dir = tmp.path();
+    write(dir, ".gitignore", "  .claude/bin/\n.worktrees/  \n");
+    let asked = init_with(dir, "--check").stderr;
+    let lacks = "lacks the line .claude/bin/";
+    assert!(asked.contains(lacks), "{asked}");
+    assert!(!asked.contains("git does not ignore"), "{asked}");
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let added = "  .claude/bin/\n.worktrees/  \n.claude/bin/\n";
+    assert_eq!(read(dir, ".gitignore"), added);
+}
+
+const PROFILE: &str = ".claude/project.env";
+
+const LINK_AT_LAUNCH: &str = "is a link, which the worker launch refuses";
+
+#[test]
+fn each_file_that_will_not_work_is_named_before_anything_is_written() {
+    let outside = TempDir::new("init-elsewhere");
+    write(outside.path(), "file", "@AGENTS.md\n");
+    let out_of_tree = outside.path().join("file");
+    let name = outside
+        .path()
+        .file_name()
+        .expect("a name")
+        .to_string_lossy();
+    let own = [
+        PROFILE,
+        "AGENTS.md",
+        "docs/conventions/core.md",
+        "docs/conventions/testing.md",
+    ];
+    for path in own {
+        let up = "../".repeat(path.matches('/').count() + 1);
+        for case in ["folder", "dangling", "absolute", "outside"] {
+            let tmp = repository("init-unfit");
+            let dir = tmp.path();
+            let at = dir.join(path);
+            fs::create_dir_all(at.parent().expect("a folder")).expect("make the folder");
+            let why = match case {
+                "folder" => {
+                    fs::create_dir(&at).expect("make the folder");
+                    "is not a file"
+                }
+                "dangling" => {
+                    symlink("nowhere", &at).expect("link");
+                    "is a link to nothing"
+                }
+                "absolute" => {
+                    symlink(&out_of_tree, &at).expect("link");
+                    "is an absolute link"
+                }
+                _ => {
+                    symlink(format!("{up}{name}/file"), &at).expect("link");
+                    "leads out of the repository"
+                }
+            };
+            let linked = path == PROFILE && case != "folder";
+            refused(dir, path, if linked { LINK_AT_LAUNCH } else { why });
+            assert!(!dir.join("CLAUDE.md").exists(), "{path} {case}");
+            assert!(!dir.join(".gitignore").exists(), "{path} {case}");
+        }
+    }
+}
+
+#[test]
+fn every_bad_file_is_named_at_once() {
+    let tmp = repository("init-all-bad");
+    let dir = tmp.path();
+    symlink("CLAUDE.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    fs::create_dir_all(dir.join("docs/conventions/core.md")).expect("make the folder");
+    for _ in 0..2 {
+        let out = init(dir);
+        assert_eq!(out.code, 1, "{}", out.stderr);
+        for named in [
+            "AGENTS.md is a link to nothing",
+            "docs/conventions/core.md is not a file",
+        ] {
+            assert!(out.stderr.contains(named), "{}", out.stderr);
+        }
+        assert!(!dir.join("CLAUDE.md").exists());
+        assert!(!dir.join("docs/conventions/testing.md").exists());
+    }
+}
+
+#[test]
+fn a_link_inside_the_repository_is_kept_except_at_project_env() {
+    let tmp = repository("init-inside-links");
+    let dir = tmp.path();
+    write(dir, "shared/core.md", "# Mine\n");
+    fs::create_dir_all(dir.join("docs/conventions")).expect("make the folder");
+    symlink("../../shared/core.md", dir.join("docs/conventions/core.md")).expect("link the doc");
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let kept = "kept docs/conventions/core.md";
+    assert!(out.stderr.contains(kept), "{}", out.stderr);
+
+    write(dir, "shared/env", "");
+    fs::remove_file(dir.join(PROFILE)).expect("remove the profile");
+    symlink("../shared/env", dir.join(PROFILE)).expect("link the profile");
+    refused(dir, PROFILE, LINK_AT_LAUNCH);
+}
+
+#[test]
+fn a_claude_md_that_will_not_work_is_named() {
+    let outside = TempDir::new("init-claude-elsewhere");
+    write(outside.path(), "file", "@AGENTS.md\n");
+    for case in ["folder", "dangling", "absolute", "elsewhere", "namesake"] {
+        let tmp = repository("init-bad-claude");
+        let dir = tmp.path();
+        let at = dir.join("CLAUDE.md");
+        let other = "links to a file other than AGENTS.md";
+        let why = match case {
+            "folder" => {
+                fs::create_dir(&at).expect("make the folder");
+                "is not a file"
+            }
+            "dangling" => {
+                symlink("nowhere", &at).expect("link");
+                "is a link to nothing"
+            }
+            "absolute" => {
+                symlink(outside.path().join("file"), &at).expect("link");
+                "is an absolute link"
+            }
+            "elsewhere" => {
+                write(dir, "notes.md", "@AGENTS.md\n");
+                symlink("notes.md", &at).expect("link");
+                other
+            }
+            _ => {
+                write(dir, "other/AGENTS.md", "@AGENTS.md\n");
+                symlink("other/AGENTS.md", &at).expect("link");
+                other
+            }
+        };
+        refused(dir, "CLAUDE.md", why);
+        // The other steps still run.
+        assert!(rule(dir, "core").is_some(), "{case}");
+    }
+}

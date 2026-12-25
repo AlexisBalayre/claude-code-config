@@ -200,7 +200,7 @@ pub fn refuse_worktree_config(common: &Path) -> Result<(), String> {
     ))
 }
 
-fn same_place(a: &Path, b: &Path) -> bool {
+pub fn same_place(a: &Path, b: &Path) -> bool {
     matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
