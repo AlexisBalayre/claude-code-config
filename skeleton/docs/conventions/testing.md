@@ -11,16 +11,16 @@ paths:
 
 # Testing
 
-**Genre contract:** obligations only.
+Obligations only.
 
 <!-- TODO(adapt): replace each placeholder with this project's rules (read the test config and 3-5 existing tests first) or delete the section. -->
 
 ## Principles
 
-- Test behaviour through public interfaces, not implementation details; a refactor that keeps behaviour must not break tests.
-- Mock only at system boundaries (network, clock, filesystem, third-party services), never the module under test or its internal collaborators.
-- One reason to fail per test; name tests by the behaviour they pin down.
-- A bug fix lands with a regression test that fails without the fix.
+- Test behaviour through public interfaces: a refactor that keeps behaviour must not break a test. Never test implementation details.
+- Mock only at system boundaries (network, clock, filesystem, third-party services). Never mock the module under test or its internal collaborators.
+- One reason to fail per test; name it by the behaviour it pins down.
+- A bug fix lands with a test that fails without the fix.
 
 ## Framework and commands
 

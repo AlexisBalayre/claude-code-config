@@ -70,4 +70,4 @@ Lint, typecheck, test and install commands live in `.claude/project.env` (`LINT_
 
 - A change under `plugins/<name>/`, its `docs/` aside, must raise that plugin's `version`; a new skill or agent also goes in `.claude-plugin/shipped.txt` (`claude-hooks check-plugins`).
 - No added line may hold an em or en dash (`claude-hooks check-dashes`).
-- `AGENTS.md`, the conventions, the architecture, the security model and the glossary have a twin under `skeleton/`, which template releases ship in their place: edit the twin to change what an existing copy receives. A newly set-up project gets `tools/hooks-rs/src/init/` instead.
+- `AGENTS.md`, the conventions, the architecture, the security model and the glossary have a twin under `skeleton/`, which template releases ship in their place: edit the twin to change what an existing copy receives. A newly set-up project gets `tools/hooks-rs/src/init/` instead, whose lines a test requires in the twins.
