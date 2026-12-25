@@ -125,8 +125,9 @@ export function preflight({ trigger = "opened", main = {}, base, change, reviewe
     commit();
   }
   const head = revParse();
-  if (reviewed === "head") addRound({ commit_sha: head, is_error: false });
-  if (newerRound) addRound({ commit_sha: "d".repeat(40), is_error: false, timestamp: "2", base_ref: baseRef });
+  // Later than the old head's round: a tie would leave that one the newest.
+  if (reviewed === "head") addRound({ commit_sha: head, is_error: false, timestamp: "2" });
+  if (newerRound) addRound({ commit_sha: "d".repeat(40), is_error: false, timestamp: "3", base_ref: baseRef });
   storeRounds();
   git("fetch", "-q", "origin");
   const log = join(dir, "gh.log");
