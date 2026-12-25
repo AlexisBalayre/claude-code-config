@@ -1,0 +1,106 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T20:32:04.440Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51843706919",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51843706919",
+  "actor": "AlexisBalayre",
+  "commit_sha": "37645b38f62c99b4cfd89035a395974d6cc9e001",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 602,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Small delta adding tests and changing one Rust error message."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Delta adds command doc prose and a user-facing refusal message."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "913ea3eeb16a6a7c9805a25032f3dc3fd7027ddf",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "81-92",
+      "description": "Test adequacy: no test fails if the key check in `leading_issue` is dropped. The mutant `(is_number(number)).then(...)` in place of `(key && is_number(number)).then(...)` makes `issue_of` accept `w5-a.b-12` and `w5-a:b-12`, although the name is also a tmux target.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "81-93",
+      "description": "Claimed item not met: \"`worker-launch` accepts a worker for a ticket whose id matches that pattern.\" `issue_of`/`leading_issue` accept only a number or `<key>-<number>`, and `worker-launch` refuses any other name (worker_launch.rs:866-868) before `TRACKER_ID_PATTERN` is consulted. A matching id of another shape, such as `86c1abc` under `[a-z0-9]{7}` or `AB-CD-12`, is refused. `ready-check` accepts the same id, and the ticket's Goal is that a project can use any issue tracker.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "plugins/guards/docs/commands/worker-launch.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-prose-lettered-ids",
+      "description": "The added sentence reads \"An id of any other shape gets no worker, whatever `TRACKER_ID_PATTERN` matches; `ready-check` still takes it.\" It holds for `<N>` but not for the ticket id when a prefix is set. With `WORKER_TRACKER_ID_PREFIX=AB-CD-` and a matching pattern, `w5-12` passes `issue_of`, then `check_ticket` accepts `ticket_id` = `AB-CD-12` (worker_launch.rs:319-328, worker_permission.rs:106). That id is neither a number nor `<key>-<number>`, yet it gets a worker, and line 9 calls this prefixed value \"the ticket id\". Also, `ready-check` takes another shape only when a recorded pattern matches it: ready_check.rs:111-121 returns `(false, ..)` on `Ok(None)` and tests `id.is_match(ticket)` otherwise. Suggested wording: \"An `<N>` of any other shape gets no worker, whatever `TRACKER_ID_PATTERN` matches; `ready-check` still takes an id the pattern matches.\" Rule: this manifest, Prose (stale or false prose).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6314935000000002,
+  "duration_ms": 72099,
+  "num_turns": 17,
+  "tokens": {
+    "input": 10,
+    "output": 7089,
+    "cache_read": 246752,
+    "cache_creation": 49417,
+    "total": 303268
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 30,
+      "output": 15142,
+      "cache_read": 456330,
+      "cache_creation": 144102,
+      "cost_usd": 0.6314935000000002
+    }
+  ],
+  "permission_denials": []
+}
