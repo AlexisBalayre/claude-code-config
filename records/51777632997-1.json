@@ -1,0 +1,162 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-25T11:30:22.061Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51777632997",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51777632997",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a67bafec4b0495b0e85f50a677609cfdde2a0b07",
+  "source": "pr",
+  "pr_number": 579,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Mixed diff changing GraphQL paging, a jq merge and cap ordering; carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Untrusted PR text reaches the review and retro models; floor for a mixed diff."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with new tests and a new gh stub."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Workflow, docs and README prose changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, 239 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with linked issue #575."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One test-adequacy important to verify against the stub and tests."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "131-132",
+      "description": "Test adequacy: dropping `$endCursor: String` from the new paginated reviews query (line 132) still passes the suite. So does dropping `-F number=\"$number\"` from that call (line 131). The stub tools/review/test/fixtures/gh-pr-graphql.ts only checks that the query contains `after: $endCursor` and `pageInfo { hasNextPage endCursor }`. It never checks the declaration or the variables passed. review-retro-workflow.test.ts asserts only `nodes { author { login } state body }`. review-conversation.test.ts:123 pins `$endCursor: String` for the script, not for this workflow. The checked tests were 'keeps a review with text that many inline findings were posted after', 'asks for each review's author, state and body' and 'fails the run when the reviews cannot be read'.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "130-132",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "retro-reviews-query-owner-name-untested",
+      "description": "Test adequacy: nothing checks that the retro's new paginated reviews call passes `owner` and `name`, or declares them. The mutant `gh api graphql --paginate -F number=\"$number\" -f query='...'` (both `-F owner=...` and `-F name=...` dropped from line 130) still passes the suite. So does dropping `$owner: String!, ` from the declaration on line 132. The fixture `tools/review/test/fixtures/gh-pr-graphql.ts` reads only `--paginate`, `--slurp` and `query=`. The test at `review-retro-workflow.test.ts` L286-290 (\"declares the page cursor and names the PR in both reads\") pins only the `$number: Int!, $endCursor: String)` tail and `-F number`. I also checked the other tests of \"the retro's read of a PR\" and of \"the retro's evidence\". The workflow is correct today.",
+      "body": "Test adequacy: nothing checks that the retro's paginated reviews call passes `owner` and `name`, or declares them. The workflow is correct as written; this is a gap in the tests.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a67bafec4b0495b0e85f50a677609cfdde2a0b07/.github/workflows/review-retro.yml#L130-L132\n\nThe suite still passes with either of these changes:\n\n- both `-F owner=...` and `-F name=...` dropped from the `--paginate` call;\n- `$owner: String!, ` dropped from that query's declaration.\n\nThe `gh` stub checks neither, and the current test pins only `$number`, `$endCursor` and `-F number`. GitHub should reject both changes, which would fail the weekly retro's evidence step.\n\nIn `tools/review/test/integration/review-retro-workflow.test.ts`, replace the test \"declares the page cursor and names the PR in both reads\":\n\n```ts\n  // GitHub rejects an undeclared or a missing variable; the stub does not.\n  it(\"declares the page cursor and names the PR in both reads\", () => {\n    expect(CODE).toContain(\"query($owner: String!, $name: String!, $number: Int!, $endCursor: String)\");\n    for (const flag of [\n      /-F owner=\"\\$\\{GITHUB_REPOSITORY%\\/\\*\\}\"/g,\n      /-F name=\"\\$\\{GITHUB_REPOSITORY#\\*\\/\\}\"/g,\n      /-F number=\"\\$number\"/g,\n    ]) {\n      expect(CODE.match(flag)).toHaveLength(2);\n    }\n  });\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-conversation.script.ts",
+      "line": "59-80",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicated-graphql-envelope-schema",
+      "description": "The new `reviewPages` schema repeats the whole `data.repository.pullRequest` envelope that `response` already spells out. One helper with these two callers removes the copy (about -22 +7 lines): `const ofPullRequest = <T extends z.ZodRawShape>(shape: T) => z.object({ data: z.object({ repository: z.object({ pullRequest: z.object(shape) }) }) });`, used for both `response` and `reviewPages`. The parsed shape and both `.parse` calls stay the same. Not typechecked, since the review is static.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/review-conversation.test.ts",
+      "line": "167-172",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicated-unreadable-conversation-test",
+      "description": "The new \"is left out, with a warning, when its reviews cannot be read\" test repeats the existing \"when it cannot be read\" test, since both go through the script's single `catch`. Parametrizing the existing test with `it.each([null, pullRequest({ reviews: null })])` keeps both failure inputs and saves about 6 lines.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.9424288,
+  "duration_ms": 134935,
+  "num_turns": 23,
+  "tokens": {
+    "input": 12,
+    "output": 15856,
+    "cache_read": 343740,
+    "cache_creation": 68061,
+    "total": 427669
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 60,
+      "output": 33452,
+      "cache_read": 812325,
+      "cache_creation": 249570,
+      "cost_usd": 1.1418890000000002
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 26,
+      "output": 7906,
+      "cache_read": 177254,
+      "cache_creation": 121373,
+      "cost_usd": 0.8005398
+    }
+  ],
+  "permission_denials": []
+}
