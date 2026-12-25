@@ -331,14 +331,10 @@ fn lead_continue_resumes_the_main_checkouts_session() {
 fn a_leads_settings_keep_what_the_lead_uses() {
     let settings: Value = serde_json::from_str(&shipped_settings()).unwrap();
     let denied = settings["permissions"]["deny"].as_array().unwrap();
-    let guide = include_str!(concat!(
-        env!("WORKER_TEMPLATES"),
-        "/../skills/lead/SKILL.md"
-    ));
-    let writes = include_str!(concat!(
-        env!("WORKER_TEMPLATES"),
-        "/../skills/lead/PROTECTED-WRITES.md"
-    ));
+    // Read when the test runs: a change under `plugins/guards/` already runs the crate's gates.
+    let skill = Path::new(env!("WORKER_TEMPLATES")).join("../skills/lead");
+    let read = |file: &str| std::fs::read_to_string(skill.join(file)).expect(file);
+    let (guide, writes) = (read("SKILL.md"), read("PROTECTED-WRITES.md"));
     for rule in denied {
         let rule = rule.as_str().unwrap();
         assert!(!guide.contains(rule) && !writes.contains(rule), "{rule}");
@@ -363,12 +359,13 @@ fn a_leads_settings_keep_what_the_lead_uses() {
 }
 
 #[test]
-fn lead_starts_no_claude_on_settings_that_could_add_something() {
+fn lead_starts_no_claude_on_a_settings_key_it_does_not_use() {
     let fixture = Fixture::new("lead-settings-refused");
     let own = fixture.repo.join(".claude/worker/lead-settings.json");
     for text in [
         "{\"hooks\": {}}",
-        "{\"permissions\": {\"allow\": []}}",
+        "{\"permissions\": {\"deny\": [], \"allow\": []}}",
+        "{\"permissions\": []}",
         "not JSON",
     ] {
         write(&own, text);

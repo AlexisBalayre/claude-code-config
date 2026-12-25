@@ -83,8 +83,8 @@ fn lead_settings(main: &Path) -> Result<String, String> {
     )?;
     let settings: Map<String, Value> =
         serde_json::from_str(&text).map_err(|error| format!("{file}: {error}"))?;
-    // They go above the user's own settings from a file outside `.claude/`, so they may only
-    // take away: no hooks, no allow rule, no environment.
+    // They go above the user's own settings from a file outside `.claude/`, so only the keys
+    // that trim are taken (values are not checked): no hooks, no allow rule, no environment.
     for (key, value) in &settings {
         let narrows = match key.as_str() {
             "skillOverrides" | "enableArtifact" | "disableWorkflows" => true,
