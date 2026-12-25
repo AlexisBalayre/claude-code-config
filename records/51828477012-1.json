@@ -1,0 +1,170 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T18:26:55.678Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51828477012",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51828477012",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f92a51e55bce991365d793f6c141a51da8ecbf20",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 586,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Mixed diff that reorders how init collects link targets; small delta."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Repository-controlled symlinks reach filesystem checks and git arguments; floor for a mixed diff."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix that changes source and its tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Doc comments and code changed in a small delta."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Two test-adequacy importants, settled by tracing tests."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "314d6fdd018906f295d98bc1e4333df20321629e",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "409-411, 81-89",
+      "description": "Test adequacy: replacing `if unfit_import().is_none() { paths.push(\"CLAUDE.md\".to_owned()); }` with an unconditional `paths.push(\"CLAUDE.md\".to_owned());` passes the suite. No test has a `CLAUDE.md` linked into a real submodule. `a_link_into_another_repository_is_named_and_git_is_not_asked` never adds the nested repository to the index, so git would not fail there even if asked.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "99",
+      "description": "Test adequacy: deleting `Component::CurDir => {}` passes the suite, and a good link such as `AGENTS.md -> ./shared/AGENTS.md` is then refused. The only `./` link in the tests is the chained `CLAUDE.md -> ./AGENTS.md`, which returns before `joined`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "115-122",
+      "description": "Test adequacy: three parts of the chain rule are unpinned. The list `[\"AGENTS.md\", \"./AGENTS.md\"]` can become `[\"./AGENTS.md\"]`, which refuses the usual `CLAUDE.md -> AGENTS.md` over a linked `AGENTS.md`. `&& unfit(\"AGENTS.md\").is_none()` can be dropped, and so can `&& Path::new(\"AGENTS.md\").is_file()`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "367",
+      "description": "Test adequacy: the filter that drops link targets outside the repository (`strip_prefix(&root).ok()?`) is unpinned. Passing the absolute path on to `git check-ignore` instead still passes the suite, and adds a spurious `git check-ignore failed` to `--check`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "420",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-nested-ignored-target",
+      "description": "Test adequacy: the suite still passes if `joined(Path::new(path).parent()?, &to)` becomes `joined(Path::new(\"\"), &to)`. A nested link such as docs/conventions/core.md -> ../../private/core.md would then drop its target from the ignore check, and a link to a git-ignored file would be reported as kept.",
+      "body": "**Test adequacy:** no test fails if the link's own folder is dropped from the target derivation, that is with `joined(Path::new(\"\"), &to)` in place of [`joined(Path::new(path).parent()?, &to)`](https://github.com/AlexisBalayre/claude-code-config/blob/f92a51e55bce991365d793f6c141a51da8ecbf20/tools/hooks-rs/src/init.rs#L416-L423). The PR's `Scope:` line says a link to a file git ignores is refused.\n\n`a_link_to_a_file_git_ignores_is_named` links only at the root, where both forms give the same path. The kept nested link in `a_link_inside_the_repository_is_kept_except_at_project_env` has a target that is not ignored. With the change above, a leading `..` makes `joined` return `None`, and the target is silently left out.\n\n```rust\n#[test]\nfn a_nested_link_to_a_file_git_ignores_is_named() {\n    let tmp = repository(\"init-nested-ignored-target\");\n    let dir = tmp.path();\n    write(dir, \"private/core.md\", \"# Mine\\n\");\n    write(dir, \".gitignore\", \"private/\\n\");\n    fs::create_dir_all(dir.join(\"docs/conventions\")).expect(\"make the folder\");\n    let doc = dir.join(\"docs/conventions/core.md\");\n    symlink(\"../../private/core.md\", doc).expect(\"link the doc\");\n    for out in [init(dir), init_with(dir, \"--check\")] {\n        assert_eq!(out.code, 1, \"{}\", out.stderr);\n        let named = \"git ignores private/core.md\";\n        assert!(out.stderr.contains(named), \"{}\", out.stderr);\n    }\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "424",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "linked-settings-file-unhandled",
+      "description": "Test adequacy: the suite still passes if `paths.push(settings::PATH.to_owned());` moves back above the `targets` block. A .claude/settings.json linked into a submodule would then end in a raw `git check-ignore failed` again. No test links the settings file.",
+      "body": "**Test adequacy:** pushing `settings::PATH` [after the link targets are collected](https://github.com/AlexisBalayre/claude-code-config/blob/f92a51e55bce991365d793f6c141a51da8ecbf20/tools/hooks-rs/src/init.rs#L416-L424) is what keeps a linked settings file's target away from `git check-ignore`. Moving the push back passes the suite, because no test makes `.claude/settings.json` a link.\n\nThe same order also drops a check. With `.claude/settings.json -> ../private/settings.json` and `private/` ignored, the previous head exited 1 with `git ignores private/settings.json`. This head does not name it, and a clone gets a dangling link. Naming any linked settings file as unfit, as is done for `.claude/project.env`, would cover both cases.\n\nThis test pins the submodule case and still holds with that fix:\n\n```rust\n#[test]\nfn a_settings_file_linked_into_a_submodule_does_not_make_git_fail() {\n    let tmp = repository(\"init-settings-submodule\");\n    let dir = tmp.path();\n    submodule(dir);\n    write(dir, \"shared/settings.json\", \"{}\\n\");\n    fs::create_dir(dir.join(\".claude\")).expect(\"make .claude\");\n    symlink(\"../shared/settings.json\", dir.join(\".claude/settings.json\")).expect(\"link the settings\");\n    for out in [init(dir), init_with(dir, \"--check\")] {\n        let raw = \"git check-ignore failed\";\n        assert!(!out.stderr.contains(raw), \"{}\", out.stderr);\n    }\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "414-415",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The new comment in `committed()` says a kept link points straight at its file, but the kept chain `CLAUDE.md -> AGENTS.md -> shared/AGENTS.md` does not; one hop is still enough there because `AGENTS.md` is itself in the list.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1749116000000006,
+  "duration_ms": 196333,
+  "num_turns": 19,
+  "tokens": {
+    "input": 18,
+    "output": 13686,
+    "cache_read": 498504,
+    "cache_creation": 72155,
+    "total": 584363
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 60,
+      "output": 32044,
+      "cache_read": 1067697,
+      "cache_creation": 244060,
+      "cost_usd": 1.1457122
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 32,
+      "output": 9891,
+      "cache_read": 327857,
+      "cache_creation": 153136,
+      "cost_usd": 1.0291994
+    }
+  ],
+  "permission_denials": []
+}
