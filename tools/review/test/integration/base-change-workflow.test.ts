@@ -120,6 +120,10 @@ describe("the retarget workflow", () => {
     expect(script).not.toContain("${{");
   });
 
+  it("hands the event's action to the script", () => {
+    expect(workflow).toMatch(/^ {10}ACTION: \$\{\{ github\.event\.action \}\}$/m);
+  });
+
   it("runs on a change of base and on a fork's push or reopen only", () => {
     expect(workflow).toContain(`    if: >-
       github.actor != 'dependabot[bot]' && (
