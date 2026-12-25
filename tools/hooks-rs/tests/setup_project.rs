@@ -1100,6 +1100,28 @@ fn a_file_in_a_submodule_is_named() {
 }
 
 #[test]
+fn git_is_not_asked_when_every_file_is_named() {
+    let tmp = repository("init-all-named");
+    let dir = tmp.path();
+    submodule(dir, ".claude");
+    for link in ["AGENTS.md", "CLAUDE.md", "docs"] {
+        symlink("nowhere", dir.join(link)).expect("link to nothing");
+    }
+    refused(dir, SETTINGS, "leads into another repository");
+}
+
+// Elsewhere the disk folds case, and such a link is refused as not straight.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_into_a_git_folder_of_another_case_is_named() {
+    let tmp = repository("init-link-git-case");
+    let dir = tmp.path();
+    write(dir, ".GIT/notes.md", "# Mine\n");
+    symlink(".GIT/notes.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    refused(dir, "AGENTS.md", "leads into .git");
+}
+
+#[test]
 fn a_link_into_the_git_folder_is_named() {
     for (link, to) in [("AGENTS.md", ".git/HEAD"), ("CLAUDE.md", ".git/config")] {
         let tmp = repository("init-link-git");

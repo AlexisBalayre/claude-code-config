@@ -276,6 +276,10 @@ fn say(path: &str, done: io::Result<&str>) {
 /// A file git ignores reaches no commit, clone or worktree, so the hooks there would run
 /// without it.
 fn refuse_ignored(paths: &[&str]) {
+    // Every file may already be named, and git fails on no path at all.
+    if paths.is_empty() {
+        return;
+    }
     let out = git_command()
         .args(["check-ignore", "--"])
         .args(paths)
