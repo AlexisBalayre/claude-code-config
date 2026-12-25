@@ -1,7 +1,7 @@
 # claude-code-config
 
-**A complete Claude Code setup for any repo: path-scoped rules, 12 skills, 13
-subagents, 7 deterministic hooks, and a multi-agent PR review that runs in GitHub Actions.**
+**A complete Claude Code setup for any repo: path-scoped rules, 12 skills, 14
+subagents, 11 deterministic hooks, and a multi-agent PR review that runs in GitHub Actions.**
 
 [![Stars](https://img.shields.io/github/stars/AlexisBalayre/claude-code-config?style=flat-square)](https://github.com/AlexisBalayre/claude-code-config/stargazers)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
