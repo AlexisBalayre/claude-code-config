@@ -1,0 +1,160 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T22:25:34.663Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51856685100",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51856685100",
+  "actor": "AlexisBalayre",
+  "commit_sha": "05bc8a696069f7f1c724d5629a84c636a274cc3f",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 612,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Mixed diff with a changed gate list and moved review rules; floor is opus at medium."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Changes how the CI reviewer loads its own instructions; mixed-diff floor."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Small test changes and one gate change; manifest default."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Moved prose, a docs page and a version bump; manifest default."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, well under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #599 read; manifest default."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One important about a gate list against agent instructions, checkable by reading."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "206",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "stale-verify-handoff-list",
+      "description": "`verify` now runs the review tooling's gates (`pnpm install` from the npm registry included) for any file under `plugins/review/skills/pr-ci-review/`. The two instructions that tell a worker to hand such a branch to the lead still list only that folder's `SKILL.md` (`plugins/guards/worker/worker-prompt.md:19`, `plugins/guards/skills/lead/SKILL.md:68`). A worker whose branch touches only `LATER-ROUNDS.md`, `DEPTH.md` or `REVIEW.md` is therefore told to run `verify` itself. Its sandbox cannot reach the registry, so it does not get the green stamp its push needs.",
+      "body": "**The wider `verify` trigger is not reflected in the worker and lead instructions.**\n\n`read_by_tooling` now holds the whole `plugins/review/skills/pr-ci-review` folder ([verify.rs](<https://github.com/AlexisBalayre/claude-code-config/blob/05bc8a696069f7f1c724d5629a84c636a274cc3f/tools/hooks-rs/src/verify.rs#L201-L219>)). A change to `LATER-ROUNDS.md`, `DEPTH.md` or `REVIEW.md` alone now runs `pnpm install`, the typecheck and the tests. Before this PR, only `SKILL.md` in that folder did.\n\n`plugins/guards/docs/commands/verify.md` was updated, but two other copies of the list still name only `plugins/review/skills/pr-ci-review/SKILL.md`:\n\n- [`worker-prompt.md` line 19](<https://github.com/AlexisBalayre/claude-code-config/blob/05bc8a696069f7f1c724d5629a84c636a274cc3f/plugins/guards/worker/worker-prompt.md#L19-L19>) tells a worker which branches the lead must verify, because \"verify installs from the npm registry there, which your sandbox does not reach\".\n- [`lead/SKILL.md` line 68](<https://github.com/AlexisBalayre/claude-code-config/blob/05bc8a696069f7f1c724d5629a84c636a274cc3f/plugins/guards/skills/lead/SKILL.md#L68-L68>) tells the lead which branches need it.\n\nA worker that edits only a sibling file therefore follows its prompt and runs `verify` itself. Unless its sandbox is allowed to reach the registry, the run cannot go green, and the pre-push hook refuses a tree without that stamp.\n\n**Fix:** in both places, replace the `SKILL.md` path with \"a file of `plugins/review/skills/pr-ci-review/`\", as `verify.md` now says. Both files are under `plugins/guards/` outside its `docs/`, so the `guards` plugin's `version` must go up too (`AGENTS.md` §Gotchas).",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/review-skill-files.test.ts",
+      "line": "27",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unpinned-no-git-show-clause",
+      "description": "The new pointers tell the orchestrator to `Read` the plugin's copy and \"never `git show HEAD:`\" it (`SKILL.md` lines 36 and 92), so a PR cannot rewrite its own review rules. No test pins that clause. Deleting it from either line leaves the suite green, because the sibling test checks only the full path and the condition substring.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/review-skill-files.test.ts",
+      "line": "13",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "review-md-condition-unpinned",
+      "description": "The test is named \"on a line that says when to open it\", but the `REVIEW.md` entry, `\"the round and merge rules,\"`, names no condition. Moving that pointer to an unconditional line that keeps the phrase would still pass, and every round would then load `REVIEW.md`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.1676141999999996,
+  "duration_ms": 174964,
+  "num_turns": 21,
+  "tokens": {
+    "input": 14,
+    "output": 17249,
+    "cache_read": 431655,
+    "cache_creation": 71558,
+    "total": 520476
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 78,
+      "output": 43990,
+      "cache_read": 1191372,
+      "cache_creation": 296380,
+      "cost_usd": 1.4074802
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 44,
+      "output": 14691,
+      "cache_read": 864840,
+      "cache_creation": 258634,
+      "cost_usd": 1.7601339999999999
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git log -5 --oneline -G\"(REVIEW.md|skills/pr-ci-review).{0,80}(denied|refused|could not be read|failed to open|permission)\" refs/remotes/origin/ci/review-metrics"
+    }
+  ]
+}
