@@ -1,22 +1,31 @@
-//! `audit-round <worker> [--body <file>] [--title <text>]`: the lead's pre-push audit of a worker's round in one
-//! command, read from the lead's store alone.
+//! `audit-round <worker> [--body <file>] [--title <text>] [--diff]`: the lead's pre-push audit of a
+//! worker's round in one command, read from the lead's store alone.
 
 use crate::lead_store::{audit_branch, refuse, Lead};
+use crate::plugin_export::print_lines;
 use crate::push_check::{unsigned, TRAILER_FORMAT};
 use crate::ready_check::{body_layout, clean, sha7};
 use crate::worker_permission::issue_of;
 use std::path::Path;
 use std::process::exit;
 
-const USAGE: &str = "usage: claude-hooks audit-round <worker> [--body <file>] [--title <text>]";
+const USAGE: &str =
+    "usage: claude-hooks audit-round <worker> [--body <file>] [--title <text>] [--diff]";
+/// Past this `--diff` prints no line of the diff: `tool-result-size` refuses a longer result, and
+/// a diff cut to fit would read as the whole one.
+const DIFF_BYTES: usize = 14_000;
 
 pub fn run(args: &[String]) {
     let [worker, options @ ..] = args else {
         refuse("audit-round", USAGE)
     };
-    let (mut body, mut title) = (None, None);
+    let (mut body, mut title, mut diff) = (None, None, false);
     let mut options = options.iter();
     while let Some(flag) = options.next() {
+        if flag == "--diff" && !diff {
+            diff = true;
+            continue;
+        }
         match (flag.as_str(), options.next()) {
             ("--body", Some(file)) if body.is_none() => body = Some(file),
             ("--title", Some(text)) if title.is_none() => title = Some(text),
@@ -106,6 +115,9 @@ pub fn run(args: &[String]) {
         &head,
     ]);
     println!("{}", clean_lines(&stat));
+    if diff {
+        print_diff(&lead, &base, &head);
+    }
     for line in &verdict {
         println!("{}", clean(line));
     }
@@ -150,6 +162,54 @@ pub fn run(args: &[String]) {
         println!("FAIL: {}", failed.join(", "));
         exit(1)
     }
+}
+
+/// The net diff of `base` against `head`, each line as `plugin-export` shows one, so that no
+/// character of it is hidden. A long one goes whole to a log and only its size is printed.
+fn print_diff(lead: &Lead, base: &str, head: &str) {
+    // `--text` and no textconv, so that no attribute or binary content empties a file's diff.
+    let args = [
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "-U3",
+        "--text",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--submodule=short",
+        "--ignore-submodules=none",
+        base,
+        head,
+    ];
+    let raw = lead
+        .read_bytes(&args)
+        .unwrap_or_else(|| refuse("audit-round", "git could not read the range"));
+    let mut text = Vec::new();
+    print_lines(&mut text, &raw).expect("write to memory");
+    let lines = text.iter().filter(|&&byte| byte == b'\n').count();
+    let size = format!("diff: {lines} lines, {} bytes", text.len());
+    println!("store: {}", lead.store().display());
+    if text.len() <= DIFF_BYTES {
+        println!("{size}");
+        print!("{}", String::from_utf8_lossy(&text));
+        return;
+    }
+    let logs = lead.work.join("logs");
+    let log = logs.join(format!("audit-diff-{}.diff", sha7(head)));
+    crate::common::ensure_dir(&logs)
+        .and_then(|()| crate::common::write_nofollow(&log, &text))
+        .unwrap_or_else(|error| {
+            refuse(
+                "audit-round",
+                &format!("{}: cannot write the diff: {error}", log.display()),
+            )
+        });
+    println!(
+        "{size}, NOT SHOWN: unread until you read {} to its end",
+        log.display()
+    );
 }
 
 fn clean_lines(text: &str) -> String {

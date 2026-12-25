@@ -29,7 +29,7 @@ Start with one session. Add a lead only once relaying between sessions has becom
 2. **Launch.** The worker takes its first turn on its own. The lead then sends what the issue doesn't say: what you already decided and what is ruled out.
 3. **Plan.** The worker checks the issue against the trunk and sends a plan before writing code, in the format its [prompt](../../plugins/guards/worker/worker-prompt.md) gives. Your approval is recorded in `approved-plans`.
 4. **Build** test-first in the worktree. Refused calls reach you as grant requests.
-5. **Verify and audit.** The lead runs `verify` for a branch the worker's sandbox cannot build. It runs `audit-round` before the first push, so no private name or path reaches a public repository.
+5. **Verify and audit.** The lead runs `verify` for a branch whose tests the worker cannot all run in its sandbox. It runs `audit-round` before the first push, so no private name or path reaches a public repository.
 6. **Review.** The PR opens as a draft, and the lead marks it ready. CI reviews each push. The worker works the threads with `address-review-comments`. Rounds stop at the first full review with no open important finding ([`REVIEW.md`](../../plugins/review/skills/pr-ci-review/REVIEW.md)).
 7. **Merge.** On `ready-check`'s `PASS`, the lead gives you the link, the head and the minors left open. It merges only when you say so, pinned to that head.
 8. **Clean up.** After the merge, the lead runs `trunk-update`, stops the worker, removes its worktree with `worktree-remove`, and runs `launch-tick` to start the next queued worker.
