@@ -581,6 +581,9 @@ fn takes_no_command_of_its_own_from_the_checkout() {
         ("r", "linked"),
         ("wt", "wt/planted"),
         ("wt/sub", "wt/planted"),
+        // What another checkout of the repository left: the main one, then a sibling.
+        ("wt", "r/planted"),
+        ("r", "wt/planted"),
     ] {
         let path = format!(
             "planted:{}:{}",
@@ -618,15 +621,21 @@ fn stops_when_the_last_step_deleted_a_linked_secret() {
     if nested() {
         return;
     }
-    let fixture = Fixture::new("moved", "TEST_CMD=\"rm .env\"\n");
-    write(&fixture.path("r/.gitignore"), "out.log\ncfg/\n.env\n");
-    fixture.commit();
-    write(&fixture.path("r/cfg/prod"), "secret\n");
-    symlink("cfg/prod", fixture.path("r/.env")).expect("link");
+    // A red lint ends the run before any later step looks.
+    for (name, env) in [
+        ("moved", "TEST_CMD=\"rm .env\"\n"),
+        ("moved-red", "LINT_CMD=\"rm .env; false\"\n"),
+    ] {
+        let fixture = Fixture::new(name, env);
+        write(&fixture.path("r/.gitignore"), "out.log\ncfg/\n.env\n");
+        fixture.commit();
+        write(&fixture.path("r/cfg/prod"), "secret\n");
+        symlink("cfg/prod", fixture.path("r/.env")).expect("link");
 
-    let out = fixture.verify(&[]);
-    assert_eq!(out.code, 1, "{}", out.text());
-    assert!(out.stderr.contains("restore it"), "{}", out.stderr);
+        let out = fixture.verify(&[]);
+        assert_eq!(out.code, 1, "{name}: {}", out.text());
+        assert!(out.stderr.contains("restore it"), "{name}: {}", out.stderr);
+    }
 }
 
 /// Neither a move nor a repository planted over a secret shows it to a later run.

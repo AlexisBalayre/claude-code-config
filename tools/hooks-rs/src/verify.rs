@@ -105,6 +105,8 @@ pub fn contain(
 
 /// Exit, with the run's scratch folder deleted.
 pub fn leave(code: i32) -> ! {
+    // A step that failed may have moved a hidden file too.
+    sandbox::check_moved();
     sandbox::leave();
     exit(code)
 }

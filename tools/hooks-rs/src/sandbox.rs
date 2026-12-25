@@ -127,6 +127,31 @@ fn under(path: &Path, roots: &[PathBuf]) -> bool {
     false
 }
 
+/// The main checkout of `tree`'s repository and its worktrees, wherever kept, read from git's
+/// files: no `git` on `PATH` is trusted yet.
+fn checkouts(tree: &Path) -> Vec<PathBuf> {
+    let read = |file: PathBuf| std::fs::read_to_string(file).ok();
+    let dotgit = tree.join(".git");
+    let git_dir = read(dotgit.clone())
+        .and_then(|text| Some(tree.join(text.strip_prefix("gitdir: ")?.trim_end())))
+        .unwrap_or(dotgit);
+    let common = read(git_dir.join("commondir"))
+        .map_or_else(|| git_dir.clone(), |dir| git_dir.join(dir.trim_end()));
+    let common = real(common);
+    let main = common.parent().filter(|_| common.ends_with(".git"));
+    let entries = std::fs::read_dir(common.join("worktrees"));
+    let others = entries.into_iter().flatten().flatten().filter_map(|entry| {
+        let dotgit = entry
+            .path()
+            .join(read(entry.path().join("gitdir"))?.trim_end());
+        dotgit.parent().map(Path::to_path_buf)
+    });
+    main.map(Path::to_path_buf)
+        .into_iter()
+        .chain(others)
+        .collect()
+}
+
 /// Keep on `PATH` only what a command of this run may come from: no relative entry, and nothing
 /// the branch writes. The branch's commands get the whole one back.
 pub fn trust_path() {
@@ -143,7 +168,7 @@ pub fn trust_path() {
     let trees = cwd.ancestors().filter(|dir| dir.join(".git").exists());
     let written: Vec<PathBuf> = main
         .into_iter()
-        .chain(trees.map(Path::to_path_buf))
+        .chain(trees.flat_map(|tree| checkouts(tree).into_iter().chain([tree.to_path_buf()])))
         .chain(target.map(PathBuf::from).filter(|dir| dir.is_absolute()))
         .collect();
     let trusted =
