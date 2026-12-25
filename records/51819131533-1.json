@@ -1,0 +1,110 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T17:08:20.605Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51819131533",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51819131533",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4b53dc563e6e57279e1cda5d5d1273d12bc9d66d",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 584,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "security"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "security"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Small delta of prose and skill instructions to check against the code."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The delta changes which permission approvals the setup skill writes; floor for a mixed diff."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "ba961967784f2dee4911ecd3772de9cae7502c57",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "docs/adr/0007-set-a-project-up-from-the-installed-plugins.md",
+      "line": "9",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "adr-binary-lookup-inaccurate",
+      "description": "This commit fixes the crate half of the earlier finding on ADR 0007 line 9, but the same line still says \"the released binary finds the worker templates and the board in the installed plugins\". The code does neither. `tools/hooks-rs/src/worker_launch.rs:490-495` reads a worker template from \"the main checkout's own copy, else the one of its `guards` plugin, ... else `built_in`, the binary's\", and searches only `.claude/worker`, `plugins/guards/worker` and `vendor/claude-code-config/plugins/guards/worker`, never an install. `tools/hooks-rs/src/lead.rs:84-85` looks for `lead-board` with `plugin_dir`, which searches only `plugins/` and `vendor/claude-code-config/plugins` (`plugin_dirs.rs:5`), so an installed board is loaded by Claude Code, not found by the binary. What the binary does look up in installs is the plugin folders a worker loads (`worker_launch.rs:1153-1167`). Suggested wording: \"the released binary carries the worker templates and finds a worker's plugins in the installs, Claude Code loads the board from its installed plugin, ...\". Fix before merge, while the ADR is still new in this PR.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/claude-directory.md",
+      "line": "242",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "settings-local-example-broad-allow",
+      "description": "This line tells the user to copy the whole `settings.local.json.example` to `.claude/settings.local.json`. That file still pre-approves `Bash(docker build:*)`, `Bash(docker compose:*)`, `Bash(python3:*)` and `Bash(node -e:*)` (plugins/guards/skills/setup-project/settings.local.json.example, lines 5-8). `/guards:setup-project` now leaves these out because they run any code unasked, but a user who follows this doc gets all four with no warning. Removing the four entries from the example would cover both paths and make the skill's exclusion sentence unnecessary. The PR changed only the link on this line; the copy instruction and the entries were there before.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.8497162999999999,
+  "duration_ms": 71616,
+  "num_turns": 14,
+  "tokens": {
+    "input": 10,
+    "output": 5433,
+    "cache_read": 234043,
+    "cache_creation": 44160,
+    "total": 283646
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 28,
+      "output": 12119,
+      "cache_read": 479792,
+      "cache_creation": 115785,
+      "cost_usd": 0.5249276999999999
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 8,
+      "output": 3764,
+      "cache_read": 77058,
+      "cache_creation": 46813,
+      "cost_usd": 0.3247886
+    }
+  ],
+  "permission_denials": []
+}
