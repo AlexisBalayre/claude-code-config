@@ -1,0 +1,86 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-25T11:50:56.977Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51780276468",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51780276468",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b251d9fba99766daac681445740ae522bb2817cc",
+  "source": "pr",
+  "pr_number": 579,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "Tests-only delta of 10 lines that answers a test-adequacy important."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "Tests-only delta of 10 lines, checked against the testing conventions."
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "a67bafec4b0495b0e85f50a677609cfdde2a0b07",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".github/workflows/review-retro.yml",
+      "line": "130-132",
+      "description": "Test adequacy: nothing checks that the retro's new paginated reviews call passes `owner` and `name`, or declares them. The mutant `gh api graphql --paginate -F number=\"$number\" -f query='...'` (both `-F owner=...` and `-F name=...` dropped from line 130) still passes the suite. So does dropping `$owner: String!, ` from the declaration on line 132. The fixture `tools/review/test/fixtures/gh-pr-graphql.ts` reads only `--paginate`, `--slurp` and `query=`. The test at `review-retro-workflow.test.ts` L286-290 (\"declares the page cursor and names the PR in both reads\") pins only the `$number: Int!, $endCursor: String)` tail and `-F number`. I also checked the other tests of \"the retro's read of a PR\" and of \"the retro's evidence\". The workflow is correct today.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.45704609999999996,
+  "duration_ms": 42998,
+  "num_turns": 14,
+  "tokens": {
+    "input": 10,
+    "output": 5276,
+    "cache_read": 227899,
+    "cache_creation": 44946,
+    "total": 278131
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 24,
+      "output": 8301,
+      "cache_read": 321591,
+      "cache_creation": 109764,
+      "cost_usd": 0.45704609999999996
+    }
+  ],
+  "permission_denials": []
+}
