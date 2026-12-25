@@ -624,10 +624,15 @@ fn stops_when_the_last_step_deleted_a_linked_secret() {
     // A red lint ends the run before any later step looks.
     for (name, env) in [
         ("moved", "TEST_CMD=\"rm .env\"\n"),
-        ("moved-red", "LINT_CMD=\"rm .env; false\"\n"),
+        (
+            "moved-red",
+            "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"rm .env; false\"\n",
+        ),
     ] {
         let fixture = Fixture::new(name, env);
         write(&fixture.path("r/.gitignore"), "out.log\ncfg/\n.env\n");
+        // The lint runs only on a changed source file.
+        write(&fixture.path("r/a.ts"), "let a\n");
         fixture.commit();
         write(&fixture.path("r/cfg/prod"), "secret\n");
         symlink("cfg/prod", fixture.path("r/.env")).expect("link");
