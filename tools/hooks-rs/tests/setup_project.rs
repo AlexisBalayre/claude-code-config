@@ -992,7 +992,7 @@ fn a_linked_settings_file_is_named() {
     for target in ["private/settings.json", "shared/notes.md"] {
         let tmp = repository("init-linked-settings");
         let dir = tmp.path();
-        submodule(dir);
+        submodule(dir, "shared");
         write(dir, ".gitignore", "private/\n");
         write(dir, target, "{}");
         fs::create_dir_all(dir.join(".claude")).expect("make .claude");
@@ -1006,7 +1006,7 @@ fn a_linked_settings_file_is_named() {
 fn a_link_that_does_not_point_straight_at_its_file_is_named() {
     let doc = "docs/conventions/core.md";
     // Each case: the links to make, as (link, target), and the file that is named.
-    let cases: [&[(&str, &str)]; 6] = [
+    let cases: [&[(&str, &str)]; 5] = [
         // Through another link, ignored or not, absolute or not.
         &[
             ("private/hop.md", "../real.md"),
@@ -1022,22 +1022,14 @@ fn a_link_that_does_not_point_straight_at_its_file_is_named() {
         &[("AGENTS.md", "../NAME/real.md")],
         // A `..` after a folder.
         &[("AGENTS.md", "private/../real.md")],
-        // A linked folder of the path itself.
-        &[
-            ("docs", "other"),
-            ("docs/conventions/testing.md", "../../real.md"),
-            (doc, "../../real.md"),
-        ],
     ];
     for links in cases {
         let tmp = repository("init-not-straight");
         let dir = tmp.path();
         write(dir, "real.md", "# Mine\n");
         write(dir, ".gitignore", "private/\n");
-        for folder in ["private", "docs/conventions", "other/conventions"] {
-            if !(folder.starts_with("docs") && links[0].0 == "docs") {
-                fs::create_dir_all(dir.join(folder)).expect("make the folder");
-            }
+        for folder in ["private", "docs/conventions"] {
+            fs::create_dir_all(dir.join(folder)).expect("make the folder");
         }
         let name = dir.file_name().expect("a name").to_str().expect("UTF-8");
         for (link, to) in links {
@@ -1073,22 +1065,88 @@ fn a_link_into_another_repository_is_named_and_git_is_not_asked() {
     refused(dir, "AGENTS.md", why);
 }
 
-/// A nested repository at `shared`, added to the one at `dir` as a submodule is: its `.git` is a
+const DOCS: [&str; 2] = ["docs/conventions/core.md", "docs/conventions/testing.md"];
+
+#[test]
+fn a_file_behind_a_linked_folder_is_named_and_nothing_is_written() {
+    // Each case: the files behind `docs`, a link to `other` or, with none, to nothing.
+    for files in [Some(&DOCS[..]), Some(&[]), None] {
+        let tmp = repository("init-linked-folder");
+        let dir = tmp.path();
+        if let Some(files) = files {
+            fs::create_dir(dir.join("other")).expect("make the folder");
+            for file in files {
+                write(dir, &file.replace("docs", "other"), "# Mine\n");
+            }
+        }
+        symlink("other", dir.join("docs")).expect("link docs");
+        for doc in DOCS {
+            refused(dir, doc, "is behind a linked folder");
+        }
+        assert!(!dir.join("AGENTS.md").exists(), "{files:?}");
+    }
+}
+
+#[test]
+fn a_file_in_a_submodule_is_named() {
+    let tmp = repository("init-file-submodule");
+    let dir = tmp.path();
+    submodule(dir, "docs");
+    write(dir, DOCS[0], "# Mine\n");
+    for doc in DOCS {
+        refused(dir, doc, "leads into another repository");
+    }
+    assert!(!dir.join(DOCS[1]).exists());
+}
+
+#[test]
+fn git_is_not_asked_when_every_file_is_named() {
+    let tmp = repository("init-all-named");
+    let dir = tmp.path();
+    submodule(dir, ".claude");
+    for link in ["AGENTS.md", "CLAUDE.md", "docs"] {
+        symlink("nowhere", dir.join(link)).expect("link to nothing");
+    }
+    refused(dir, SETTINGS, "leads into another repository");
+}
+
+// Elsewhere the disk folds case, and such a link is refused as not straight.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_into_a_git_folder_of_another_case_is_named() {
+    let tmp = repository("init-link-git-case");
+    let dir = tmp.path();
+    write(dir, ".GIT/notes.md", "# Mine\n");
+    symlink(".GIT/notes.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    refused(dir, "AGENTS.md", "leads into .git");
+}
+
+#[test]
+fn a_link_into_the_git_folder_is_named() {
+    for (link, to) in [("AGENTS.md", ".git/HEAD"), ("CLAUDE.md", ".git/config")] {
+        let tmp = repository("init-link-git");
+        let dir = tmp.path();
+        symlink(to, dir.join(link)).expect("link into .git");
+        refused(dir, link, "leads into .git");
+    }
+}
+
+/// A nested repository at `folder`, added to the one at `dir` as a submodule is: its `.git` is a
 /// file, and the gitlink in the index is what makes `git check-ignore` refuse its paths.
-fn submodule(dir: &Path) {
-    let apart = ["--separate-git-dir", ".git/shared-repo", "shared"];
+fn submodule(dir: &Path, folder: &str) {
+    let apart = ["--separate-git-dir", ".git/shared-repo", folder];
     git(dir, &[&["init", "-q"][..], &apart].concat());
-    write(dir, "shared/notes.md", "# Shared\n");
-    git(&dir.join("shared"), &["add", "notes.md"]);
-    git(&dir.join("shared"), &["commit", "-q", "-m", "start"]);
-    git(dir, &["add", "shared"]);
+    write(dir, &format!("{folder}/notes.md"), "# Shared\n");
+    git(&dir.join(folder), &["add", "notes.md"]);
+    git(&dir.join(folder), &["commit", "-q", "-m", "start"]);
+    git(dir, &["add", folder]);
 }
 
 #[test]
 fn a_claude_md_linked_into_a_submodule_is_named_and_git_is_not_asked() {
     let tmp = repository("init-claude-submodule");
     let dir = tmp.path();
-    submodule(dir);
+    submodule(dir, "shared");
     symlink("shared/notes.md", dir.join("CLAUDE.md")).expect("link CLAUDE.md");
     refused(dir, "CLAUDE.md", "leads into another repository");
 }
