@@ -109,7 +109,8 @@ describe("the retarget workflow", () => {
   // The job holds a write token on fork PRs, so it must run nothing of theirs.
   it("runs on pull_request_target with no action, checkout, extra scope or expression in its script", () => {
     expect(workflow).toContain("\non:\n  pull_request_target:\n    types: [edited, synchronize, reopened]\n");
-    expect(workflow).not.toContain("uses:");
+    // As a key: `statuses:` holds the same letters.
+    expect(workflow).not.toMatch(/^[ -]*uses:/m);
     expect(workflow).not.toContain("checkout@");
     expect(script).not.toMatch(/checkout|git /);
     expect(workflow.match(/^ *permissions:.*(\n {6}.*)*/gm)).toEqual([
