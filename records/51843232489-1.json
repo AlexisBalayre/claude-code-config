@@ -1,0 +1,182 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T20:29:10.366Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51843232489",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51843232489",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1ed9ff74fd9aa3d6978a086093c9ef37779c7cf4",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 606,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New CI scope gate and merge logic behind a check meant to be required; carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff floor; the workflow is a merge gate that handles a branch name."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Workflow and verify source changed, with new and rewritten tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, comments and CI configuration changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with added test code and helpers, well under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #597 read."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "50-75",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "scope-list-misses-test-inputs",
+      "description": "The Scope list, and its twin `read_by_crate` in tools/hooks-rs/src/verify.rs:166-184, is described as what the crate's tests read outside it, but it leaves out two inputs. (1) `this_repository_passes` (tools/hooks-rs/tests/check_plugins.rs:82-91) runs `check-plugins HEAD HEAD` on the real checkout. That walks every file under `plugins/` (src/check_plugins.rs:89-168), not only `plugins/guards`, plus the targets of the plugins' symlinks. A PR that only breaks, say, a skill's frontmatter name in `plugins/core` gets a green Hooks with no test run, although `cargo test` would be red on that tree. It cannot land unnoticed: the required Quality job runs `check-plugins` from the base tip to HEAD on every PR, docs-only ones included, and reports the same problems. (2) In a project made from the template, build.rs may take the worker templates from `vendor/claude-code-config/plugins/guards/worker` (src/plugin_dirs.rs:6). Those are compiled in and asserted on by tests, but are not listed, so a PR touching only them skips the build. Both gaps were already in the old `paths` filter. Either list `plugins` (still excluding `plugins/guards/docs`) and the vendored folder in both places, or have the comments say that Quality covers the other plugins.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "58-75",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "scope-list-misses-toolchain-config",
+      "description": "The Scope list covers what the tests open, but not what the toolchain picks up from parent directories.\n- **Affected files:** Cargo run in `tools/hooks-rs` also reads `.cargo/config.toml` (or `.cargo/config`) in `tools/` and at the repository root. It looks for a parent `Cargo.toml` with a `[workspace]` too, because the crate declares none. rustfmt and clippy look for `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml` and `.clippy.toml` in parent directories. None of these files exist today.\n- **Effect:** A PR that adds only a root `.cargo/config.toml` gets `untouched=true` and a green `Hooks` with no build. Once merged, that file governs every later `Hooks` run. For example, a `[target.<triple>] runner` that always exits 0 would make `cargo test` pass without running the tests.\n- **Why only a nit:** The file is visible in the diff, the old `paths` filter had the same gap, and a PR author can already edit the workflow, which the PR body accepts.\n- **Fix:** Close the class in both lists by adding the root and `tools/` locations of `.cargo`, `Cargo.toml`, `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml` and `.clippy.toml`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "76-79",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "skip-result-shared-across-prs",
+      "description": "A green no-build `Hooks` belongs to a commit, not to a PR: Scope's answer depends on the PR's base, but the resulting check is attached to the head commit, which two PRs can share.\n- **Scenario:** PR A goes from head X to `main`, changes the crate, and its `Hooks` is red. PR B has the same head X, but its base is a repository branch that already holds the crate change. B's Scope finds nothing listed and reports a green `Hooks` on X without building. A title edit on B repeats this. If GitHub takes the newest run of that name, A's requirement is then met by a run that tested nothing.\n- **What this PR changes:** Under the old `paths` filter, B would have reported no `Hooks` at all.\n- **Who can reach it:** It needs a base branch in this repository that holds the change, so someone with write access, not an ordinary fork author. The repository already handles the shared-commit case for `claude-review` in `.github/workflows/claude-review-base-change.yml`, lines 52-76. `Quality`'s docs-only skip has the same property.\n- **Fix:** Skip the build only when `github.base_ref` is the default branch, and build for any other base. Otherwise, record the limit in `docs/workflow.md` next to the sentence on self-editing PRs.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "38-48",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "merge-step-untested",
+      "description": "No test runs the new `Merge the head into the base` step, or chains it into `Scope`. `tests/hooks_workflow.rs` only finds the step by name and asserts it is not gated (`only_the_build_steps_wait_on_the_scope`), and `hooks_scope` hand-feeds `BASE` and `HEAD_SHA=HEAD`. The suite would still pass if the `git merge` line were deleted, which would have the job build the base without the PR's code and report green. A test could run the step's script on a repository whose base moved after the event's merge commit, then assert the `BASE`/`HEAD_SHA` written and that both the base and head changes are in the tree.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/README.md",
+      "line": "44-48",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "stale-crate-input-list-in-docs",
+      "description": "The page's list of files that trigger the `Hooks` workflow and the `verify` crate gates reads as complete but is not: it omits `README.md`, most of `.claude/`, the marketplace and shipped lists, `.gitignore`, the move-to-the-plugins page, other workflows and two review fixtures. Most were already missing before this PR, which adds `marketplace.json` and `.gitignore`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/hooks_workflow.rs",
+      "line": "28-34",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test",
+      "description": "Duplicate coverage; cut `a_deleted_listed_file_counts_as_touched` (-7 +0). `a_listed_file_moved_away_counts_as_touched` already covers this path: the Scope step's `git diff` is limited by pathspec and `docs/b.md` is outside it, so the moved `setup.sh` shows up as a deletion. A Scope change that dropped deletions would still fail the remaining test. Rule (docs/conventions/core.md, Altitude / YAGNI): \"Build the smallest thing that meets the requirement.\" The PR's Done list, as given in the brief, does not name this test.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.4778803999999996,
+  "duration_ms": 135141,
+  "num_turns": 16,
+  "tokens": {
+    "input": 10,
+    "output": 15021,
+    "cache_read": 251670,
+    "cache_creation": 59373,
+    "total": 326074
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 58,
+      "output": 39318,
+      "cache_read": 967518,
+      "cache_creation": 250481,
+      "cost_usd": 1.2053097999999998
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 26,
+      "output": 16964,
+      "cache_read": 425808,
+      "cache_creation": 169605,
+      "cost_usd": 1.2725706
+    }
+  ],
+  "permission_denials": []
+}
