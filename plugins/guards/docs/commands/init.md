@@ -36,4 +36,4 @@ In the main checkout, stderr ends with the `lead` and `workers` shell functions 
 
 ## `--check`
 
-Writes nothing. Exits 1 and names a `.gitignore` git does not read, each file or rule link that will not work and line git does not honor, and each missing file, line, import it cannot be sure of, rule link, deny rule, or a settings file it cannot read, or the table under `## Conventions` in `AGENTS.md`. The sandbox block is not checked.
+Writes nothing. Exits 1 and names a `.gitignore` git does not read, each file or rule link that will not work and line git does not honor, and each missing file, line, import it cannot be sure of, rule link, deny rule, or the table under `## Conventions` in `AGENTS.md`. A settings file it cannot read or parse is named too. The sandbox block is not checked.

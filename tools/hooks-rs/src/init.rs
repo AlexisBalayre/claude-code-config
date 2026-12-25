@@ -108,7 +108,7 @@ fn gitlinks() -> &'static [PathBuf] {
 }
 
 /// Why a clone gets no file at `path`, read from the repository root, which is never asked
-/// itself. A missing folder answers nothing.
+/// itself. A missing folder answers nothing, unless the index holds it as a submodule.
 fn outside(path: &Path) -> Option<&'static str> {
     if path.iter().any(|part| part.eq_ignore_ascii_case(".git")) {
         return Some("leads into .git, which no clone gets");
