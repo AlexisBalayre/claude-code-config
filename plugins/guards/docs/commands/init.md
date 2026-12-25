@@ -9,7 +9,7 @@ Creates the project files no plugin can hold. Run it from the root of a git repo
 ## What it creates
 
 - `.claude/project.env`, `AGENTS.md`, `docs/conventions/core.md` and `testing.md`, when missing.
-- The line `@AGENTS.md` in `CLAUDE.md`, unless `AGENTS.md` links to it or `CLAUDE.md` already imports it. It goes at the top, below any frontmatter, and the file is rewritten by a rename, which keeps its mode and breaks a hard link to it. An import counts when `@AGENTS.md` or `@./AGENTS.md` is a word of its own, on a line that is not indented or quoted, outside code and HTML comments. Where `init` cannot be sure, as past a code fence in a list or a quote, it adds the line: a second import is harmless.
+- The line `@AGENTS.md` in `CLAUDE.md`, unless `AGENTS.md` links to it or `CLAUDE.md` already imports it. It goes at the top, below any frontmatter, and the file is rewritten by a rename, which keeps its mode and breaks a hard link to it; a read-only file is left, and `init` exits 1. An import counts when `@AGENTS.md` or `@./AGENTS.md` is a word of a line that starts with a letter, `@`, `- @` or `* @`, above the first line holding a backtick, `<`, `[`, `~~~` or a lone carriage return. Anything else gets the line, and a second import is harmless.
 - The lines `.claude/bin/` and `.worktrees/` in `.gitignore`.
 - `.claude/rules/<area>-conventions.md`, a link to each of the two docs that lists `paths:`.
 

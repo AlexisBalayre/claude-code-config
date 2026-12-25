@@ -192,15 +192,10 @@ fn an_import_written_another_way_gets_no_second_line() {
         "@./AGENTS.md\n",
         "Read @AGENTS.md first.\n",
         "- @AGENTS.md\n",
-        "```sh\nls\n```\n@AGENTS.md\n",
-        "~~~~\n~~~\n~~~~\n@AGENTS.md\n",
-        "`make` builds it.\n@AGENTS.md\n",
-        "`a span\nover two lines` @AGENTS.md\n",
-        "```npm test``` runs the suite.\n@AGENTS.md\n",
-        "<!-- a note -->\n@AGENTS.md\n",
-        "<!--\n```\n-->\n@AGENTS.md\n",
-        "A lone ` tick.\n\n@AGENTS.md\n",
-        "---\nkey: value\n---\n@AGENTS.md\n",
+        "* @AGENTS.md\n",
+        "# Title\n\nSee it.\r\n@AGENTS.md\r\n",
+        "@AGENTS.md\n`make` builds it.\n",
+        "---\nkey: `v` [a]\n---\n@AGENTS.md\n",
         "\u{feff}@AGENTS.md\n",
     ] {
         write(dir, "CLAUDE.md", text);
@@ -236,6 +231,20 @@ fn a_file_with_no_sure_import_gets_the_line_at_the_top() {
         "1. ```\n@AGENTS.md\n   ```\n",
         "```\nls\n",
         "<!-- unclosed\n",
+        "~~~\n@AGENTS.md\n~~~\n",
+        "  ~~~\n@AGENTS.md\n  ~~~\n",
+        "\t@AGENTS.md\n",
+        "-     cat @AGENTS.md\n",
+        "- Write ` for a tick\n- Run `cat @AGENTS.md now`\n- End with `\n",
+        "\\`a` @AGENTS.md `b`\n",
+        "<details>\n```sh\nls\n\npwd\n```\n</details>\n\n@AGENTS.md\n",
+        "<div>\n@AGENTS.md\n</div>\n",
+        "[a]: @AGENTS.md\n",
+        "[x]:\n@AGENTS.md\n",
+        "See [x](/url \"read @AGENTS.md now\")\n",
+        "![alt\n@AGENTS.md\nmore](x.png)\n",
+        "Title\r\r    cat @AGENTS.md\n",
+        "---\n@AGENTS.md\n",
     ] {
         write(dir, "CLAUDE.md", text);
         let asked = init_with(dir, "--check").stderr;
@@ -253,7 +262,16 @@ fn the_line_goes_after_frontmatter_and_keeps_the_rest_of_the_file() {
     let tmp = repository("init-frontmatter");
     let dir = tmp.path();
     let claude = dir.join("CLAUDE.md");
-    let cases: [(&[u8], &[u8]); 4] = [
+    let cases: [(&[u8], &[u8]); 7] = [
+        (
+            b"---\r\nk: v\r\n---\r\n# Mine\r\n",
+            b"---\r\nk: v\r\n---\r\n@AGENTS.md\n\n# Mine\r\n",
+        ),
+        (
+            b"\xef\xbb\xbf---\nk: v\n---\n# Mine\n",
+            b"\xef\xbb\xbf---\nk: v\n---\n@AGENTS.md\n\n# Mine\n",
+        ),
+        (b"\n# Mine\n", b"@AGENTS.md\n\n# Mine\n"),
         (
             b"---\nk: v\n---\n# Mine\n",
             b"---\nk: v\n---\n@AGENTS.md\n\n# Mine\n",
@@ -278,6 +296,47 @@ fn the_line_goes_after_frontmatter_and_keeps_the_rest_of_the_file() {
     for entry in fs::read_dir(dir).expect("list the folder") {
         let name = entry.expect("an entry").file_name();
         assert!(!name.to_string_lossy().contains(".init-"), "{name:?}");
+    }
+}
+
+#[test]
+fn a_failed_replace_leaves_claude_md_and_no_file_of_its_own() {
+    let tmp = repository("init-replace");
+    let dir = tmp.path();
+    assert_eq!(init(dir).code, 0);
+    write(dir, "CLAUDE.md", "# Mine\n");
+    let bin = env!("CARGO_BIN_EXE_claude-hooks");
+    // No file may grow, and the signal for it is ignored, so the write fails.
+    let full = "trap '' XFSZ; ulimit -f 0; exec \"$0\" init";
+    let out = run(dir, "sh", &["-c", full, bin]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(read(dir, "CLAUDE.md"), "# Mine\n");
+    for entry in fs::read_dir(dir).expect("list the folder") {
+        let name = entry.expect("an entry").file_name();
+        assert!(!name.to_string_lossy().contains(".init-"), "{name:?}");
+    }
+
+    // `exec` keeps the shell's pid, so the temporary name is known.
+    write(dir, "victim", "kept\n");
+    let taken = "ln victim .CLAUDE.md.init-$$; exec \"$0\" init";
+    let out = run(dir, "sh", &["-c", taken, bin]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(read(dir, "victim"), "kept\n");
+    assert_eq!(read(dir, "CLAUDE.md"), "# Mine\n");
+}
+
+#[test]
+fn a_read_only_claude_md_is_left_unless_it_already_imports() {
+    let tmp = repository("init-read-only");
+    let dir = tmp.path();
+    let claude = dir.join("CLAUDE.md");
+    for (text, code) in [("# Mine\n", 1), ("@AGENTS.md\n", 0)] {
+        let _ = fs::remove_file(&claude);
+        fs::write(&claude, text).expect("write CLAUDE.md");
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o444)).expect("set the mode");
+        let out = init(dir);
+        assert_eq!(out.code, code, "{}", out.stderr);
+        assert_eq!(read(dir, "CLAUDE.md"), text);
     }
 }
 
