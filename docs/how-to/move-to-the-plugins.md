@@ -64,7 +64,7 @@ Deleting `tools/hooks-rs/` also breaks each workflow step that builds the crate 
 | Local path | Replaced by |
 | --- | --- |
 | `.claude/skills/writing-for-agents/` | `engineering:house-writing-rules`, which builds on `mattpocock-skills:writing-for-agents` |
-| `.claude/skills/obsidian-vault/` | `engineering:obsidian-vault` |
+| `.claude/skills/obsidian-vault/` | `engineering:obsidian-vault`; set `OBSIDIAN_VAULT` in the shell or in the settings `env` |
 
 ### review
 

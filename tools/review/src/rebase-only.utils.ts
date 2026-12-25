@@ -109,7 +109,7 @@ export function headStatus(combinedStatus: unknown): HeadReview | null {
   return { state: review.state, description: review.description ?? "", link: review.target_url ?? "" };
 }
 
-function postedFor(link: string, pr: string): boolean {
+export function postedFor(link: string, pr: string): boolean {
   return link.endsWith(`?pr=${pr}`);
 }
 
@@ -120,11 +120,6 @@ function postedFor(link: string, pr: string): boolean {
  */
 export function namesAnotherPr(link: string, pr: string): boolean {
   return /[?]pr=\d+$/.test(link) && !postedFor(link, pr);
-}
-
-export function ownReviewState(combinedStatus: unknown, pr: string): string | null {
-  const review = headStatus(combinedStatus);
-  return review && postedFor(review.link, pr) ? review.state : null;
 }
 
 /**
