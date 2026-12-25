@@ -373,8 +373,7 @@ fn the_hooks_workflow_leaves_the_guards_pages_out() {
 // list, the move-to-the-plugins page, the README's Quickstart and the Hooks, PR size, Quality,
 // Template release and Plugin tag workflows as they run, and compile in files of
 // plugins/guards/worker/ and the review package's kept-verdict line and summary comment, and
-// read upstream-sync.sh, skeleton/ and the docs it holds a twin of, so a change to one of these
-// alone can turn them red.
+// read upstream-sync.sh and skeleton/, so a change to one of these alone can turn them red.
 #[test]
 fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
     for path in [
@@ -393,14 +392,41 @@ fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
         ".github/workflows/template-release.yml",
         "scripts/upstream-sync.sh",
         "skeleton/AGENTS.md",
+    ] {
+        assert_crate_input("listed", path);
+    }
+}
+
+// The tests read these only where GITHUB_REPOSITORY is the template, which a local run is not.
+#[test]
+fn leaves_the_filled_docs_to_the_hooks_workflow() {
+    let docs = [
         "AGENTS.md",
         "docs/conventions/core.md",
         "docs/conventions/testing.md",
         "docs/explanation/security-model.md",
         "docs/glossary.md",
         "docs/reference/architecture.md",
-    ] {
-        assert_crate_input("listed", path);
+    ];
+    let repo = Repo::new("filled-docs");
+    repo.commit(&[("tools/hooks-rs/Cargo.toml", "[package]\n")]);
+    git(
+        &repo.dir(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    repo.commit(&docs.map(|path| (path, "echo changed\n")));
+    let out = repo.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        !repo.calls().iter().any(|call| call.contains("cargo")),
+        "{:?}",
+        repo.calls()
+    );
+    for path in docs {
+        assert!(
+            hooks_workflow_takes(path),
+            "the Hooks workflow's paths miss {path}"
+        );
     }
 }
 

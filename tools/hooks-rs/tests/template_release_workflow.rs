@@ -1,5 +1,8 @@
 mod common;
-use common::{executable, git, git_stdout, isolated, path_with, run, write, Output, TempDir};
+use common::{
+    executable, git, git_stdout, is_the_template, isolated, path_with, run, write, Output, TempDir,
+    TEMPLATE,
+};
 use std::path::{Path, PathBuf};
 
 /// The files a copy gets the skeleton of, in git's order.
@@ -239,21 +242,15 @@ fn a_missing_skeleton_creates_no_tag() {
     assert_eq!(git_stdout(&repo, &["tag", "--list"]), "");
 }
 
-/// A copy holds skeleton/ and scripts/ under vendor/, as it does the plugins.
-fn is_a_copy() -> bool {
-    !Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../plugins/guards/PIN")
-        .is_file()
-}
-
+// A copy syncs these tests but keeps skeleton/ and scripts/ under vendor/, or stale at its root.
 #[test]
 fn this_repository_fills_the_docs_it_keeps_a_skeleton_of() {
-    if is_a_copy() {
+    if !is_the_template() {
         return;
     }
     // A fork fills, leaves or deletes its own docs as it likes: only the template's CI reads them.
-    let template = std::env::var("GITHUB_REPOSITORY")
-        .is_ok_and(|repository| repository == "AlexisBalayre/claude-code-config");
+    let template =
+        std::env::var("GITHUB_REPOSITORY").is_ok_and(|repository| repository == TEMPLATE);
     let slot = "TODO(adapt)";
     for path in SKELETONS {
         if template {
@@ -269,7 +266,7 @@ fn this_repository_fills_the_docs_it_keeps_a_skeleton_of() {
 
 #[test]
 fn the_release_and_the_upstream_sync_cover_every_skeleton() {
-    if is_a_copy() {
+    if !is_the_template() {
         return;
     }
     let tag = script("Tag");

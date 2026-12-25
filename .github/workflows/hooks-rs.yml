@@ -7,8 +7,9 @@ name: Hooks
 # under .claude/, the guards plugin, this workflow, the PR size, Quality,
 # Template release and Plugin tag workflows and the README's Quickstart, and
 # compile in files of plugins/guards/worker/ and the review package's
-# kept-verdict line and summary comment. They also read upstream-sync.sh,
-# skeleton/ and the docs it holds a twin of. claude-hooks verify lists the same.
+# kept-verdict line and summary comment. They also read upstream-sync.sh and
+# skeleton/; claude-hooks verify lists the same. Only here do they read the docs
+# skeleton/ holds a twin of.
 on:
   pull_request:
     paths:
