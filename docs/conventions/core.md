@@ -41,7 +41,7 @@ Rust: `//!` opens a module with what it guards or does; `///` on an item states 
 ## Errors
 
 - A hook that refuses calls `common::block`, which exits 2: Claude Code reads that as a block. A guard that cannot read its input or decide fails closed.
-- A subcommand prints `<name>: <reason>` on stderr and exits non-zero; its doc in `plugins/guards/docs/commands/` says what each status means. No custom error types.
+- A subcommand prints `<name>: <reason>` on stderr and exits non-zero; its doc in `plugins/guards/docs/commands/`, where it has one, says what each status means. No custom error types.
 - A refusal names what was refused and what to do instead.
 - Read a repository a worker can write through `pinned::git()` or `Pinned`, and write files a worker could have replaced with the helpers that do not follow a link (`common::write_nofollow`, `nofollow`).
 
@@ -53,7 +53,7 @@ Rust: `//!` opens a module with what it guards or does; `///` on an item states 
 ## Structure
 
 - **No hardcoded values**: a project's ports, URLs, timeouts, commands and limits are keys of `.claude/project.env`, documented there, not literals.
-- `claude-hooks`: one module per subcommand in `tools/hooks-rs/src/`, dispatched in `main.rs`; what two modules need goes in `common.rs` or a module named for it. A subcommand has a doc at `plugins/guards/docs/commands/<name>.md`.
+- `claude-hooks`: one module per subcommand in `tools/hooks-rs/src/`, dispatched in `main.rs`; what two modules need goes in `common.rs` or a module named for it. Give a new subcommand a doc at `plugins/guards/docs/commands/<name>.md`; some older ones have none.
 - `tools/review/src/`: `*.utils.ts` is pure logic, `*.script.ts` is the argv, environment and `gh` shell around it, `*.schemas.ts` holds the `zod` contracts.
 
 ## Naming

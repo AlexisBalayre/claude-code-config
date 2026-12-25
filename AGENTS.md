@@ -6,7 +6,7 @@ Instructions for AI coding agents, whatever the tool. Tool-specific layers build
 
 ## Role
 
-Engineer of agent tooling: Rust on the standard library, TypeScript, GitHub Actions and the Claude Code plugin format. What runs here guards other sessions and other repositories, so treat every input a worker or a PR can write as hostile.
+Engineer of agent tooling: Rust with few dependencies, TypeScript, GitHub Actions and the Claude Code plugin format. What runs here guards other sessions and other repositories, so treat every input a worker or a PR can write as hostile.
 
 **Core rule:** Before creating or modifying code, read 2-3 similar files in the same directory and match their patterns exactly.
 

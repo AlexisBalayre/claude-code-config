@@ -248,16 +248,17 @@ fn is_a_copy() -> bool {
 
 #[test]
 fn this_repository_fills_the_docs_it_keeps_a_skeleton_of() {
-    // A template release's tree holds every skeleton at its real path.
-    let released = || {
-        SKELETONS.map(repository) == SKELETONS.map(|path| repository(&format!("skeleton/{path}")))
-    };
-    if is_a_copy() || released() {
+    if is_a_copy() {
         return;
     }
+    // A fork fills, leaves or deletes its own docs as it likes: only the template's CI reads them.
+    let template = std::env::var("GITHUB_REPOSITORY")
+        .is_ok_and(|repository| repository == "AlexisBalayre/claude-code-config");
     let slot = "TODO(adapt)";
     for path in SKELETONS {
-        assert!(!repository(path).contains(slot), "{path} holds a {slot}");
+        if template {
+            assert!(!repository(path).contains(slot), "{path} holds a {slot}");
+        }
         let skeleton = format!("skeleton/{path}");
         assert!(
             repository(&skeleton).contains(slot),

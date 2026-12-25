@@ -56,7 +56,7 @@ listed here, with the check that guards it. Anything not on this list is assumed
 - Secrets stay out of the repository: `.claude/project.env` is committed and holds no credential.
 - CI secrets (`CLAUDE_CODE_OAUTH_TOKEN`, `REVIEW_TICKET_TOKEN`) reach only the steps that use them,
   through `env` or an action input, never through shell interpolation.
-- A worker's sandbox hides `.env*`, `credentials*` and `secrets*.env` files and the user's
+- A worker's sandbox hides `.env*`, `credentials*`, `secrets.env*` and `secrets.*.env` files and the user's
   credential paths (`HIDDEN_NAMES` in `worker_launch.rs`). A token or SSH agent it is given is opt-in;
   keeping it scoped to this repository is the user's job, which nothing enforces.
 - Reviewers grep a diff for `secrets.`, `TOKEN` and `GH_TOKEN` outside those places.
