@@ -411,6 +411,9 @@ fn a_repository_git_cannot_read_is_an_error_not_nothing_ignored() {
     assert_eq!(out.code, 1, "{}", out.stderr);
     let failed = "git check-ignore failed";
     assert!(out.stderr.contains(failed), "{}", out.stderr);
+    // A git that fails has not said that a folder is not ignored.
+    let claimed = "git does not ignore";
+    assert!(!out.stderr.contains(claimed), "{}", out.stderr);
 }
 
 #[test]
@@ -904,13 +907,97 @@ fn a_line_that_a_later_one_undoes_is_named() {
         let dir = tmp.path();
         let text = format!(".claude/bin/\n.worktrees/\n!{line}\n");
         write(dir, ".gitignore", &text);
-        for out in [init(dir), init_with(dir, "--check")] {
+        let (set_up, asked) = (init(dir), init_with(dir, "--check"));
+        for out in [&set_up, &asked] {
             assert_eq!(out.code, 1, "{line}: {}", out.stderr);
             let named = format!("git does not ignore {line}");
             assert_eq!(out.stderr.matches(&named).count(), 1, "{}", out.stderr);
         }
+        // One `kept`, for the line that still works, and the later steps still run.
+        let kept = set_up.stderr.matches("kept .gitignore").count();
+        assert_eq!(kept, 1, "{}", set_up.stderr);
+        assert!(rule(dir, "core").is_some(), "{line}");
         assert_eq!(read(dir, ".gitignore"), text);
     }
+}
+
+#[test]
+fn a_folder_git_cannot_answer_for_is_named_not_kept() {
+    let tmp = repository("init-linked-worktrees");
+    let dir = tmp.path();
+    fs::create_dir(dir.join("elsewhere")).expect("make the folder");
+    symlink("elsewhere", dir.join(".worktrees")).expect("link .worktrees");
+    write(dir, ".gitignore", ".claude/bin/\n.worktrees/\n");
+    let (set_up, asked) = (init(dir), init_with(dir, "--check"));
+    for out in [&set_up, &asked] {
+        assert_eq!(out.code, 1, "{}", out.stderr);
+        let named = "init: git cannot say whether it ignores .worktrees/";
+        assert!(out.stderr.contains(named), "{}", out.stderr);
+    }
+    let kept = set_up.stderr.matches("kept .gitignore").count();
+    assert_eq!(kept, 1, "{}", set_up.stderr);
+}
+
+#[test]
+fn a_link_to_a_file_git_ignores_is_named() {
+    let tmp = repository("init-ignored-target");
+    let dir = tmp.path();
+    write(dir, "private/A.md", "# Mine\n");
+    write(dir, ".gitignore", "private/\n");
+    symlink("private/A.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    for out in [init(dir), init_with(dir, "--check")] {
+        assert_eq!(out.code, 1, "{}", out.stderr);
+        let named = "git ignores private/A.md";
+        assert!(out.stderr.contains(named), "{}", out.stderr);
+    }
+}
+
+#[test]
+fn a_link_that_leads_to_an_absolute_one_is_named() {
+    let tmp = repository("init-absolute-hop");
+    let dir = tmp.path();
+    write(dir, "real.md", "# Mine\n");
+    symlink(dir.join("real.md"), dir.join("hop.md")).expect("link the hop");
+    symlink("hop.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    refused(dir, "AGENTS.md", "is an absolute link");
+}
+
+#[test]
+fn an_agents_md_linked_to_another_claude_md_still_gets_the_import() {
+    let tmp = repository("init-namesake-agents");
+    let dir = tmp.path();
+    write(dir, "CLAUDE.md", "# Mine\n");
+    write(dir, "other/CLAUDE.md", "# Theirs\n");
+    symlink("other/CLAUDE.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    let asked = init_with(dir, "--check").stderr;
+    assert!(asked.contains("no @AGENTS.md import"), "{asked}");
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(read(dir, "CLAUDE.md"), "@AGENTS.md\n\n# Mine\n");
+}
+
+#[test]
+fn a_tracked_file_under_an_ignored_folder_is_no_gap() {
+    let tmp = repository("init-tracked");
+    let dir = tmp.path();
+    write(dir, ".gitignore", ".claude/bin/\n.worktrees/\n");
+    write(dir, ".claude/bin/tool", "x\n");
+    git(dir, &["add", "-f", ".claude/bin/tool"]);
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
+fn a_file_that_cannot_be_looked_at_is_named_before_anything_is_written() {
+    let tmp = repository("init-docs-file");
+    let dir = tmp.path();
+    write(dir, "docs", "");
+    for out in [init(dir), init_with(dir, "--check")] {
+        assert_eq!(out.code, 1, "{}", out.stderr);
+        let named = "init: docs/conventions/core.md: ";
+        assert!(out.stderr.contains(named), "{}", out.stderr);
+    }
+    assert!(!dir.join("AGENTS.md").exists());
 }
 
 #[test]

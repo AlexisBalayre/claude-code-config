@@ -9,7 +9,7 @@ use crate::common::{git_command, same_place};
 use crate::nofollow::{Dir, Kind};
 use std::fs::Permissions;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::exit;
 
 const FILES: [(&str, &str); 4] = [
@@ -38,9 +38,9 @@ fn unfit(path: &str) -> Option<String> {
     let link = found.is_symlink();
     let why = if link && path == PROFILE {
         "is a link, which the worker launch refuses: make it a file"
-    } else if link && std::fs::read_link(path).is_ok_and(|to| to.is_absolute()) {
-        "is an absolute link, which leads a clone or worktree to no file of its own: \
-         make it relative"
+    } else if through_absolute_link(path) {
+        "is an absolute link or leads to one, which gives a clone or worktree no file of its \
+         own: make it relative"
     } else {
         match (
             Path::new(path).canonicalize(),
@@ -55,6 +55,23 @@ fn unfit(path: &str) -> Option<String> {
         }
     };
     Some(format!("{path} {why}"))
+}
+
+/// Whether any link on the way from `path` to its file is absolute.
+fn through_absolute_link(path: &str) -> bool {
+    let mut at = PathBuf::from(path);
+    // As many hops as Linux follows, so a loop of links ends.
+    for _ in 0..40 {
+        let Ok(to) = std::fs::read_link(&at) else {
+            return false;
+        };
+        if to.is_absolute() {
+            return true;
+        }
+        at.pop();
+        at.push(to);
+    }
+    false
 }
 
 /// As `unfit`, for CLAUDE.md, whose import is sure to be read through a link only when the link
@@ -298,15 +315,23 @@ fn unread_ignore() -> Option<&'static str> {
         .then_some(".gitignore is a link or not a file, which git does not read: make it a file")
 }
 
-/// Why git does not ignore the path `line` names, though `.gitignore` holds the line.
+/// Why the path `line` names is not sure to be ignored, though `.gitignore` holds the line.
 fn not_ignored(line: &str) -> Option<String> {
     let out = git_command()
         .args(["check-ignore", "-q", "--no-index", "--", line])
         .output();
-    // Only exit 1 says "not ignored"; `refuse_ignored` reports a git that fails.
-    out.is_ok_and(|out| out.status.code() == Some(1)).then(|| {
-        format!("git does not ignore {line}: a later `!` line or another ignore file undoes it")
-    })
+    // Only exit 0 says "ignored": git answers nothing for a path through a link, among others.
+    let why = match out {
+        Ok(out) if out.status.success() => return None,
+        Ok(out) if out.status.code() == Some(1) => {
+            return Some(format!(
+                "git does not ignore {line}: a later `!` line or another ignore file undoes it"
+            ))
+        }
+        Ok(out) => String::from_utf8_lossy(&out.stderr).trim_end().to_owned(),
+        Err(error) => format!("cannot run git: {error}"),
+    };
+    Some(format!("git cannot say whether it ignores {line}: {why}"))
 }
 
 /// Whether AGENTS.md has a table under its `## Conventions` heading.
@@ -333,6 +358,16 @@ fn rule_of(area: &str) -> String {
 fn committed() -> Vec<String> {
     let mut paths: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
     paths.extend(["CLAUDE.md".to_owned(), settings::PATH.to_owned()]);
+    // A link reaches a clone without its file when git ignores the file.
+    if let Ok(root) = Path::new(".").canonicalize() {
+        let targets: Vec<String> = paths
+            .iter()
+            .filter(|path| Path::new(path).is_symlink())
+            .filter_map(|path| Path::new(path).canonicalize().ok())
+            .filter_map(|at| Some(at.strip_prefix(&root).ok()?.to_str()?.to_owned()))
+            .collect();
+        paths.extend(targets);
+    }
     let rules = AREAS.map(rule_of).into_iter();
     paths.extend(rules.filter(|rule| Path::new(rule).is_symlink()));
     paths
