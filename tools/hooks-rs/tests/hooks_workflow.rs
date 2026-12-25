@@ -40,6 +40,13 @@ fn a_listed_file_moved_away_counts_as_touched() {
 }
 
 #[test]
+fn a_change_to_the_crate_alone_counts_as_touched() {
+    assert!(takes("hooks-crate", |repo| {
+        write(&repo.join("tools/hooks-rs/src/a.rs"), "fn a() {}\n");
+    }));
+}
+
+#[test]
 fn the_guards_pages_alone_are_untouched() {
     assert!(!takes("hooks-pages", |repo| {
         write(&repo.join("plugins/guards/docs/commands/verify.md"), "a\n");

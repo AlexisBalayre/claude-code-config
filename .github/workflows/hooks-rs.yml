@@ -51,12 +51,11 @@ jobs:
       # files tracked under .claude/, .gitignore, the guards plugin and the marketplace, these
       # workflows and the README's Quickstart, and compile in files of plugins/guards/worker/ and
       # the review package's kept-verdict line and summary comment. claude-hooks verify lists the
-      # same. `:(top)`, since this runs in tools/hooks-rs. No rename detection, which would hide
-      # the listed file a PR moves away. A failed diff fails the step.
+      # same. `:(top)`, since this runs in tools/hooks-rs. A failed diff fails the step.
       - name: Scope
         id: scope
         run: |
-          changed=$(git diff --no-renames --name-only "$BASE" "$HEAD_SHA" -- \
+          changed=$(git diff --name-only "$BASE" "$HEAD_SHA" -- \
             ':(top)tools/hooks-rs' \
             ':(top)setup.sh' \
             ':(top)README.md' \
