@@ -15,8 +15,9 @@ Documentation for this project, organised with [Diátaxis](https://diataxis.fr/)
 obligations only, while system description lives in `reference/`. Unfamiliar term? See the
 [Glossary](glossary.md).
 
-Pages still carrying `TODO(adapt)` markers are skeletons; `/guards:setup-project` fills them from the
-codebase.
+A template release ships the files under `skeleton/` in place of this repository's own docs. In a
+copy, a page still carrying `TODO(adapt)` markers is a skeleton; `/guards:setup-project` fills it from
+the codebase.
 
 ## Conventions index
 

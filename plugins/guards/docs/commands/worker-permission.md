@@ -14,7 +14,7 @@ An append of one line to a handoff of the worker's own, as the whole call: `echo
 Neither is allowed when the call or its directory names the settings, as below.
 The other two are allowed only when the launcher named the session's repository in `AGENT_GH_REPO=<owner>/<name>`.
 A `gh issue` call that names that repository with `-R` or `--repo`: a read of any issue, or a comment or new body on the worker's own issue, given inline with `--body` (never a file).
-With `WORKER_TRACKER_TOOL` set (below), the worker's ticket lives in another tracker and only the reads pass: a comment or new body takes the grant route.
+With a tracker recorded (`TRACKER_ID_PATTERN` or `WORKER_TRACKER_TOOL`, see [`worker-launch`](worker-launch.md)), the worker's ticket lives in that tracker and only the reads pass: a comment or new body takes the grant route.
 A lone `git push origin <prefix>/issue-<N>` of the checked-out branch of the worker's own issue, to the URL the file `AGENT_APPROVED_PLANS` names lists for it, which must be that repository's (the URL's whole path is the `<owner>/<name>`).
 `<prefix>` is `WORKTREE_BRANCH_PREFIX` (default `feature`) as the main checkout's `project.env` sets it, never the worktree's copy.
 Refuses a push in any other shape.
@@ -22,7 +22,7 @@ An `mcp__*` call first meets a refusal of its own, closed and with no `gh` word 
 It then allows, with no grant, a sandboxed `mcp__*` call on the worker's own ticket, by the `WORKER_TRACKER_*` keys of `.claude/project.env` (all empty by default), read from the main checkout's copy at each call, never from the worktree's, which the branch carries.
 The first key of `WORKER_TRACKER_OWN_KEYS` (space-separated) is the ticket key: it names the ticket, and must be present at the top level of the input. An empty or blank list allows no call, an id-only one included.
 A key named `owner`, `repo` or `repository` must name `AGENT_GH_REPO`'s owner, name or `<owner>/<name>` (a string).
-With `WORKER_TRACKER_TOOL` empty, the tool and its server are not checked, so the list covers every tool of every server in `WORKER_MCP_CONFIG`: every top-level key of the input is listed in `WORKER_TRACKER_OWN_KEYS`, and the ticket key's value, a string or a number, equals the worker's issue number (compared as text, as `AGENT_WORKER` names it).
+With `WORKER_TRACKER_TOOL` empty, the tool and its server are not checked, so the list covers every tool of every server in `WORKER_MCP_CONFIG`: every top-level key of the input is listed in `WORKER_TRACKER_OWN_KEYS`, and the ticket key's value, a string or a number, equals the worker's ticket id, compared as text: the issue number as `AGENT_WORKER` names it, with `WORKER_TRACKER_ID_PREFIX` glued in front when `TRACKER_ID_PATTERN` is set.
 With `WORKER_TRACKER_TOOL` set, the ticket key holds `WORKER_TRACKER_ID_PREFIX` glued to that number (`T-12`; with an empty prefix, the bare number), and two calls are allowed: that exact tool with keys listed in `WORKER_TRACKER_OWN_KEYS`, and a tool listed in `WORKER_TRACKER_READ_TOOLS` with no key but the ticket key and those of `WORKER_TRACKER_READ_KEYS`.
 The value of a listed key other than the ticket key and `owner`, `repo` and `repository` is not read.
 So list only write keys a call can use on its own ticket (`id`, `body`, `state`), never one that names another ticket or a parent, and only read keys that name no entity (`fields`, `limit`, `cursor`).

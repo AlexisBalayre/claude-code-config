@@ -35,9 +35,22 @@ if git show-ref --verify --quiet "refs/heads/$branch" ||
   die "$branch exists from an earlier run: finish it (.claude/bin/claude-hooks verify, git push -u origin $branch, gh pr create --draft) or delete it, then rerun."
 fi
 git checkout -q -b "$branch" "origin/$trunk"
-if ! git merge --no-ff -m "$title" FETCH_HEAD; then
-  die "resolve the conflicts and run git commit; then run .claude/bin/claude-hooks verify, git push -u origin $branch and gh pr create --draft."
-fi
+next="run .claude/bin/claude-hooks verify, git push -u origin $branch and gh pr create --draft."
+merged=0
+git merge --no-ff --no-commit -m "$title" FETCH_HEAD || merged=$?
+git rev-parse -q --verify MERGE_HEAD >/dev/null || die "git merge did not start (status $merged)."
+# Upstream's text in these describes upstream: this repository keeps its own.
+for path in AGENTS.md docs/conventions/core.md docs/conventions/testing.md \
+  docs/explanation/security-model.md docs/reference/architecture.md docs/glossary.md; do
+  if git cat-file -e "HEAD:$path" 2>/dev/null; then
+    git checkout -q HEAD -- "$path"
+  else
+    git rm -qf --ignore-unmatch -- "$path"
+  fi
+done
+[ -z "$(git diff --name-only --diff-filter=U)" ] ||
+  die "resolve the conflicts and run git commit; then $next"
+git commit -q -m "$title" || die "fix what refused the commit and run git commit; then $next"
 # The pre-push hook refuses a tree that has no green verify record.
 [ ! -x .claude/bin/claude-hooks ] || .claude/bin/claude-hooks verify
 git push -q -u origin "$branch"

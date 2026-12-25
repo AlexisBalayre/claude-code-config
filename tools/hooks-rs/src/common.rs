@@ -200,7 +200,7 @@ pub fn refuse_worktree_config(common: &Path) -> Result<(), String> {
     ))
 }
 
-fn same_place(a: &Path, b: &Path) -> bool {
+pub fn same_place(a: &Path, b: &Path) -> bool {
     matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
@@ -542,6 +542,20 @@ impl Config {
     /// The profile's own value of `key`, the environment not consulted.
     pub fn own(&self, key: &str) -> Option<&str> {
         self.0.get(key).map(String::as_str)
+    }
+
+    /// `TRACKER_ID_PATTERN`, held to a whole id; None when the file leaves it empty. Never from
+    /// the environment: the session being checked could set it.
+    pub fn id_pattern(&self) -> Result<Option<regex_lite::Regex>, String> {
+        let pattern = self.own("TRACKER_ID_PATTERN").unwrap_or_default().trim();
+        if pattern.is_empty() {
+            return Ok(None);
+        }
+        // Compiled alone first: the group would otherwise close a stray parenthesis of its own.
+        regex_lite::Regex::new(pattern)
+            .and_then(|_| regex_lite::Regex::new(&format!("^(?:{pattern})$")))
+            .map(Some)
+            .map_err(|error| format!("TRACKER_ID_PATTERN is no regex: {error}"))
     }
 
     /// A key the file leaves out falls back to the environment, as sourcing does, except a
