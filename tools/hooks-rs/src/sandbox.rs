@@ -87,7 +87,10 @@ fn home() -> Option<PathBuf> {
 /// the branch writes. The branch's commands get the whole one back.
 pub fn trust_path() {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::set_var(GATE_PATH, &path);
+    // `verify <commit id>` runs itself again with `PATH` already cut down.
+    if std::env::var_os(GATE_PATH).is_none() {
+        std::env::set_var(GATE_PATH, &path);
+    }
     let main = anchor_here().ok().flatten().map(|(main, _)| main);
     let target = std::env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty());
     let written: Vec<PathBuf> = main
@@ -110,14 +113,13 @@ fn gate_path() -> OsString {
         .unwrap_or_default()
 }
 
-/// The words that give a command with no sandbox the caller's `PATH` back.
+/// The words that give a command with no sandbox the caller's `PATH` back, and no `GATE_PATH`
+/// for a `verify` it runs to take over its own.
 fn unsandboxed() -> Vec<String> {
-    let path = gate_path();
-    if std::env::var_os("PATH").as_ref() == Some(&path) {
-        return Vec::new();
-    }
-    let path = format!("PATH={}", path.to_string_lossy());
-    vec!["/usr/bin/env".into(), path]
+    let path = format!("PATH={}", gate_path().to_string_lossy());
+    ["/usr/bin/env", "-u", GATE_PATH, &path]
+        .map(String::from)
+        .to_vec()
 }
 
 /// A new folder only this user reads, directly under /tmp: a unix socket's path below it must fit

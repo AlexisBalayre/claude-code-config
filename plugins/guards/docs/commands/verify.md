@@ -24,7 +24,7 @@ A red run's last stderr line is `verify: red: <gate>`, followed by ` -- failing:
 - **macOS:** no Apple Events, no Launch Services, no keychain, no unix socket outside the writable folders.
 
 `CARGO_HOME` is `verify-cargo-home` beside `CARGO_TARGET_DIR` where that names a folder outside the checkout, as in `verify <commit id>`, and in the state directory otherwise. It is kept between runs, as the build folder is, so one branch's code can change what a later run builds; its `config`, `config.toml`, `env` and `bin` are deleted as each run starts, and `verify` stops where one cannot be.
-`verify-data` keeps what an install leaves outside the checkout for the next run, such as uv's Pythons; every branch shares it, and what a tool keeps in `HOME` instead goes with the run. Where it cannot be made, the run uses a folder that goes too.
+`verify-data` keeps what an install leaves outside the checkout for the next run, such as uv's Pythons; every checkout of the repository and every branch share it, so a verify of one branch can rewrite a Python that the main checkout's venv links to, and what a tool keeps in `HOME` instead goes with the run. Where it cannot be made, the run uses a folder that goes too.
 Before any command of its own, `verify` drops from `PATH` each relative entry and each one in the main checkout or `CARGO_TARGET_DIR`; the branch's commands get the whole `PATH`.
 A run that a signal ends leaves its `HOME` and `TMPDIR` under `/tmp`; a run a day or more later deletes them.
 

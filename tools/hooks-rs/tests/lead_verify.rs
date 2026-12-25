@@ -1652,6 +1652,26 @@ fn refuses_a_test_binary_name_that_is_not_one() {
     );
 }
 
+/// The run of a commit runs itself again twice, and the gates still get the caller's `PATH`.
+#[test]
+fn the_lead_s_run_of_a_commit_keeps_the_callers_path() {
+    let fixture = Fixture::new("caller-path");
+    let env = "VERIFY_SANDBOX=\"off\"\nTEST_CMD=\"own-tool && ! printenv VERIFY_GATE_PATH\"\n";
+    write(&fixture.main.join(".claude/project.env"), env);
+    executable(&fixture.tree.join("bin/own-tool"), "#!/bin/sh\ntrue\n");
+    git(&fixture.tree, &["add", "bin"]);
+    git(&fixture.tree, &["commit", "-qm", "tool"]);
+    let head = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+
+    let path = format!(
+        "bin:{}:{}",
+        fixture.root().join("bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = fixture.verify(&head, &[("PATH", &path)]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
 /// The lead's run of a commit: contained, and by the lead's profile, not the branch's.
 #[test]
 fn the_lead_s_run_of_a_commit_is_contained() {
