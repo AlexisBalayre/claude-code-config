@@ -354,11 +354,60 @@ fn a_diff_hides_no_character_no_deletion_and_no_file_an_attribute_names() {
     let fixture = Fixture::new("round-diff-hidden");
     git(&fixture.tree, &["rm", "-q", "a.txt"]);
     write(&fixture.tree.join(".gitattributes"), "* -diff\n");
-    fixture.commit("c.txt", "x\u{202e}y\u{200b}z\r\n", "Agent-Session: w-1");
+    fixture.commit("c.txt", "x\u{202e}y\u{200b}z\0\r\n", "Agent-Session: w-1");
     let out = fixture.round(&["--diff"]);
     assert!(out.stdout.contains("\n-a\n"), "{}", out.stdout);
-    let shown = r"+x\u202ey\u200bz\u000d";
+    let shown = r"+x\u202ey\u200bz\u0000\u000d";
     assert!(out.stdout.contains(shown), "{}", out.stdout);
+}
+
+#[test]
+fn a_diff_is_shown_up_to_14_000_bytes_as_escaped_and_not_one_past() {
+    let fixture = Fixture::new("round-diff-limit");
+    let round = |line: String| {
+        fixture.commit("c.txt", &format!("{line}\n"), "Agent-Session: w-1");
+        fixture.round(&["--diff"])
+    };
+    let size = |out: &Output| -> usize {
+        let header = out.stdout.lines().find(|line| line.starts_with("diff: "));
+        let bytes = header.and_then(|line| line.split(", ").nth(1));
+        let number = bytes.and_then(|text| text.split(' ').next());
+        number.and_then(|n| n.parse().ok()).expect("a size")
+    };
+    let overhead = size(&round("x".into())) - 1;
+    let at = round("x".repeat(14_000 - overhead));
+    assert_eq!(size(&at), 14_000);
+    assert!(!at.stdout.contains("NOT SHOWN"), "{}", at.stdout);
+    let past = round("x".repeat(14_001 - overhead));
+    assert!(past.stdout.contains("NOT SHOWN"), "{}", past.stdout);
+    // About 3,000 bytes as git prints them, 18,000 as shown.
+    let tabs = round("\t".repeat(3_000));
+    assert!(tabs.stdout.contains("NOT SHOWN"), "{}", tabs.stdout);
+}
+
+#[test]
+fn a_diff_shows_a_gitlink_whatever_the_git_config_says() {
+    let fixture = Fixture::new("round-diff-gitlink");
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let link = format!("160000,{sha},sub");
+    git(
+        &fixture.tree,
+        &["update-index", "--add", "--cacheinfo", &link],
+    );
+    git(
+        &fixture.tree,
+        &["commit", "-qm", "gitlink", "-m", "Agent-Session: w-1"],
+    );
+    let config = fixture.tmp.path().join("gitconfig");
+    write(
+        &config,
+        "[diff]\n\tsubmodule = log\n\tignoreSubmodules = all\n",
+    );
+    let mut command = fixture.command(&fixture.main);
+    command.env("GIT_CONFIG_GLOBAL", &config);
+    let out = run(command.args(["w-1", "--diff"]), "");
+    let shown = format!("\n+Subproject commit {sha}\n");
+    assert!(out.stdout.contains(&shown), "{}", out.text());
 }
 
 #[test]

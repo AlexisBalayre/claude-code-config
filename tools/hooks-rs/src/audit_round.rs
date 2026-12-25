@@ -11,8 +11,8 @@ use std::process::exit;
 
 const USAGE: &str =
     "usage: claude-hooks audit-round <worker> [--body <file>] [--title <text>] [--diff]";
-/// Past this `--diff` prints no line of the diff: `tool-result-size` refuses a longer result, and
-/// a diff cut to fit would read as the whole one.
+/// Past this `--diff` prints no line of the diff: `tool-result-size` warns past 20,000 characters,
+/// which the audit lines share, and a diff cut to fit would read as the whole one.
 const DIFF_BYTES: usize = 14_000;
 
 pub fn run(args: &[String]) {
