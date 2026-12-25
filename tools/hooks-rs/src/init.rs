@@ -28,7 +28,8 @@ const PROFILE: &str = FILES[0].0;
 const AREAS: [&str; 2] = ["core", "testing"];
 
 /// Why what is at `path` will not serve as the file it names; None for a file, a link a clone
-/// is sure to follow (see `unreached`; never at `PROFILE`), or nothing at all.
+/// is sure to follow (see `unreached`; never at `PROFILE` or the
+/// settings file), or nothing at all.
 fn unfit(path: &str) -> Option<String> {
     let found = match std::fs::symlink_metadata(path) {
         Ok(found) => found,
@@ -36,7 +37,7 @@ fn unfit(path: &str) -> Option<String> {
         Err(error) => return Some(format!("{path}: {error}")),
     };
     let link = found.is_symlink();
-    let why = if link && path == PROFILE {
+    let why = if link && [PROFILE, settings::PATH].contains(&path) {
         "is a link, which the worker launch refuses: make it a file"
     } else if std::fs::read_link(path).is_ok_and(|to| to.is_absolute()) {
         "is an absolute link, which gives a clone or worktree no file of its own: make it \
@@ -437,6 +438,7 @@ fn check() {
             gaps.push(format!("{path} is missing"));
         }
     }
+    gaps.extend(unfit(settings::PATH));
     if let Some(why) = unfit_import() {
         gaps.push(why);
     } else if !imports_itself() && !has_line("CLAUDE.md", imports) {
@@ -527,7 +529,8 @@ pub fn run(args: &[String]) {
         return check();
     }
     // All of them, before anything is written.
-    let bad: Vec<String> = FILES.iter().filter_map(|(path, _)| unfit(path)).collect();
+    let read = FILES.iter().map(|(path, _)| *path).chain([settings::PATH]);
+    let bad: Vec<String> = read.filter_map(unfit).collect();
     if !bad.is_empty() {
         for why in bad {
             eprintln!("init: {why}");

@@ -970,6 +970,39 @@ fn a_link_to_a_file_git_ignores_is_named() {
 const NOT_STRAIGHT: &str = "does not point straight at its file";
 
 #[test]
+fn a_link_in_a_folder_to_a_file_git_ignores_is_named() {
+    let tmp = repository("init-ignored-nested-target");
+    let dir = tmp.path();
+    write(dir, "docs/conventions/notes.md", "# Mine\n");
+    write(dir, ".gitignore", "docs/conventions/notes.md\n");
+    let doc = dir.join("docs/conventions/core.md");
+    symlink("notes.md", doc).expect("link the doc");
+    let out = init_with(dir, "--check");
+    let named = "git ignores docs/conventions/notes.md";
+    assert!(out.stderr.contains(named), "{}", out.stderr);
+}
+
+#[test]
+fn a_linked_settings_file_is_named() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        eprintln!("skipped: the sandbox refuses a .claude/settings.json write");
+        return;
+    }
+    // Each case: a target git ignores, then one in a submodule.
+    for target in ["private/settings.json", "shared/notes.md"] {
+        let tmp = repository("init-linked-settings");
+        let dir = tmp.path();
+        submodule(dir);
+        write(dir, ".gitignore", "private/\n");
+        write(dir, target, "{}");
+        fs::create_dir_all(dir.join(".claude")).expect("make .claude");
+        let to = format!("../{target}");
+        symlink(to, dir.join(SETTINGS)).expect("link the settings");
+        refused(dir, SETTINGS, LINK_AT_LAUNCH);
+    }
+}
+
+#[test]
 fn a_link_that_does_not_point_straight_at_its_file_is_named() {
     let doc = "docs/conventions/core.md";
     // Each case: the links to make, as (link, target), and the file that is named.
