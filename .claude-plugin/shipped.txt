@@ -2,7 +2,6 @@ core/agents/architecture-explainer
 core/agents/convention-checker
 core/agents/migration-reviewer
 core/agents/security-reviewer
-core/skills/adapt-to-project
 core/skills/address-review-comments
 core/skills/file-ticket
 core/skills/pr-description
@@ -12,6 +11,7 @@ engineering/skills/obsidian-vault
 guards/agents/comment-pruner
 guards/skills/ci-and-agent-config
 guards/skills/lead
+guards/skills/setup-project
 review/agents/review-adjudicator
 review/agents/review-correctness
 review/agents/review-perf

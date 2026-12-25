@@ -21,7 +21,7 @@ A copy you edited needs a choice before you delete it ([ADR 0004](../adr/0004-a-
 
 ### The installer
 
-Every copy holds a second installer for the same binary: the README quickstart copies `setup.sh`, and only `tools/` is optional. With the `guards` plugin, its setup script is the installer, so every copy deletes its `setup.sh` (at the root, or under `scripts/` in an older copy), and a copy that took `tools/` deletes the crate too:
+Every copy holds a second installer for the same binary, `setup.sh`, and `tools/` only where it took the CI review. With the `guards` plugin, its setup script is the installer, so every copy deletes its `setup.sh` (at the root, or under `scripts/` in an older copy), and a copy that took `tools/` deletes the crate too:
 
 | Local path | Replaced by |
 | --- | --- |
@@ -49,7 +49,6 @@ Deleting `tools/hooks-rs/` also breaks each workflow step that builds the crate 
 
 | Local path | Replaced by |
 | --- | --- |
-| `.claude/skills/adapt-to-project/` | `core:adapt-to-project` |
 | `.claude/skills/address-review-comments/` | `core:address-review-comments` |
 | `.claude/skills/file-ticket/` | `core:file-ticket` |
 | `.claude/skills/pr-description/` | `core:pr-description` |
@@ -89,9 +88,8 @@ Deleting `tools/hooks-rs/` also breaks each workflow step that builds the crate 
 | --- | --- |
 | `.claude/skills/ci-and-agent-config/` | `guards:ci-and-agent-config` |
 | `.claude/skills/lead/` | `guards:lead` |
+| `.claude/skills/adapt-to-project/` | `guards:setup-project` |
 | `.claude/agents/comment-pruner.md` | `guards:comment-pruner` |
-
-The pinned `comment-pruner` hook still tells the session to dispatch the bare name `comment-pruner`, which stops resolving once this file is gone. Dispatch `guards:comment-pruner` yourself until a later pin prints it, as the [guards README](../../plugins/guards/README.md) says.
 
 ## 3. Drop the hook entries from the settings
 

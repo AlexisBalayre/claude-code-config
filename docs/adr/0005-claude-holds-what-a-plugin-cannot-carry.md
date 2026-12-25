@@ -1,6 +1,6 @@
 # 0005. `.claude/` holds only what a plugin cannot carry
 
-- Status: accepted
+- Status: accepted, superseded in part by [0007](0007-set-a-project-up-from-the-installed-plugins.md)
 - Date: 2026-12-21
 
 ## Context
