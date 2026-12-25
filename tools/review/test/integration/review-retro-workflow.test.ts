@@ -283,6 +283,12 @@ describe("the retro's read of a PR", () => {
     expect(CODE).toContain("nodes { author { login } state body }");
   });
 
+  // GitHub rejects an undeclared or a missing variable; the stub does not.
+  it("declares the page cursor and names the PR in both reads", () => {
+    expect(CODE).toContain("$number: Int!, $endCursor: String)");
+    expect(CODE.match(/-F number="\$number"/g)).toHaveLength(2);
+  });
+
   it("fails the run when the reviews cannot be read", () => {
     expect(collect({ reviews: null }).status).not.toBe(0);
   });
