@@ -1,0 +1,93 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-25T15:51:16.479Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51809689383",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51809689383",
+  "actor": "AlexisBalayre",
+  "commit_sha": "136c892e4b6491d50661717937b91755e0f3201f",
+  "source": "pr",
+  "pr_number": 580,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A tests-only delta of a fix, whose new cases must fail under the reverts they target."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "A 21-line tests-only delta with one added comment."
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "f204471433504edfaa5dfb96865e0be8030a213e",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "219",
+      "description": "Test adequacy: reverting `.flat_map(str::split_ascii_whitespace)` to `.flat_map(str::split_whitespace)` passes the suite, because no CLAUDE.md case has non-ASCII whitespace.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "109",
+      "description": "Test adequacy: reverting `dir.create_private(&temp)?` to `dir.open(&temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?` in `replace` passes the suite. The temporary copy of CLAUDE.md would again be created with mode 0666 minus the umask.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6403437999999999,
+  "duration_ms": 48037,
+  "num_turns": 12,
+  "tokens": {
+    "input": 8,
+    "output": 4700,
+    "cache_read": 167153,
+    "cache_creation": 65405,
+    "total": 237266
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 22,
+      "output": 9607,
+      "cache_read": 295098,
+      "cache_creation": 166645,
+      "cost_usd": 0.6403437999999999
+    }
+  ],
+  "permission_denials": []
+}
