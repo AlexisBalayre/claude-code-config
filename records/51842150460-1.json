@@ -1,0 +1,210 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T20:21:51.422Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51842150460",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51842150460",
+  "actor": "AlexisBalayre",
+  "commit_sha": "62311d5dd4f6d47825f4a868d824060359fe1e88",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 605,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Mixed diff with new Rust logic; floor tier, carrying the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Floor tier; the lead reads untrusted worker diffs and protected-write rules move to a new file."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New command flag with tests in one Rust module."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Skill and doc prose moved and rewritten."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, about 250 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #594 read; four claimed Done items."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Two test-adequacy importants in one small module."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "202",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-nofollow-log-write",
+      "description": "Test adequacy: replacing `crate::common::write_nofollow(&log, &text)` with `std::fs::write(&log, &text)` (line 202) passes the suite, although it would follow a link planted at the log path and overwrite its target. a_diff_log_that_cannot_be_written_stops_the_round only makes `logs` a file, which fails in ensure_dir before the write; a_long_diff_is_not_shown_and_its_log_holds_all_of_it writes to a fresh path.",
+      "body": "**Test adequacy.** The diff log is written with `write_nofollow`, but no test fails if it becomes `std::fs::write(&log, &text)`. The existing failure test stops at `ensure_dir`, before the write. A worker is already denied writes to `logs/`, so this covers the second layer of protection.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/62311d5dd4f6d47825f4a868d824060359fe1e88/tools/hooks-rs/src/audit_round.rs#L199-L208\n\nA test that would catch it (not compiled or run in this review):\n\n```rust\n#[test]\nfn a_linked_diff_log_is_not_written_through() {\n    let fixture = Fixture::new(\"round-diff-log-link\");\n    fixture.commit(\"long.txt\", &\"a line\\n\".repeat(3000), \"Agent-Session: w-1\");\n    let head = common::git_stdout(&fixture.tree, &[\"rev-parse\", \"HEAD\"]);\n    let logs = fixture.work.join(\"logs\");\n    std::fs::create_dir_all(&logs).expect(\"create the log directory\");\n    let victim = fixture.work.join(\"victim\");\n    write(&victim, \"kept\\n\");\n    let log = logs.join(format!(\"audit-diff-{}.diff\", &head[..7]));\n    std::os::unix::fs::symlink(&victim, log).expect(\"plant the link\");\n    let out = fixture.round(&[\"--diff\"]);\n    assert_eq!(out.code, 2, \"{}\", out.text());\n    assert_eq!(std::fs::read_to_string(&victim).unwrap(), \"kept\\n\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "102",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-git-exit-status",
+      "description": "Test adequacy: replacing `out.status.success().then_some(out.stdout)` in read_bytes (line 102) with `Some(out.stdout)` passes the suite. A failed `git diff` would then print an empty or partial diff as the whole one (`diff: 0 lines, 0 bytes`) and the round could still PASS. No test in tests/audit_round.rs makes this call fail; a_diff_log_that_cannot_be_written_stops_the_round covers only the log write.",
+      "body": "**Test adequacy.** `read_bytes`'s status check is what stops a failed `git diff` from reading as the whole diff. With `Some(out.stdout)` instead, no test fails. Earlier reads of the same range already refuse when git cannot read it, so only a failure of this later call reaches the check. A `git` shim on `PATH` that fails only the `-U3` call can produce one.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/62311d5dd4f6d47825f4a868d824060359fe1e88/tools/hooks-rs/src/lead_store.rs#L99-L103\n\nA test that would catch it (not compiled or run in this review):\n\n```rust\n#[test]\nfn a_diff_git_fails_to_print_stops_the_round() {\n    use std::os::unix::fs::PermissionsExt;\n    let fixture = Fixture::new(\"round-diff-git-fails\");\n    let bin = fixture.tmp.path().join(\"bin\");\n    common::writing_executable(|| {\n        let shim = bin.join(\"git\");\n        write(\n            &shim,\n            \"#!/bin/sh\\nfor a; do [ \\\"$a\\\" = -U3 ] && exit 1; done\\nPATH=\\\"$REAL_PATH\\\" exec git \\\"$@\\\"\\n\",\n        );\n        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();\n    });\n    let path = std::env::var(\"PATH\").expect(\"PATH\");\n    let mut command = fixture.command(&fixture.main);\n    command\n        .env(\"REAL_PATH\", &path)\n        .env(\"PATH\", format!(\"{}:{path}\", bin.display()));\n    let out = run(command.args([\"w-1\", \"--diff\"]), \"\");\n    assert_eq!(out.code, 2, \"{}\", out.text());\n    assert!(!out.stdout.contains(\"PASS\"), \"{}\", out.stdout);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "180",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-diff-no-renames",
+      "description": "Test adequacy: removing `\"--no-renames\",` from print_diff's args (line 180) passes the whole suite. Porcelain `git diff` detects renames by default, so a renamed file would show only `rename from`/`rename to`, with none of its content. No test in tests/audit_round.rs renames a file under --diff: a_diff_hides_no_character_no_deletion_and_no_file_an_attribute_names removes a.txt but adds no file with the same content.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "175-178",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-diff-config-flags",
+      "description": "Test adequacy: removing any of `\"-U3\"`, `\"--no-color\"` or `\"--no-ext-diff\"` (lines 175-178) passes the suite. With the lead's `diff.context`, `color.diff=always` or `diff.external` set, the printed diff would lose its context, fill with escape codes, or be replaced by the external tool's output. a_diff_shows_a_gitlink_whatever_the_git_config_says sets only `diff.submodule` and `diff.ignoreSubmodules`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "186-188",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-non-utf8-diff",
+      "description": "Test adequacy: replacing `lead.read_bytes(&args)` (lines 186-188) with `lead.read(&args).map(String::into_bytes)` passes the suite. `Pinned::read` decodes lossily, so every invalid byte would print as `\\ufffd` instead of `\\xNN`, and different bytes would look the same. a_diff_hides_no_character_no_deletion_and_no_file_an_attribute_names commits only valid UTF-8.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "172-173",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-quotepath-flag",
+      "description": "Test adequacy: removing `\"-c\", \"core.quotePath=false\"` from print_diff passes, because no --diff test uses a non-ASCII file name; headers would show git's octal quoting instead of the `\\uXXXX` form. Test: in a new case, `fixture.commit(\"\\u{e9}.txt\", \"x\\n\", \"Agent-Session: w-1\"); let out = fixture.round(&[\"--diff\"]); assert!(out.stdout.contains(r\"+++ b/\\u00e9.txt\"), \"{}\", out.text());`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "193",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "weak-store-line-assertion",
+      "description": "Test adequacy: a_short_diff_is_printed_before_the_verdict asserts only the `store: ` prefix, so printing `lead.work.display()` instead of `lead.store().display()` passes. Assert the whole line in that test: `assert!(out.stdout.contains(&format!(\"\\nstore: {}\\n\", fixture.work.join(\"store.git\").display())), \"{}\", out.stdout);`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/audit_round.rs",
+      "line": "424-429",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test",
+      "description": "`a_repeated_diff_flag_is_refused` covers the same path as the existing `a_repeated_or_unknown_option_is_a_usage_error` (lines 277-292), which already tests a repeated `--title` and a repeated `--body`. Delete the new test, add `&[\"--diff\", \"--diff\"],` to its `cases` array and change `[&[&str]; 3]` to `4` (-8 +2). Nothing is lost: the table test asserts exit code 2 and also that stderr contains `usage:`, which the new test does not check.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.6741708000000006,
+  "duration_ms": 225111,
+  "num_turns": 24,
+  "tokens": {
+    "input": 16,
+    "output": 20734,
+    "cache_read": 531220,
+    "cache_creation": 84534,
+    "total": 636504
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 84,
+      "output": 51914,
+      "cache_read": 1545990,
+      "cache_creation": 355874,
+      "cost_usd": 1.6903929999999998
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 42,
+      "output": 19132,
+      "cache_read": 922824,
+      "cache_creation": 283281,
+      "cost_usd": 1.9837778000000001
+    }
+  ],
+  "permission_denials": []
+}
