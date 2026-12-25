@@ -27,6 +27,7 @@ fn clean() -> bool {
 }
 
 pub fn run(args: &[String]) {
+    sandbox::trust_path();
     if !args.is_empty() {
         return lead_store::verify(args);
     }

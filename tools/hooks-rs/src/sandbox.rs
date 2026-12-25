@@ -3,9 +3,12 @@
 //! only the checkout, its build directory and a scratch folder of the run. The network is open.
 // setsid, the descriptor flags and signal forwarding have no safe std form.
 #![allow(unsafe_code)]
-use crate::common::{agent_work, git, Config};
+use crate::common::{agent_work, anchor_here, git, Config};
 use crate::worker_launch::denied_reads;
 use crate::worker_merge::fresh_dir;
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -17,6 +20,8 @@ const KEY: &str = "VERIFY_SANDBOX";
 /// Names the sandbox tool in place of the system's, for the tests. The canaries judge whatever
 /// it names, so it cannot pass for a sandbox without being one.
 const TOOL: &str = "VERIFY_SANDBOX_TOOL";
+/// Carries the caller's `PATH` to the branch's commands, past `trust_path`.
+const GATE_PATH: &str = "VERIFY_GATE_PATH";
 const NAME: &str = if cfg!(target_os = "macos") {
     "seatbelt"
 } else {
@@ -78,6 +83,43 @@ fn home() -> Option<PathBuf> {
         .map(real)
 }
 
+/// Keep on `PATH` only what a command of this run may come from: no relative entry, and nothing
+/// the branch writes. The branch's commands get the whole one back.
+pub fn trust_path() {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::set_var(GATE_PATH, &path);
+    let main = anchor_here().ok().flatten().map(|(main, _)| main);
+    let target = std::env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty());
+    let written: Vec<PathBuf> = main
+        .into_iter()
+        .chain(target.map(PathBuf::from).filter(|dir| dir.is_absolute()))
+        .flat_map(|dir| [real(&dir), dir])
+        .collect();
+    let inside = |entry: &Path| written.iter().any(|dir| entry.starts_with(dir));
+    let trusted = std::env::split_paths(&path)
+        .filter(|entry| entry.is_absolute() && !inside(entry) && !inside(&real(entry)));
+    if let Ok(trusted) = std::env::join_paths(trusted) {
+        std::env::set_var("PATH", trusted);
+    }
+}
+
+/// The `PATH` of the branch's commands.
+fn gate_path() -> OsString {
+    std::env::var_os(GATE_PATH)
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default()
+}
+
+/// The words that give a command with no sandbox the caller's `PATH` back.
+fn unsandboxed() -> Vec<String> {
+    let path = gate_path();
+    if std::env::var_os("PATH").as_ref() == Some(&path) {
+        return Vec::new();
+    }
+    let path = format!("PATH={}", path.to_string_lossy());
+    vec!["/usr/bin/env".into(), path]
+}
+
 /// A new folder only this user reads, directly under /tmp: a unix socket's path below it must fit
 /// in 103 bytes.
 fn scratch_dir(prefix: &str) -> Result<PathBuf, String> {
@@ -89,15 +131,34 @@ fn scratch_dir(prefix: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Give this user every folder of `dir` again, following no link.
+fn open_up(dir: &Path) {
+    if !dir.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        return;
+    }
+    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        open_up(&entry.path());
+    }
+}
+
+/// Delete `dir`, with the folders a tool left read-only, as Go does its module cache.
+fn remove(dir: &Path) -> std::io::Result<()> {
+    std::fs::remove_dir_all(dir).or_else(|_| {
+        open_up(dir);
+        std::fs::remove_dir_all(dir)
+    })
+}
+
 /// Delete the scratch folders of runs a signal ended before `leave`. No run lasts a day.
-fn sweep() {
+fn sweep(root: &Path) {
     let old = |entry: &std::fs::DirEntry| {
         let changed = entry.metadata().and_then(|meta| meta.modified());
         changed.is_ok_and(|at| at.elapsed().is_ok_and(|age| age.as_secs() > 86_400))
     };
-    for entry in std::fs::read_dir("/tmp").into_iter().flatten().flatten() {
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
         if entry.file_name().to_string_lossy().starts_with("chv-") && old(&entry) {
-            let _ = std::fs::remove_dir_all(entry.path());
+            let _ = remove(&entry.path());
         }
     }
 }
@@ -111,7 +172,7 @@ fn rustup_home() -> Option<PathBuf> {
 /// The toolchain folders of `PATH` that lie in a closed folder. A `bin` brings its `lib`,
 /// `libexec` and `include`, never its parent, which may hold credentials.
 fn toolchain(closed: &[PathBuf]) -> Vec<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = gate_path();
     let mut open = Vec::new();
     for entry in std::env::split_paths(&path).filter(|entry| entry.is_absolute()) {
         let entry = real(entry);
@@ -141,7 +202,7 @@ fn secret_name(name: &str) -> bool {
 
 /// The ignored secrets of a live checkout, and the other worktrees under a main checkout. A tree
 /// `verify` checked out itself holds none.
-fn live_secrets(checkout: &Path) -> Result<Vec<PathBuf>, String> {
+fn live_secrets(checkout: &Path, deps: &str) -> Result<Vec<PathBuf>, String> {
     let ignored = [
         "ls-files",
         "-z",
@@ -156,12 +217,22 @@ fn live_secrets(checkout: &Path) -> Result<Vec<PathBuf>, String> {
         .filter(|path| {
             !path
                 .split('/')
-                .any(|part| part == "node_modules" || part == "target")
+                .any(|part| ["node_modules", "target", "site-packages"].contains(&part))
+                && !deps
+                    .split_whitespace()
+                    .any(|dir| Path::new(path).starts_with(dir))
         })
         .filter(|path| path.split('/').any(secret_name))
         .map(|path| checkout.join(path))
         .collect();
     hidden.push(checkout.join(".worktrees"));
+    // A link hides its target too, where that is the checkout's own: bwrap mounts over no link.
+    let targets: Vec<PathBuf> = hidden
+        .iter()
+        .map(real)
+        .filter(|target| target.starts_with(checkout) && !hidden.contains(target))
+        .collect();
+    hidden.extend(targets);
     Ok(hidden)
 }
 
@@ -190,7 +261,7 @@ fn cargo_home(checkout: &Path, scratch: &Path) -> Result<PathBuf, String> {
         .and_then(Path::parent)
         // Inside the checkout it would leave the tree dirty.
         .filter(|dir| dir.is_absolute() && !dir.starts_with(checkout))
-        .map(|dir| dir.join("cargo-home"))
+        .map(|dir| dir.join("verify-cargo-home"))
         .or_else(|| Some(agent_work(checkout.to_str()?)?.join("verify-cargo-home")));
     let dir = match kept.map(|dir| own_dir(&dir, checkout)).transpose()? {
         Some(dir) if dir.is_dir() => dir,
@@ -207,12 +278,32 @@ fn cargo_home(checkout: &Path, scratch: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Where tools keep what an install in a live checkout points into, such as uv's Pythons: the
+/// run's `HOME` goes with the run.
+fn data_home(checkout: &Path, scratch: &Path) -> Result<PathBuf, String> {
+    let kept = checkout
+        .to_str()
+        .and_then(agent_work)
+        .and_then(|work| own_dir(&work.join("verify-data"), checkout).ok())
+        .filter(|dir| dir.is_dir());
+    match kept {
+        Some(dir) => Ok(dir),
+        None => own_dir(&scratch.join("data"), checkout),
+    }
+}
+
+/// The closed places name resolution reads: systemd's resolver, and where `link`, which is
+/// /etc/resolv.conf, leads.
+fn resolvers(link: &Path) -> [PathBuf; 2] {
+    [PathBuf::from("/run/systemd/resolve"), real(link)]
+}
+
 fn rules(
     config: &Config,
     checkout: &Path,
     git_dirs: &[PathBuf],
     live: bool,
-    own: [&Path; 2],
+    own: &[&Path],
 ) -> Result<Rules, String> {
     let system: &[&str] = if cfg!(target_os = "macos") {
         &[
@@ -233,9 +324,8 @@ fn rules(
     closed.sort();
     closed.dedup();
     let mut open = toolchain(&closed);
-    // systemd's resolver, which /etc/resolv.conf links to.
     if cfg!(target_os = "linux") {
-        open.push(PathBuf::from("/run/systemd/resolve"));
+        open.extend(resolvers(Path::new("/etc/resolv.conf")));
     }
     open.extend(rustup_home().map(real));
     open.extend(git_dirs.iter().map(real));
@@ -243,7 +333,7 @@ fn rules(
     let extra = config.get("VERIFY_ALLOWED_READS");
     open.extend(extra.split_whitespace().map(expand));
     let mut writable = vec![checkout.clone()];
-    writable.extend(own.map(Path::to_path_buf));
+    writable.extend(own.iter().map(|dir| dir.to_path_buf()));
     if let Some(target) = std::env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty()) {
         writable.push(own_dir(&checkout.join(target), &checkout)?);
     }
@@ -257,7 +347,7 @@ fn rules(
         .collect();
     if live {
         locked.push(checkout.join(".claude"));
-        hidden.extend(live_secrets(&checkout)?);
+        hidden.extend(live_secrets(&checkout, &config.get("DEPS_DIRS"))?);
     }
     Ok(Rules {
         closed,
@@ -350,6 +440,20 @@ fn profile(rules: &Rules) -> String {
         text + " (literal " + &quoted(path) + ")"
     });
     text += &format!("(deny file-write-unlink{roots})\n");
+    // Moving or cloning a folder above a denied path would give it a name no rule knows.
+    let above: BTreeSet<&Path> = rules
+        .hidden
+        .iter()
+        .chain(&rules.locked)
+        .flat_map(|path| path.ancestors().skip(1))
+        .filter(|dir| rules.writable.iter().any(|root| dir.starts_with(root)))
+        .collect();
+    if !above.is_empty() {
+        let above = above.iter().fold(String::new(), |text, path| {
+            text + " (literal " + &quoted(path) + ")"
+        });
+        text += &format!("(deny file-write-unlink file-clone{above})\n");
+    }
     text += "(deny network-outbound (remote unix-socket))
 (allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))
 ";
@@ -370,6 +474,9 @@ fn bwrap_args(rules: &Rules) -> Vec<String> {
         "--die-with-parent",
         "--unshare-pid",
         "--unshare-ipc",
+        // Run as root, bwrap would leave the command its capabilities, to unmount with.
+        "--cap-drop",
+        "ALL",
         "--ro-bind",
         "/",
         "/",
@@ -394,7 +501,7 @@ fn bwrap_args(rules: &Rules) -> Vec<String> {
     mount("--ro-bind", &rules.open);
     mount("--bind", &rules.writable);
     mount("--ro-bind", &rules.locked);
-    for path in &rules.hidden {
+    for path in rules.hidden.iter().filter(|path| !path.is_symlink()) {
         if path.is_dir() {
             args.extend(["--tmpfs".into(), text(path)]);
         } else if path.exists() {
@@ -436,6 +543,7 @@ fn prefix(
     rules: &Rules,
     scratch: &Path,
     cargo: &Path,
+    data: Option<&Path>,
 ) -> Result<Vec<String>, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let at = |name: &str| scratch.join(name).display().to_string();
@@ -448,8 +556,9 @@ fn prefix(
     // HOME moves, and rustup's toolchains do not move with it.
     let rustup = rustup_home().filter(|dir| dir.is_dir());
     words.extend(rustup.map(|dir| format!("RUSTUP_HOME={}", real(dir).display())));
+    words.extend(data.map(|dir| format!("XDG_DATA_HOME={}", dir.display())));
     let macos = cfg!(target_os = "macos");
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = gate_path();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     if macos {
         // /usr/bin/git is a shim that writes a cache outside the sandbox, and says so on stderr
@@ -566,7 +675,7 @@ pub fn enter(
         Ok(())
     };
     match config.get(KEY).as_str() {
-        "off" => return set("off", Vec::new(), None),
+        "off" => return set("off", unsandboxed(), None),
         "" => {}
         other => {
             return Err(format!(
@@ -575,15 +684,22 @@ pub fn enter(
         }
     }
     let tool = tool()?;
-    sweep();
+    sweep(Path::new("/tmp"));
     let scratch = scratch_dir("chv")?;
     let build = || -> Result<Vec<String>, String> {
         for name in ["home", "tmp"] {
             std::fs::create_dir(scratch.join(name)).map_err(|error| error.to_string())?;
         }
         let cargo = cargo_home(checkout, &scratch)?;
-        let rules = rules(config, checkout, git_dirs, live, [&scratch, &cargo])?;
-        let words = prefix(tool, &rules, &scratch, &cargo)?;
+        // A tree `verify` checked out goes with the run, and needs nothing kept.
+        let data = live.then(|| data_home(checkout, &scratch)).transpose()?;
+        let own: Vec<&Path> = [&scratch, &cargo]
+            .into_iter()
+            .chain(&data)
+            .map(PathBuf::as_path)
+            .collect();
+        let rules = rules(config, checkout, git_dirs, live, &own)?;
+        let words = prefix(tool, &rules, &scratch, &cargo, data.as_deref())?;
         canaries(&words, &scratch)?;
         Ok(words)
     };
@@ -598,7 +714,7 @@ pub fn enter(
             let worker = std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty());
             if worker && reason.contains("sandbox_apply") && outer_sandbox() {
                 eprintln!("verify: no sandbox of its own ({reason}): the worker's one holds.");
-                return set("worker sandbox, not verify's", Vec::new(), None);
+                return set("worker sandbox, not verify's", unsandboxed(), None);
             }
             Err(reason)
         }
@@ -629,15 +745,30 @@ pub fn name() -> &'static str {
 /// Delete the run's scratch folder. Every way out of `verify` passes here.
 pub fn leave() {
     if let Some(scratch) = ACTIVE.get().and_then(|active| active.scratch.as_ref()) {
-        let _ = std::fs::remove_dir_all(scratch);
+        if let Err(error) = remove(scratch) {
+            println!("left behind: {}: {error}", scratch.display());
+        }
     }
 }
 
 static GROUP: AtomicI32 = AtomicI32::new(0);
+/// A signal that came while `GROUP` named no group yet.
+static PENDING: AtomicI32 = AtomicI32::new(0);
 
 extern "C" fn forward(signal: libc::c_int) {
     let group = GROUP.load(Ordering::SeqCst);
     if group > 0 {
+        unsafe { libc::kill(-group, signal) };
+    } else {
+        PENDING.store(signal, Ordering::SeqCst);
+    }
+}
+
+/// Name the command's group to `forward`, and hand it what arrived before there was one.
+fn started(group: i32) {
+    GROUP.store(group, Ordering::SeqCst);
+    let signal = PENDING.swap(0, Ordering::SeqCst);
+    if signal != 0 && group > 0 {
         unsafe { libc::kill(-group, signal) };
     }
 }
@@ -687,7 +818,7 @@ pub fn run(args: &[String]) {
         exit(127)
     });
     let group = i32::try_from(child.id()).unwrap_or(0);
-    GROUP.store(group, Ordering::SeqCst);
+    started(group);
     let status = child.wait();
     GROUP.store(0, Ordering::SeqCst);
     if group > 0 {
@@ -707,3 +838,7 @@ pub fn run(args: &[String]) {
             .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
     )
 }
+
+#[cfg(test)]
+#[path = "sandbox_test.rs"]
+mod tests;

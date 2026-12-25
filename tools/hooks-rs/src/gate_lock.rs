@@ -378,6 +378,14 @@ pub fn run(args: &[String]) {
 /// Run `args` under one of the `count` slots of the gate lock of the repository `common_dir`,
 /// and exit with its status.
 pub fn hold(common_dir: &str, count: usize, label: String, args: &[String]) -> ! {
+    // In verify's sandbox, which verify enters under the lock, the lock is neither writable nor
+    // its holder visible.
+    let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    if !args.is_empty() && set("VERIFY_SANDBOXED") && set("GATE_LOCK_HELD") {
+        let err = Command::new(&args[0]).args(&args[1..]).exec();
+        eprintln!("gate-lock: exec: {}: {err}", args[0]);
+        exit(1);
+    }
     let c = |s: &str| CString::new(s).unwrap_or_default();
     // Every mkdir failure below reads as contention, so a lock that can never be made (git older
     // than 2.31 prints --path-format back, an unwritable .git) would wait forever.

@@ -1662,7 +1662,8 @@ fn the_lead_s_run_of_a_commit_is_contained() {
     let home = fixture.root().join("home");
     write(&home.join("notes"), "n\n");
     executable(&fixture.root().join("bin/cargo"), "#!/bin/sh\nexit 0\n");
-    let test = format!("TEST_CMD=\"! cat '{}'\"\n", home.join("notes").display());
+    let notes = home.join("notes").display().to_string();
+    let test = format!("INSTALL_CMD=\"! cat '{notes}'\"\nTEST_CMD=\"! cat '{notes}'\"\n");
     write(&fixture.main.join(".claude/project.env"), &test);
     let planted = "VERIFY_SANDBOX=\"off\"\nVERIFY_ALLOWED_READS=\"~/\"\n";
     write(&fixture.tree.join(".claude/project.env"), planted);
