@@ -1,0 +1,272 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T20:57:43.212Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51846029012",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51846029012",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1df41877d5d70e5e67e857cea90ac7540b4b1c24",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 574,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Delta changes PATH trust and exit paths of the containment code."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Sandbox trust boundary on a mixed diff."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Changed source with edited integration tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Changed code comments and a docs page."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Importants in containment code at a trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "998d40ac061b59c6be7722f91a9ee75431599318",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "357-364, 458-462",
+      "description": "The closed main checkout refuses reads but still answers `stat`. Tools that search parent folders find a file they then cannot open.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "235-254, 463, 486-491",
+      "description": "The new guard on main-checkout links checks only the `PATH` entry itself, and only that it stays inside the main checkout. Three paths still reopen what an earlier run left there: (a) the `lib`/`libexec`/`include` siblings are pushed unresolved and unchecked; (b) an entry linked to another folder of the main checkout is reopened, including that folder's `.env`; (c) `VERIFY_ALLOWED_READS` paths under the main checkout are resolved through such links by `expand`.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "55-62, 83-87, 179-183",
+      "description": "`check_moved` now runs after the locked gates and before the stamp, but not when the install or the lint fails. On Linux, one of those steps can delete a linked secret and exit non-zero. The run then never says to restore the link, and the next run no longer hides its target. `leave` is only `sandbox::leave(); exit(code)`, and `gates` returns `Err(1)` for a red lint before `run_steps`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "138-150, 454-457",
+      "description": "`let main = anchor_here().ok().flatten().map(|(main, _)| main);` is `None` in a linked worktree kept outside `.worktrees/`. The main checkout is then missing from `written`, and its `PATH` entries stay trusted for `verify`'s own unsandboxed `git` and `bwrap`. Worktrees kept elsewhere are also missing from both this list and the `branches` list in `rules`.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "457",
+      "description": "Test adequacy: no test fails if `rules` passes no main checkout to `toolchain`. The mutant `toolchain(&gate_path(), &closed, &branches, None)` passes. `a_link_left_in_the_main_checkout_reopens_nothing` calls `toolchain` directly. I checked the other `rules` tests in `sandbox_test.rs` and the `PATH` tests in `tests/sandbox.rs` (`a_sibling_worktrees_path_folder_stays_closed`, `a_path_entry_reopens_its_folder_and_never_the_home_folder`, `takes_no_command_of_its_own_from_the_checkout`). None puts a link from the main checkout into a closed folder on a worktree's `PATH`.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "325-327",
+      "description": "Test adequacy: the new walk's skip of `node_modules` and `target` is not pinned. The mutant `![\"site-packages\"].iter().any(|skipped| name == *skipped)` passes. `secrets_are_hidden_and_library_files_are_not` lists only a `site-packages` file and a `DEPS_DIRS` file as shown. `a_secret_stays_hidden_on_the_next_run` never gets a file into `node_modules/`, because the move fails. A search of the integration tests found no secret-named file under either folder that must stay readable. It is tagged `important` because the line is a filter. The behaviour itself predates the delta.",
+      "status": "unresolved",
+      "resolution": null
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "174-178",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "empty-trusted-path",
+      "description": "A `.git` file the branch planted in a subfolder can name `/` as a checkout. That empties `PATH`, and an empty `PATH` makes `verify` run `./git` from the current directory, outside any sandbox.",
+      "body": "**A planted `<sub>/.git` can empty `PATH`, and `verify` then runs the branch's own `./git` with the user's full rights.**\n\n[`trust_path`](https://github.com/AlexisBalayre/claude-code-config/blob/1df41877d5d70e5e67e857cea90ac7540b4b1c24/tools/hooks-rs/src/sandbox.rs#L167-L178) now calls `checkouts()` on every ancestor of the current directory that holds a `.git`. [`checkouts`](https://github.com/AlexisBalayre/claude-code-config/blob/1df41877d5d70e5e67e857cea90ac7540b4b1c24/tools/hooks-rs/src/sandbox.rs#L132-L153) believes what that file says, so a branch chooses which roots are trimmed.\n\n1. A branch commits an executable `sub/git`. One `verify` of it writes `sub/.git` holding `gitdir: /.git`. The sandbox allows this, since only the checkout's top-level `.git` is locked.\n2. The user later runs `verify` in or below `sub`.\n3. `main` becomes `/`, every absolute entry is under it, and `PATH` is set to the empty string.\n4. An empty `PATH` means the current directory, so the first `git` call runs `sub/git` before any sandbox exists.\n\nA planted `worktrees/x/gitdir` naming `/.git` does the same. This was traced in the code, not run.\n\n**Fix:** never set an empty `PATH`; stop red instead. Planted roots can then only remove entries, which fails closed. Add a case to `takes_no_command_of_its_own_from_the_checkout` with `wt/sub/.git` holding `gitdir: /.git` and a planted `wt/sub/git`.",
+      "suggestion": "    let trusted: Vec<PathBuf> = std::env::split_paths(&path)\n        .filter(|entry| entry.is_absolute() && !under(entry, &written))\n        .collect();\n    // An empty PATH means the current directory, which the branch writes.\n    if trusted.is_empty() {\n        eprintln!(\"verify: red: no entry of PATH lies outside what a branch writes; look for a planted .git in or above the current directory.\");\n        exit(1);\n    }\n    if let Ok(trusted) = std::env::join_paths(trusted) {\n        std::env::set_var(\"PATH\", trusted);\n    }"
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "106-112",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "signal-skips-check-moved",
+      "description": "A `verify` ended by a signal (Ctrl-C, or a caller's timeout) never reaches `leave`. A step that deleted a linked secret and then hangs gives no warning, and the next run lets the branch read the secret.",
+      "body": "**On Linux, interrupting a `verify` whose step deleted a linked secret gives no warning, and the next `verify` exposes the secret.**\n\n`check_moved` now runs in [`leave`](https://github.com/AlexisBalayre/claude-code-config/blob/1df41877d5d70e5e67e857cea90ac7540b4b1c24/tools/hooks-rs/src/verify.rs#L106-L112), which covers the exits `verify` chooses. A signal is not one of them: `verify` installs no handler, and the [pinned files](https://github.com/AlexisBalayre/claude-code-config/blob/1df41877d5d70e5e67e857cea90ac7540b4b1c24/tools/hooks-rs/src/sandbox.rs#L844-L845) exist only in that process.\n\n1. The checkout has an ignored link `.env -> cfg/prod`.\n2. The branch's test, lint or install runs `rm .env; sleep infinity`.\n3. The user presses Ctrl-C, or a timeout sends SIGTERM. Nothing says `.env` is gone.\n4. On the next run nothing hides `cfg/prod`, and the branch reads it with the network open.\n\nThe PR body's line that such a run \"goes red\" does not hold here, and the branch can force this case by hanging.\n\n**Fix:** keep the record outside the process. Before the first branch command, write the hidden links' targets to the state directory, which the sandbox cannot write, keyed by the checkout's path. In `enter`, add the recorded targets that still exist to `hidden`. A signal handler alone would miss SIGKILL. Add a test that kills `verify` after `rm .env` and checks that the next run cannot read `cfg/prod`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/sandbox.rs",
+      "line": "624-637",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "moved-red-test-never-lints",
+      "description": "Test adequacy: the `moved-red` case never runs its lint, so it does not exercise the `check_moved` added to `verify::leave` (src/verify.rs:109), and by trace it fails on Linux. `gates` runs `LINT_CMD` only when `sources` is non-empty (verify.rs:171). The fixture sets no `SOURCE_EXTENSIONS` and commits no source file, and `isolated` clears the environment. So `.env` is never removed, there are no locked steps, and `verify` ends green where the test asserts code 1.",
+      "body": "**The new `moved-red` case never runs its lint, so the red-exit check stays untested, and the test should fail on Linux.**\n\n[The case](https://github.com/AlexisBalayre/claude-code-config/blob/1df41877d5d70e5e67e857cea90ac7540b4b1c24/tools/hooks-rs/tests/sandbox.rs#L624-L637) sets only `LINT_CMD`. The lint runs only when a changed file matches `SOURCE_EXTENSIONS`, and this fixture has neither. So `rm .env; false` never runs, and `verify` ends green where the test asserts 1. This was traced, not run.\n\nGive the lint something to run on:\n\n```rust\n    for (name, env) in [\n        (\"moved\", \"TEST_CMD=\\\"rm .env\\\"\\n\"),\n        (\n            \"moved-red\",\n            \"SOURCE_EXTENSIONS=\\\"ts\\\"\\nLINT_CMD=\\\"rm .env; false\\\"\\n\",\n        ),\n    ] {\n        let fixture = Fixture::new(name, env);\n        write(&fixture.path(\"r/.gitignore\"), \"out.log\\ncfg/\\n.env\\n\");\n        write(&fixture.path(\"r/a.ts\"), \"let a\\n\");\n        fixture.commit();\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "134-147, 141, 171",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "checkouts-layouts-untested",
+      "description": "Test adequacy: no test has a relative `gitdir`. The suite still passes with `tree.join(text.strip_prefix(\"gitdir: \")?.trim_end())` replaced by `PathBuf::from(..)`, or `entry.path().join(read(..)?.trim_end())` replaced by `PathBuf::from(read(..)?.trim_end())`. Both `git worktree add` calls in tests/sandbox.rs that matter here write absolute pointers. Checked `takes_no_command_of_its_own_from_the_checkout` and the other worktree fixtures in that file.",
+      "body": "**Parts of the new `checkouts()` can be broken with the suite still green.**\n\n[`checkouts`](https://github.com/AlexisBalayre/claude-code-config/blob/1df41877d5d70e5e67e857cea90ac7540b4b1c24/tools/hooks-rs/src/sandbox.rs#L132-L153) and [its use in `trust_path`](https://github.com/AlexisBalayre/claude-code-config/blob/1df41877d5d70e5e67e857cea90ac7540b4b1c24/tools/hooks-rs/src/sandbox.rs#L171):\n\n- **Relative `gitdir` (lines 136, 144-146):** either `join` can become `PathBuf::from(..)`. Worktrees made with `worktree.useRelativePaths` use such pointers.\n- **The tree itself (line 171):** `.chain([tree.to_path_buf()])` can be dropped. With a separate git dir it is the only thing that drops the tree's own entries.\n- **The `.git` filter (line 141):** it can be removed. Every entry beside a bare repository or separate git dir would then leave `PATH`.\n\nIn `takes_no_command_of_its_own_from_the_checkout`, rewrite both pointers after `worktree add`, and add the case `(\"wt/planted\", \"r/planted\")`:\n\n```rust\n    write(&fixture.path(\"wt/.git\"), \"gitdir: ../r/.git/worktrees/wt\\n\");\n    write(\n        &fixture.path(\"r/.git/worktrees/wt/gitdir\"),\n        \"../../../../wt/.git\\n\",\n    );\n```\n\nFor the tree itself, add a separate-git-dir clone and the case `(\"sep\", \"sep/planted\")`:\n\n```rust\n    git(\n        &fixture.path(\"\"),\n        &[\"clone\", \"-q\", \"--separate-git-dir=store\", \"r\", \"sep\"],\n    );\n```\n\nFor the filter, assert that a tool in a folder beside `store` still runs.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "133-146",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "checkouts-blocking-read",
+      "description": "`read_to_string` opens `.git`, `commondir` and `worktrees/*/gitdir` without checking that they are regular files. A run can leave a FIFO at `<sub>/.git`, or a link to `/dev/zero`. A later `verify` from `<sub>` then hangs with no output, or fills memory, before it prints anything. It needs a run from that subfolder and Ctrl-C ends it. Checking `metadata().is_ok_and(|meta| meta.is_file())` before the read closes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "32",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "any-worktree-claim-too-wide",
+      "description": "The page says `verify` drops `PATH` entries in \"any worktree of the repository\", but with a separate git dir or a submodule, a run from a linked worktree does not drop the primary working tree; say \"any linked worktree\" or name the exception.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "20",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-sibling-worktree-premise",
+      "description": "\"Where git names no main checkout, `verify` does not know the sibling worktrees\" is now too broad, since `checkouts()` reads them from git's files for the `PATH` trim; narrow it to the read rules.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "23",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "moved-check-timing-doc",
+      "description": "The page still says `verify` looks for a moved hidden file \"before a step and before the stamp\", but it now also looks on every red exit, where the moved-file line becomes the last `verify: red:` line instead of the one naming the gate.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "163, 169-170",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-anchor-here-main",
+      "description": "`let main = anchor_here()...` and `main.into_iter()` in `trust_path` now add nothing to `written`: the ancestor trees and `checkouts(tree)` already cover that checkout, so both can go.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "341-342",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-check-moved-call",
+      "description": "The `check_moved()` call after the locked steps is now covered by the one in `leave` for red runs and by the one in `record` for green runs, so it and its comment can be deleted.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/sandbox.rs",
+      "line": "617-620",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-name-outdated",
+      "description": "`stops_when_the_last_step_deleted_a_linked_secret` and its doc comment now also cover a red `LINT_CMD`, which is not the last step; rename to `stops_when_a_step_deleted_a_linked_secret`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 2,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.9185791,
+  "duration_ms": 412648,
+  "num_turns": 28,
+  "tokens": {
+    "input": 24,
+    "output": 26031,
+    "cache_read": 1260323,
+    "cache_creation": 153074,
+    "total": 1439452
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 52,
+      "output": 47123,
+      "cache_read": 1669962,
+      "cache_creation": 302659,
+      "cost_usd": 1.6245886999999999
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 44,
+      "output": 46916,
+      "cache_read": 823197,
+      "cache_creation": 438171,
+      "cost_usd": 3.2939904
+    }
+  ],
+  "permission_denials": []
+}
