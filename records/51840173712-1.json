@@ -1,0 +1,391 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T20:11:14.628Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51840173712",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51840173712",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 604,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Whole change: sync shell script and release workflow API steps."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Depth lens: 993 lines over 23 files."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Release workflow with a write token, and verify gating."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Sync script and security-model claims."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New script and workflow behaviour with new tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Most of the diff is new prose making claims about the code."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added, under about 1,000 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #532 has two Done items."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Six importants, including secret-hiding and worker-permission claims."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/template_release_workflow.rs",
+      "line": "242-247",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "copy-detection-misses-template-copies",
+      "description": "The new tests treat a tree as a copy only when `plugins/guards/PIN` is absent. A \"Use this template\" copy has that file at its root. `template-sync` puts the new `skeleton/` and `scripts/upstream-sync.sh` under `vendor/`, so four new tests fail there and turn `verify` and the Hooks workflow red.",
+      "body": "**The copy check misses \"Use this template\" copies, so their next `template-sync` can turn `verify` and the Hooks workflow red.**\n\n[`is_a_copy()`](https://github.com/AlexisBalayre/claude-code-config/blob/c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7/tools/hooks-rs/tests/template_release_workflow.rs#L242-L247) is true only when `plugins/guards/PIN` is absent. A \"Use this template\" copy holds that file, as [`guards_plugin.rs`](https://github.com/AlexisBalayre/claude-code-config/blob/c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7/tools/hooks-rs/tests/guards_plugin.rs#L33-L44) notes; it tells such a copy apart by its `origin`.\n\nIn a copy made after the PIN was added and before this PR, `tools` and `.github` sync to their real paths, while `skeleton/` and `scripts/` land under `vendor/claude-code-config/`. Then:\n\n- `this_repository_fills_the_docs_it_keeps_a_skeleton_of` panics reading `skeleton/AGENTS.md`.\n- `the_release_and_the_upstream_sync_cover_every_skeleton` reads the old root script, or finds none.\n- Both tests in [`upstream_sync.rs`](https://github.com/AlexisBalayre/claude-code-config/blob/c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7/tools/hooks-rs/tests/upstream_sync.rs#L7-L12) run that old script.\n\nSkip these four tests unless the tree is the template, as `is_the_template()` in `guards_plugin.rs` does. Moving that helper to `tests/common` would serve all the files. Checking only for `skeleton/` would not cover a later copy whose root `skeleton/` and `scripts/` go stale.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "185-190",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "crate-gates-on-unread-docs",
+      "description": "Adding the six real docs to `read_by_crate` makes `verify` run the crate's cargo gates for an edit to `AGENTS.md`, the glossary and so on. No local test result depends on them. A copy with `tools/hooks-rs` but no cargo now gets a red `verify` and a refused push for a docs edit that was green before.",
+      "body": "**A docs-only edit now needs the Rust toolchain.**\n\n[`read_by_crate`](https://github.com/AlexisBalayre/claude-code-config/blob/c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7/tools/hooks-rs/src/verify.rs#L183-L206) now lists `AGENTS.md`, `core.md`, `testing.md`, the security model, the glossary and the architecture doc, so touching one runs `cargo fmt`, `clippy` and `test`.\n\nThe only test that reads the real files does so [only when `GITHUB_REPOSITORY` is the template](https://github.com/AlexisBalayre/claude-code-config/blob/c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7/tools/hooks-rs/tests/template_release_workflow.rs#L249-L268), so no local result depends on them.\n\n- A copy with `tools/hooks-rs` and no cargo gets `verify: red` and a refused push for filling in `AGENTS.md`.\n- A copy with cargo pays a release build and the whole crate suite for the same edit.\n\nDrop the six docs from `read_by_crate`, keeping `skeleton` and `scripts/upstream-sync.sh`. Keep them in the Hooks workflow's paths, where the test does read them, and adjust the test that asserts both lists together and the two \"lists the same\" comments.",
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "59-61",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "overstated-secret-hiding",
+      "description": "The new Secrets handling rule says a worker's sandbox hides `.env*`, `credentials*`, `secrets.env*` and `secrets.*.env` files, with no limit on depth or checkout. The code hides less. A nested `.env`, `secrets.env` or `credentials*` file in the main checkout or a sibling worktree stays readable to a worker, as does a nested `.env.production` or `secrets.prod.env` in its own worktree.",
+      "body": "**The security model overstates which secret files a worker cannot read.**\n\n- In the main checkout and other worktrees, only the top level is denied ([worker_launch.rs](https://github.com/AlexisBalayre/claude-code-config/blob/c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7/tools/hooks-rs/src/worker_launch.rs#L1009-L1016)). A nested `apps/api/.env` there stays readable.\n- In the worker's own worktree, `.env*`, `secrets.env*` and `secrets.*.env` match [at the top only](https://github.com/AlexisBalayre/claude-code-config/blob/c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7/tools/hooks-rs/src/worker_launch.rs#L172-L186), so a nested `.env.production` stays readable.\n\n[worker-launch.md](https://github.com/AlexisBalayre/claude-code-config/blob/c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7/plugins/guards/docs/commands/worker-launch.md#L30) states the gap. This doc is what the security review checks against, so the claim could get a real exposure dismissed as already covered. The credential paths also live in `DENIED_READS`, not `HIDDEN_NAMES`.",
+      "suggestion": "- A worker's sandbox hides the user's credential paths (`DENIED_READS` in `worker_launch.rs`) and, by\n  name (`HIDDEN_NAMES`), `.env*`, `secrets.env*` and `secrets.*.env` at the top of its worktree, and\n  `credentials*`, `.env`, `.env.local`, `.env.*.local` and `secrets.env` at any depth there. In the\n  main checkout and the other worktrees it hides these names at the top only: a nested secret file\n  there stays readable, as does a nested `.env.production` anywhere. A token or SSH agent it is given\n  is opt-in; keeping it scoped to this repository is the user's job, which nothing enforces."
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "46-48",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "overstated-worker-permission-gate",
+      "description": "\"A worker's calls are decided by `worker-permission` ... what it does not allow needs a grant\" is false. Sandboxed Bash calls run unasked and never reach the hook (`plugins/guards/worker/worker-settings.json:21` `\"autoAllowBashIfSandboxed\": true`), and some calls are refused with no grant route.",
+      "body": "**Not every worker call is gated by `worker-permission`.**\n\nIt is a `PermissionRequest` hook, and [`worker-settings.json`](https://github.com/AlexisBalayre/claude-code-config/blob/c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7/plugins/guards/worker/worker-settings.json#L21) sets `autoAllowBashIfSandboxed: true`. [worker-permission.md](https://github.com/AlexisBalayre/claude-code-config/blob/c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7/plugins/guards/docs/commands/worker-permission.md#L33-L34) says a sandboxed call run without asking never reaches it, and that some calls are refused with no grant.\n\nA reviewer relying on this line could pass a change that widens the sandbox as still gated. `docs/reference/architecture.md` line 72 repeats the claim (\"allows a short list of calls; any other needs a grant\").",
+      "suggestion": "- A worker's sandboxed Bash calls run unasked. A call Claude Code asks permission for is decided by\n  `worker-permission` (`tools/hooks-rs/src/worker_permission.rs`): what it does not allow is refused\n  outright or needs a grant, bound to the exact call, directory and `HEAD`, for a limited time. A new\n  allow there or in `worker_reads.rs` widens every worker."
+    },
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "48",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-added-doc-removal",
+      "description": "Test adequacy: `git rm -q --ignore-unmatch -- \"$path\"` (no `-f`) passes the suite. No test has upstream newly add one of the six files that the copy lacks.",
+      "body": "**No test covers upstream adding one of the six files the copy lacks.**\n\nThe only absent-file case tested is the deleted glossary, a modify/delete conflict where `git rm` needs no `-f`. On a cleanly added upstream file, `git rm` without `-f` refuses, and `set -e` stops the sync with the merge open.\n\nIn `tools/hooks-rs/tests/upstream_sync.rs`:\n\n```rust\n#[test]\nfn a_doc_upstream_adds_is_not_added_to_the_copy() {\n    if is_a_copy() {\n        return;\n    }\n    let (tmp, upstream, copy) = copy(\"upstream-sync-added\");\n    let added = \"docs/explanation/security-model.md\";\n    write(&upstream.join(added), \"upstream's own\\n\");\n    diverge(&upstream, &copy);\n\n    let out = sync(&tmp, &copy);\n\n    assert_eq!(out.code, 0, \"{}\", out.text());\n    assert!(!copy.join(added).exists());\n    assert_eq!(git_stdout(&copy, &[\"status\", \"--porcelain\"]), \"\");\n}\n```\n\n[scripts/upstream-sync.sh](https://github.com/AlexisBalayre/claude-code-config/blob/c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7/scripts/upstream-sync.sh#L45-L49)",
+      "suggestion": null
+    },
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "41",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-merge-not-started",
+      "description": "Test adequacy: deleting the `MERGE_HEAD` guard passes the suite. No test makes `git merge` refuse to start.",
+      "body": "**No test reaches the \"git merge did not start\" branch.**\n\nWithout the guard, a refused merge falls through to `git commit`, and the user is told to fix a commit with no merge open. With `status.showUntrackedFiles=no`, the clean-tree check passes while an untracked file blocks the merge:\n\n```rust\n#[test]\nfn a_merge_git_refuses_to_start_is_reported_as_such() {\n    if is_a_copy() {\n        return;\n    }\n    let (tmp, upstream, copy) = copy(\"upstream-sync-refused\");\n    git(&copy, &[\"config\", \"status.showUntrackedFiles\", \"no\"]);\n    write(&copy.join(\"new.txt\"), \"untracked\\n\");\n    write(&upstream.join(\"new.txt\"), \"upstream\\n\");\n    commit(&upstream, \"docs: two\");\n\n    let out = sync(&tmp, &copy);\n\n    assert_eq!(out.code, 1, \"{}\", out.text());\n    assert!(out.stderr.contains(\"git merge did not start\"), \"{}\", out.text());\n}\n```\n\n[scripts/upstream-sync.sh](https://github.com/AlexisBalayre/claude-code-config/blob/c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7/scripts/upstream-sync.sh#L39-L41)",
+      "suggestion": null
+    },
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "43-50",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "cwd-relative-pathspec",
+      "description": "Run from a subdirectory, `upstream-sync.sh` usually stops mid-merge with a pathspec error, because `git checkout` and `git rm` resolve paths from the current directory while `HEAD:$path` resolves from the root; a `cd \"$(git rev-parse --show-toplevel)\"` near the top fixes it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "40-50",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "rename-follows-past-keep-list",
+      "description": "`git merge` follows renames, so a copy that moved one of the six docs can receive this repository's text in the moved file (silently where hunks do not overlap), since the keep loop checks only the original paths.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "40",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-no-ff",
+      "description": "Dropping `--no-ff` would pass the suite: both sync tests commit in the copy first, so a copy with no commits of its own is never run.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "53",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-commit-refusal",
+      "description": "No sync test has a commit hook refuse, so the `fix what refused the commit` path is untested.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/template-release.yml",
+      "line": "95",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "no-off-trunk-tag-sync-test",
+      "description": "No end-to-end test runs `template-sync` against the new tag shape, a commit off the trunk whose parent is on it; no break was found.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_release_workflow.rs",
+      "line": "271",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "skeleton-list-not-walked",
+      "description": "The coverage test iterates a hand-written `SKELETONS` list, so a new file under `skeleton/` that no list names would pass; walking `skeleton/` and comparing would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "skeleton/AGENTS.md",
+      "line": "3",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "setup-grep-hits-skeleton",
+      "description": "`/guards:setup-project` checks `grep -rn \"TODO(adapt):\"`, which in a copy now also matches `skeleton/` (or `vendor/.../skeleton/`) and cannot come back clean; excluding those paths would fix it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "68",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "guard-fails-closed-exception",
+      "description": "The fail-closed rule (here and in `docs/conventions/core.md` line 43) notes no exception for `protect-generated`, which lets an unparseable payload through, as the test `generated_allows_payload_that_is_not_json` asserts.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "49",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "git-safety-push-gate-conflated",
+      "description": "The sentence reads as `git-safety` and `push-gate` both covering trunk pushes, new branches and merging `gh` calls; `git-safety` covers neither new branches on `origin` nor `gh` calls.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "66",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "zod-parsing-claim",
+      "description": "Not all TypeScript parses GitHub API data with `zod` (`review-preflight.script.ts` uses `JSON.parse(...) as`); word the line as an obligation rather than a current fact.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "97",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "accepted-risk-reason-incomplete",
+      "description": "The accepted risk about an encoded token copy gives only job-token expiry as its reason, which does not apply to `CLAUDE_CODE_OAUTH_TOKEN`; mention that the model's shell is scrubbed of it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "AGENTS.md",
+      "line": "73",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "init-creates-claim",
+      "description": "`init` creates only `project.env`, `AGENTS.md`, `core.md` and `testing.md`, not the architecture, security model or glossary this sentence says a set-up project gets from it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/conventions/core.md",
+      "line": "43",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "hook-refusal-pattern",
+      "description": "Not every refusing hook calls `common::block`: several return a JSON `deny` and `validate_file_naming.rs` calls `exit(2)` itself, so scope the rule.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/conventions/core.md",
+      "line": "56-57",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "structure-rules-mismatch",
+      "description": "\"One module per subcommand\" and \"`*.utils.ts` is pure logic\" do not match the code: several subcommands share modules, and `rebase-only.utils.ts` runs `git`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/upstream_sync.rs",
+      "line": "8",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-is-a-copy-helper",
+      "description": "`is_a_copy()` is added again here and in `template_release_workflow.rs` beside two existing definitions; one helper in `tests/common` would do (about -12 +6).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/reference/architecture.md",
+      "line": "41",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicated-state-directory-prose",
+      "description": "The state-directory paragraph repeats the glossary's `State directory` row and can be deleted (-3).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/template_release_workflow.rs",
+      "line": "278",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-release-coverage-assert",
+      "description": "The release-workflow half of the coverage test duplicates the test that runs the real `Tag` script; keep only the sync-script half (-2).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.8807364000000035,
+  "duration_ms": 592328,
+  "num_turns": 21,
+  "tokens": {
+    "input": 12,
+    "output": 27220,
+    "cache_read": 322934,
+    "cache_creation": 72971,
+    "total": 423137
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 156,
+      "output": 115860,
+      "cache_read": 6641610,
+      "cache_creation": 607185,
+      "cost_usd": 3.450492
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 84,
+      "output": 56738,
+      "cache_read": 1845192,
+      "cache_creation": 585222,
+      "cost_usd": 4.4302444
+    }
+  ],
+  "permission_denials": []
+}
