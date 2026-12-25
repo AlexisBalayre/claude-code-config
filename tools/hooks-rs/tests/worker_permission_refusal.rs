@@ -266,7 +266,7 @@ fn ask_with(lead: &Lead, cwd: &Path, command: &str, extra: &Value) -> Verdict {
 }
 
 fn subagent() -> Value {
-    json!({"agent_id": "ac42d2cb62544198e", "agent_type": "general-purpose"})
+    json!({"agent_id": "a-made-up-agent", "agent_type": "general-purpose"})
 }
 
 const REPORT_BACK: &str = "report the refused call back to the session that started you.";
@@ -322,14 +322,18 @@ fn a_subagent_keeps_the_standing_allows_and_the_refusals_with_no_grant_route() {
         "{}",
         refused.message
     );
+    let hand_over = "Give the lead the exact command";
+    assert!(!refused.message.contains(hand_over), "{}", refused.message);
     let main = lead.bash(&repo, "op read op://vault/item");
     assert!(!main.message.contains("subagent"), "{}", main.message);
+    assert!(main.message.contains(hand_over), "{}", main.message);
 }
 
 #[test]
 fn a_call_that_only_mentions_gh_is_not_refused_for_its_shape() {
     let lead = Lead::new("wpr-gh-mention");
     let repo = lead.repo("repo", "feature/issue-12");
+    lead.assert_no_grant_route(&repo, &["git commit -m 'gh pr merge 5'"], "no grant route");
     let read = ask_with(&lead, &repo, "grep -n 'gh in a shape' notes", &json!({}));
     assert_eq!(read.behavior, "allow", "{}", read.message);
     let commit = ask_with(&lead, &repo, "git commit -m 'fix: gh shapes'", &json!({}));

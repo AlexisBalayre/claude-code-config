@@ -46,6 +46,16 @@ fn deny(message: &str) -> ! {
     decide(json!({"behavior": "deny", "message": format!("worker-permission: {message}{report}")}))
 }
 
+/// Ask the main session to hand a call of the user's own to the lead. A subagent's refusal
+/// says to report back instead.
+fn hand_over(what: &str) -> String {
+    if SUBAGENT.load(Ordering::Relaxed) {
+        String::new()
+    } else {
+        format!(" Give the lead the exact {what} for the user.")
+    }
+}
+
 /// The head of a refusal: the rule that matched, and the part of the call it matched.
 // The segment is the worker's own text, so it is escaped like every text of the call, and cut
 // from its middle: a match of the merge words can run across the whole input.
@@ -1164,7 +1174,7 @@ pub fn run() {
             "an MCP call that merges or carries the user's own words",
             &segment,
         );
-        deny(&format!("{head}. Refused with no grant route: a merge, frozen-allow, size-waiver and a review marker are the user's own, in an MCP call as in a shell one. Give the lead the exact request for the user."));
+        deny(&format!("{head}. Refused with no grant route: a merge, frozen-allow, size-waiver and a review marker are the user's own, in an MCP call as in a shell one.{}", hand_over("request")));
     }
     if sandboxed && tool.starts_with("mcp__") && own_ticket_call(tool, input, &config, issue, &repo)
     {
@@ -1290,7 +1300,7 @@ pub fn run() {
     let guarded = matches!(tool, "Bash" | "Edit" | "Write" | "NotebookEdit");
     if let Some((rule, segment)) = guarded.then(users_own).flatten() {
         let head = named(rule, &segment);
-        deny(&format!("{head}. Refused with no grant route: merges, token reads, secrets tools, a gh call in a shape the push gate does not list, and any change to .claude/settings*.json, frozen-allow or size-waiver are the user's own to run. Give the lead the exact command for the user. If the call only mentions gh or a merge in its text (a PR body with a Merge danger heading, a commit message), write that text to a file with the Write tool and pass the file (--body-file, -F), never inline. Name a file under .claude by its full literal path, with no expansion in it, and no .. or dot-led expansion after it, never the directory."));
+        deny(&format!("{head}. Refused with no grant route: merges, token reads, secrets tools, a gh call in a shape the push gate does not list, and any change to .claude/settings*.json, frozen-allow or size-waiver are the user's own to run.{} If the call only mentions gh or a merge in its text (a PR body with a Merge danger heading, a commit message), write that text to a file with the Write tool and pass the file (--body-file, -F), never inline. Name a file under .claude by its full literal path, with no expansion in it, and no .. or dot-led expansion after it, never the directory.", hand_over("command")));
     }
 
     // HEAD names what a push sends only when the push is the whole call, run in the session's
