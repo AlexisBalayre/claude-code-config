@@ -245,6 +245,7 @@ fn a_file_with_no_sure_import_gets_the_line_at_the_top() {
         "![alt\n@AGENTS.md\nmore](x.png)\n",
         "Title\r\r    cat @AGENTS.md\n",
         "---\n@AGENTS.md\n",
+        "see\u{a0}@AGENTS.md\n",
     ] {
         write(dir, "CLAUDE.md", text);
         let asked = init_with(dir, "--check").stderr;
@@ -322,6 +323,26 @@ fn a_failed_replace_leaves_claude_md_and_no_file_of_its_own() {
     let out = run(dir, "sh", &["-c", taken, bin]);
     assert_eq!(out.code, 1, "{}", out.stderr);
     assert_eq!(read(dir, "victim"), "kept\n");
+    assert_eq!(read(dir, "CLAUDE.md"), "# Mine\n");
+}
+
+#[test]
+fn a_replace_cut_short_leaves_only_a_private_copy() {
+    let tmp = repository("init-cut-short");
+    let dir = tmp.path();
+    assert_eq!(init(dir).code, 0);
+    write(dir, "CLAUDE.md", "# Mine\n");
+    let bin = env!("CARGO_BIN_EXE_claude-hooks");
+    // The signal kills `init` at its first write, before it can clean up.
+    let out = run(dir, "sh", &["-c", "ulimit -f 0; exec \"$0\" init", bin]);
+    assert_ne!(out.code, 0, "{}", out.stderr);
+    let left = fs::read_dir(dir)
+        .expect("list the folder")
+        .map(|entry| entry.expect("an entry"))
+        .find(|entry| entry.file_name().to_string_lossy().contains(".init-"))
+        .expect("the temporary file");
+    let mode = left.metadata().expect("stat it").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
     assert_eq!(read(dir, "CLAUDE.md"), "# Mine\n");
 }
 
