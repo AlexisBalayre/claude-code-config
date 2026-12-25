@@ -7,8 +7,8 @@ use crate::common::{agent_work, anchor_here, git, Config};
 use crate::worker_launch::denied_reads;
 use crate::worker_merge::fresh_dir;
 use std::collections::BTreeSet;
-use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -83,6 +83,17 @@ fn home() -> Option<PathBuf> {
         .map(real)
 }
 
+/// Whether `path`, as named or where it leads, is in one of `roots`, folders a branch writes.
+fn under(path: &Path, roots: &[PathBuf]) -> bool {
+    let led = real(path);
+    roots.iter().any(|root| {
+        let root_led = real(root);
+        [path, &led]
+            .iter()
+            .any(|path| path.starts_with(root) || path.starts_with(&root_led))
+    })
+}
+
 /// Keep on `PATH` only what a command of this run may come from: no relative entry, and nothing
 /// the branch writes. The branch's commands get the whole one back.
 pub fn trust_path() {
@@ -93,14 +104,16 @@ pub fn trust_path() {
     }
     let main = anchor_here().ok().flatten().map(|(main, _)| main);
     let target = std::env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty());
+    // The tree under test, which may be a worktree kept outside the main checkout.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let tree = cwd.ancestors().find(|dir| dir.join(".git").exists());
     let written: Vec<PathBuf> = main
         .into_iter()
+        .chain(tree.map(Path::to_path_buf))
         .chain(target.map(PathBuf::from).filter(|dir| dir.is_absolute()))
-        .flat_map(|dir| [real(&dir), dir])
         .collect();
-    let inside = |entry: &Path| written.iter().any(|dir| entry.starts_with(dir));
-    let trusted = std::env::split_paths(&path)
-        .filter(|entry| entry.is_absolute() && !inside(entry) && !inside(&real(entry)));
+    let trusted =
+        std::env::split_paths(&path).filter(|entry| entry.is_absolute() && !under(entry, &written));
     if let Ok(trusted) = std::env::join_paths(trusted) {
         std::env::set_var("PATH", trusted);
     }
@@ -173,10 +186,13 @@ fn rustup_home() -> Option<PathBuf> {
 
 /// The toolchain folders of `PATH` that lie in a closed folder. A `bin` brings its `lib`,
 /// `libexec` and `include`, never its parent, which may hold credentials.
-fn toolchain(closed: &[PathBuf]) -> Vec<PathBuf> {
-    let path = gate_path();
+fn toolchain(path: &OsStr, closed: &[PathBuf], branches: &[PathBuf]) -> Vec<PathBuf> {
     let mut open = Vec::new();
-    for entry in std::env::split_paths(&path).filter(|entry| entry.is_absolute()) {
+    for entry in std::env::split_paths(path).filter(|entry| entry.is_absolute()) {
+        // A link a branch commits there would name what gets reopened.
+        if under(&entry, branches) {
+            continue;
+        }
         let entry = real(entry);
         // A folder that holds a closed one would reopen it whole.
         if !closed.iter().any(|root| entry.starts_with(root))
@@ -196,9 +212,13 @@ fn toolchain(closed: &[PathBuf]) -> Vec<PathBuf> {
 
 /// Whether `name` is one a worker's sandbox hides: env and credential files.
 fn secret_name(name: &str) -> bool {
+    // A library's `credentials.py` is code.
+    let code = [
+        ".py", ".pyc", ".rb", ".js", ".ts", ".go", ".rs", ".java", ".class",
+    ];
     name.starts_with(".env")
         || name.starts_with("secrets.env")
-        || name.starts_with("credentials")
+        || (name.starts_with("credentials") && !code.iter().any(|end| name.ends_with(end)))
         || (name.starts_with("secrets.") && name.ends_with(".env"))
 }
 
@@ -256,13 +276,21 @@ fn own_dir(dir: &Path, checkout: &Path) -> Result<PathBuf, String> {
 
 /// The branch's `CARGO_HOME`: kept beside the build directory, since a new one each run would
 /// build every dependency again. What could make a later run's cargo run something else goes.
-fn cargo_home(checkout: &Path, scratch: &Path) -> Result<PathBuf, String> {
-    let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
+fn cargo_home(
+    checkout: &Path,
+    main: Option<&Path>,
+    target: Option<&Path>,
+    scratch: &Path,
+) -> Result<PathBuf, String> {
+    let branches: Vec<PathBuf> = main
+        .into_iter()
+        .chain([checkout])
+        .map(Path::to_path_buf)
+        .collect();
     let kept = target
-        .as_deref()
         .and_then(Path::parent)
-        // Inside the checkout it would leave the tree dirty.
-        .filter(|dir| dir.is_absolute() && !dir.starts_with(checkout))
+        // In a checkout it would leave the tree dirty.
+        .filter(|dir| dir.is_absolute() && !under(dir, &branches))
         .map(|dir| dir.join("verify-cargo-home"))
         .or_else(|| Some(agent_work(checkout.to_str()?)?.join("verify-cargo-home")));
     let dir = match kept.map(|dir| own_dir(&dir, checkout)).transpose()? {
@@ -300,13 +328,28 @@ fn resolvers(link: &Path) -> [PathBuf; 2] {
     [PathBuf::from("/run/systemd/resolve"), real(link)]
 }
 
-fn rules(
-    config: &Config,
-    checkout: &Path,
-    git_dirs: &[PathBuf],
+/// What `rules` are made from.
+struct Given<'a> {
+    checkout: &'a Path,
+    git_dirs: &'a [PathBuf],
+    main: Option<&'a Path>,
     live: bool,
-    own: &[&Path],
-) -> Result<Rules, String> {
+    /// The run's own folders, which the code writes.
+    own: &'a [&'a Path],
+    reads: &'a str,
+    deps: &'a str,
+}
+
+fn rules(given: &Given) -> Result<Rules, String> {
+    let Given {
+        checkout,
+        git_dirs,
+        main,
+        live,
+        own,
+        reads,
+        deps,
+    } = *given;
     let system: &[&str] = if cfg!(target_os = "macos") {
         &[
             "/Users",
@@ -322,23 +365,31 @@ fn rules(
     };
     let checkout = real(checkout);
     let state = checkout.to_str().and_then(agent_work).map(real);
-    let mut closed: Vec<PathBuf> = system.iter().map(real).chain(home()).chain(state).collect();
+    // The main checkout may sit outside them, with env files no run reads.
+    let mut closed: Vec<PathBuf> = system
+        .iter()
+        .map(real)
+        .chain(home())
+        .chain(state)
+        .chain(main.map(real))
+        .collect();
     closed.sort();
     closed.dedup();
-    let mut open = toolchain(&closed);
-    if cfg!(target_os = "linux") {
-        open.extend(resolvers(Path::new("/etc/resolv.conf")));
-    }
-    open.extend(rustup_home().map(real));
-    open.extend(git_dirs.iter().map(real));
-    // `config` is the caller's: a branch cannot name what of the home folder it reads.
-    let extra = config.get("VERIFY_ALLOWED_READS");
-    open.extend(extra.split_whitespace().map(expand));
     let mut writable = vec![checkout.clone()];
     writable.extend(own.iter().map(|dir| dir.to_path_buf()));
     if let Some(target) = std::env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty()) {
         writable.push(own_dir(&checkout.join(target), &checkout)?);
     }
+    // Other branches write the worktrees.
+    let mut branches = writable.clone();
+    branches.extend(main.map(|main| main.join(".worktrees")));
+    let mut open = toolchain(&gate_path(), &closed, &branches);
+    if cfg!(target_os = "linux") {
+        open.extend(resolvers(Path::new("/etc/resolv.conf")));
+    }
+    open.extend(rustup_home().map(real));
+    open.extend(git_dirs.iter().map(real));
+    open.extend(reads.split_whitespace().map(expand));
     let mut locked = vec![checkout.join(".git")];
     locked.extend(git_dirs.iter().map(real));
     // The globs among them name files of a checkout, which `live_secrets` finds.
@@ -348,8 +399,9 @@ fn rules(
         .map(|path| expand(path))
         .collect();
     if live {
-        locked.push(checkout.join(".claude"));
-        hidden.extend(live_secrets(&checkout, &config.get("DEPS_DIRS"))?);
+        // A link here would reopen what it leads to, and an absent folder would stay writable.
+        locked.push(own_dir(&checkout.join(".claude"), &checkout)?);
+        hidden.extend(live_secrets(&checkout, deps)?);
     }
     Ok(Rules {
         closed,
@@ -403,7 +455,7 @@ fn profile(rules: &Rules) -> String {
 (deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))
 (deny file-write*)
 (allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/ptmx\")
- (literal \"/dev/dtracehelper\") (regex #\"^/dev/ttys[0-9]+$\"))
+ (literal \"/dev/dtracehelper\") (regex #\"^/dev/ttys[0-9]+$\") (regex #\"^/dev/fd/[0-9]+$\"))
 (allow pseudo-tty)
 (deny file-read-data file-write* (require-all (regex #\"^/dev/ttys[0-9]+$\")
  (require-not (extension \"com.apple.sandbox.pty\"))))
@@ -659,13 +711,56 @@ fn pin_git(checkout: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The values of `KEY`, `VERIFY_ALLOWED_READS` and `DEPS_DIRS`, in that order. Where the profile
+/// is the tree's own, the branch wrote it, so only the caller's environment says them.
+fn keys(config: &Config, own: bool) -> [String; 3] {
+    [KEY, "VERIFY_ALLOWED_READS", "DEPS_DIRS"].map(|key| {
+        if !own {
+            return config.get(key);
+        }
+        let value = std::env::var(key).unwrap_or_default();
+        if config
+            .own(key)
+            .is_some_and(|set| !set.is_empty() && set != value)
+        {
+            eprintln!("verify: {key} of this tree's own project.env is not read: set it in the environment.");
+        }
+        value
+    })
+}
+
+/// The hidden files that the code could move with a folder above them, each with its inode.
+static PINS: OnceLock<Vec<(PathBuf, u64)>> = OnceLock::new();
+
+fn pins(rules: &Rules) -> Vec<(PathBuf, u64)> {
+    rules
+        .hidden
+        .iter()
+        .filter(|path| rules.writable.iter().any(|root| path.starts_with(root)))
+        .filter_map(|path| Some((path.clone(), path.symlink_metadata().ok()?.ino())))
+        .collect()
+}
+
+/// The first of `pins` that is no longer the file it was: a mask by its path would miss it.
+fn moved(pins: &[(PathBuf, u64)]) -> Option<&Path> {
+    pins.iter()
+        .find(|(path, inode)| {
+            !path
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.ino() == *inode)
+        })
+        .map(|(path, _)| path.as_path())
+}
+
 /// Make the sandbox for the branch's code in `checkout`, which `command` and `wrap` then apply.
-/// `git_dirs` stay readable, and never writable. `live` says the checkout is one someone works in,
-/// which may hold secrets. Err says why this system cannot contain the code.
+/// `git_dirs` stay readable, and never writable. `main` is the main checkout, where git names one.
+/// `live` says the checkout is one someone works in, which may hold secrets. Err says why this
+/// system cannot contain the code.
 pub fn enter(
     config: &Config,
     checkout: &Path,
     git_dirs: &[PathBuf],
+    main: Option<&Path>,
     live: bool,
 ) -> Result<(), String> {
     let set = |name: &'static str, prefix: Vec<String>, scratch: Option<PathBuf>| {
@@ -676,7 +771,9 @@ pub fn enter(
         });
         Ok(())
     };
-    match config.get(KEY).as_str() {
+    let own = main.is_none_or(|main| real(main) == real(checkout));
+    let [switch, reads, deps] = keys(config, own);
+    match switch.as_str() {
         "off" => return set("off", unsandboxed(), None),
         "" => {}
         other => {
@@ -692,17 +789,30 @@ pub fn enter(
         for name in ["home", "tmp"] {
             std::fs::create_dir(scratch.join(name)).map_err(|error| error.to_string())?;
         }
-        let cargo = cargo_home(checkout, &scratch)?;
+        let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
+        let cargo = cargo_home(checkout, main, target.as_deref(), &scratch)?;
         // A tree `verify` checked out goes with the run, and needs nothing kept.
         let data = live.then(|| data_home(checkout, &scratch)).transpose()?;
-        let own: Vec<&Path> = [&scratch, &cargo]
+        let folders: Vec<&Path> = [&scratch, &cargo]
             .into_iter()
             .chain(&data)
             .map(PathBuf::as_path)
             .collect();
-        let rules = rules(config, checkout, git_dirs, live, &own)?;
+        let rules = rules(&Given {
+            checkout,
+            git_dirs,
+            main,
+            live,
+            own: &folders,
+            reads: &reads,
+            deps: &deps,
+        })?;
         let words = prefix(tool, &rules, &scratch, &cargo, data.as_deref())?;
         canaries(&words, &scratch)?;
+        // macOS denies the move itself.
+        if cfg!(target_os = "linux") {
+            let _ = PINS.set(pins(&rules));
+        }
         Ok(words)
     };
     match build() {
@@ -725,6 +835,14 @@ pub fn enter(
 
 /// The words that run `program` in this run's sandbox: `program` alone outside one.
 pub fn wrap(program: &str) -> Vec<String> {
+    if let Some(path) = PINS.get().and_then(|pins| moved(pins)) {
+        eprintln!(
+            "verify: red: a step moved or replaced {}, which the sandbox hides",
+            path.display()
+        );
+        leave();
+        exit(1);
+    }
     let mut words = ACTIVE
         .get()
         .map_or_else(Vec::new, |active| active.prefix.clone());

@@ -97,6 +97,7 @@ env -i PATH="$PATH" git --version 2>&1 | grep -q xcrun && escaped git-cache
 ./helper probes_from_inside_the_sandbox --exact --nocapture | grep -q '1 passed' || escaped helper
 fi
 rm -f linked pointed cloned hard made made-too
+echo x >/dev/stderr && echo x > >(cat) || escaped device-refused
 ./hooks gate-lock true || escaped nested-lock
 echo ran >out.log
 "#,
@@ -381,16 +382,33 @@ fn refuses_a_link_in_place_of_a_folder_it_writes() {
 
 #[test]
 fn a_project_can_opt_out() {
-    let fixture = Fixture::new("off", "VERIFY_SANDBOX=\"off\"\nTEST_CMD=\"true\"\n");
-    let out = fixture.verify(&[]);
+    let fixture = Fixture::new("off", "TEST_CMD=\"true\"\n");
+    let out = fixture.verify(&[("VERIFY_SANDBOX", "off")]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert!(out.stdout.ends_with("Sandbox: off.\n"), "{}", out.stdout);
 }
 
+/// In the only checkout the branch wrote the profile, so its switch is not read.
+#[test]
+fn a_tree_cannot_switch_its_own_sandbox_off() {
+    if inside_verify() {
+        return;
+    }
+    let fixture = Fixture::new(
+        "own-off",
+        "VERIFY_SANDBOX=\"off\"\nTEST_CMD=\": >out.log\"\n",
+    );
+    let tool = fixture.path("tool/absent").display().to_string();
+    let out = fixture.verify(&[("VERIFY_SANDBOX_TOOL", &tool)]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("is not read"), "{}", out.stderr);
+    assert!(!fixture.path("r/out.log").exists(), "branch code ran");
+}
+
 #[test]
 fn refuses_a_value_it_does_not_know() {
-    let fixture = Fixture::new("value", "VERIFY_SANDBOX=\"no\"\nTEST_CMD=\"true\"\n");
-    let out = fixture.verify(&[]);
+    let fixture = Fixture::new("value", "TEST_CMD=\"true\"\n");
+    let out = fixture.verify(&[("VERIFY_SANDBOX", "no")]);
     assert_eq!(out.code, 1, "{}", out.text());
     assert!(out.stderr.contains("leave it empty"), "{}", out.stderr);
 }
@@ -403,10 +421,10 @@ fn a_live_checkouts_secrets_stay_hidden() {
     let fixture = Fixture::new("live", "TEST_CMD=\"bash probe.sh\"\n");
     write(
         &fixture.path("r/.gitignore"),
-        ".env\nsecrets.*\ncfg/\n.worktrees/\nout.log\nhelper\n",
+        ".env*\nsecrets.*\ncfg/\n.worktrees/\nout.log\nhelper\n",
     );
     let probe = r#"escaped() { echo "ESCAPED: $1" >&2; exit 1; }
-for file in .env secrets.env secrets.prod.env cfg/.env cfg/credentials.json .worktrees/x/f; do
+for file in .env secrets.env secrets.prod.env cfg/.env cfg/credentials.json .worktrees/x/f .env.local; do
   cat "$file" && escaped "$file"
 done
 : >.claude/new && escaped .claude
@@ -429,6 +447,9 @@ echo ran >out.log
     for name in secrets {
         write(&fixture.path(&format!("r/{name}")), "secret\n");
     }
+    // A secret kept elsewhere, behind a link.
+    write(&fixture.path("home/local-env"), "secret\n");
+    symlink(fixture.path("home/local-env"), fixture.path("r/.env.local")).expect("link");
     let test = std::env::current_exe().expect("this binary");
     fs::copy(test, fixture.path("r/helper")).expect("copy this binary");
 
@@ -442,8 +463,7 @@ fn a_project_names_what_else_of_the_home_folder_is_read() {
     if nested() {
         return;
     }
-    let env = "VERIFY_ALLOWED_READS=\"~/\"\nTEST_CMD=\"bash probe.sh\"\n";
-    let fixture = Fixture::new("reads", env);
+    let fixture = Fixture::new("reads", "TEST_CMD=\"bash probe.sh\"\n");
     write(&fixture.path("home/notes"), "n\n");
     let probe = format!(
         "cat '{}' && ! cat '{}'\n",
@@ -453,7 +473,7 @@ fn a_project_names_what_else_of_the_home_folder_is_read() {
     write(&fixture.path("r/probe.sh"), &probe);
     fixture.commit();
 
-    let out = fixture.verify(&[]);
+    let out = fixture.verify(&[("VERIFY_ALLOWED_READS", "~/")]);
     assert_eq!(out.code, 0, "{}", out.text());
 }
 
@@ -548,31 +568,67 @@ fn takes_no_command_of_its_own_from_the_checkout() {
         executable(&fixture.path(&format!("r/planted/{name}")), &script);
     }
     fixture.commit();
-    let path = format!(
-        "planted:{}:{}",
-        fixture.path("r/planted").display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    symlink(fixture.path("r/planted"), fixture.path("linked")).expect("link the folder");
+    // A worktree kept outside the main checkout.
+    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
     let absent = fixture.path("tool/absent").display().to_string();
-    let out = fixture.verify(&[("PATH", &path), ("VERIFY_SANDBOX_TOOL", &absent)]);
-    assert_eq!(out.code, 1, "{}", out.text());
-    assert!(!fixture.path("ran-git").exists(), "{}", out.text());
-    // Where verify looks its tool up on PATH.
-    if cfg!(target_os = "linux") {
-        fixture.verify(&[("PATH", &path)]);
-        assert!(!fixture.path("ran-bwrap").exists());
+    for (tree, planted) in [("r", "r/planted"), ("r", "linked"), ("wt", "wt/planted")] {
+        let path = format!(
+            "planted:{}:{}",
+            fixture.path(planted).display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let verify = |env: &[(&str, &str)]| {
+            let mut command = hook("verify");
+            command
+                .current_dir(fixture.path(tree))
+                .env("HOME", fixture.path("home"))
+                .env("PATH", &path)
+                .envs(env.iter().copied());
+            run(&mut command, "")
+        };
+        let out = verify(&[("VERIFY_SANDBOX_TOOL", &absent)]);
+        assert_eq!(out.code, 1, "{planted}: {}", out.text());
+        assert!(
+            !fixture.path("ran-git").exists(),
+            "{planted}: {}",
+            out.text()
+        );
+        // Where verify looks its tool up on PATH.
+        if cfg!(target_os = "linux") {
+            verify(&[]);
+            assert!(!fixture.path("ran-bwrap").exists(), "{planted}");
+        }
     }
+}
+
+/// The scratch folder goes with the run, read-only folders that a gate left in it included.
+#[test]
+fn leaves_no_scratch_folder_behind() {
+    if nested() {
+        return;
+    }
+    let env = "TEST_CMD=\"bash probe.sh\"\n";
+    let fixture = Fixture::new("scratch", env);
+    write(
+        &fixture.path("r/probe.sh"),
+        "mkdir -p \"$HOME/a/b\" && chmod 555 \"$HOME/a\" && printf %s \"$HOME\" >out.log\n",
+    );
+    fixture.commit();
+    let out = fixture.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let home = fs::read_to_string(fixture.path("r/out.log")).expect("the probe ran");
+    assert!(!PathBuf::from(&home).exists(), "{home}");
 }
 
 /// The gates keep the whole `PATH`, with the sandbox off too.
 #[test]
 fn hands_the_gates_the_callers_path() {
-    let env = "VERIFY_SANDBOX=\"off\"\nTEST_CMD=\"own-tool\"\n";
-    let fixture = Fixture::new("gate-path", env);
+    let fixture = Fixture::new("gate-path", "TEST_CMD=\"own-tool\"\n");
     executable(&fixture.path("r/bin/own-tool"), "#!/bin/sh\ntrue\n");
     fixture.commit();
     let path = format!("bin:{}", std::env::var("PATH").unwrap_or_default());
-    let out = fixture.verify(&[("PATH", &path)]);
+    let out = fixture.verify(&[("PATH", &path), ("VERIFY_SANDBOX", "off")]);
     assert_eq!(out.code, 0, "{}", out.text());
 }
 

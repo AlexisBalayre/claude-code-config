@@ -71,7 +71,8 @@ impl Fixture {
             .current_dir(dir)
             .env("PATH", path_with(&[&root.join("bin")]))
             .env("LOG", root.join("log"))
-            .env("AGENT_WORK", root.join("work"));
+            .env("AGENT_WORK", root.join("work"))
+            .env("VERIFY_SANDBOX", "off");
         command
     }
 

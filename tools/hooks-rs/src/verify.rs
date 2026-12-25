@@ -1,6 +1,6 @@
 use crate::added_lines::git_loud;
 use crate::check_agent_config::spawn_captured;
-use crate::common::{git, git_command, pin_repository, Config};
+use crate::common::{git, git_command, main_checkout, pin_repository, Config};
 use crate::ensure_deps::{self, Mode};
 use crate::lead_store;
 use crate::quality_checks::xargs;
@@ -50,7 +50,8 @@ pub fn run(args: &[String]) {
         .filter_map(|flag| git(".", &["rev-parse", "--path-format=absolute", flag]))
         .map(PathBuf::from)
         .collect();
-    contain(&config, Path::new(&top), &git_dirs, true);
+    let main = main_checkout(Path::new("."));
+    contain(&config, Path::new(&top), &git_dirs, main.as_deref(), true);
     if let Err(reason) = ensure_deps::ensure(&config, Mode::Gate) {
         eprintln!("verify: red: dependencies: {reason}");
         leave(1);
@@ -89,9 +90,15 @@ pub fn run(args: &[String]) {
 }
 
 /// Make the sandbox that the branch's code runs in, or stop and say why there is none.
-pub fn contain(config: &Config, checkout: &Path, git_dirs: &[PathBuf], live: bool) {
-    if let Err(reason) = sandbox::enter(config, checkout, git_dirs, live) {
-        eprintln!("verify: red: cannot run the branch's code in a sandbox: {reason}. VERIFY_SANDBOX=\"off\" in the main checkout's .claude/project.env runs it with none.");
+pub fn contain(
+    config: &Config,
+    checkout: &Path,
+    git_dirs: &[PathBuf],
+    main: Option<&Path>,
+    live: bool,
+) {
+    if let Err(reason) = sandbox::enter(config, checkout, git_dirs, main, live) {
+        eprintln!("verify: red: cannot run the branch's code in a sandbox: {reason}. VERIFY_SANDBOX=\"off\" runs it with none: in the environment, or in the main checkout's .claude/project.env when the tree verified is another.");
         exit(1);
     }
 }

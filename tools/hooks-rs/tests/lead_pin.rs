@@ -132,6 +132,7 @@ impl Fixture {
         command
             .args(&args[1..])
             .current_dir(dir)
+            .env("VERIFY_SANDBOX", "off")
             .env(
                 "PATH",
                 path_with(&[&self.main.parent().expect("a parent").join("bin")]),
@@ -458,7 +459,10 @@ fn verify_accepts_a_pwd_that_takes_it_out_of_no_worktree() {
     // The worktree's own path, then the same path left over in a shell now in the main checkout.
     for dir in [&fixture.tree, &fixture.main] {
         let mut command = hook("verify");
-        command.current_dir(dir).env("PWD", &fixture.tree);
+        command
+            .current_dir(dir)
+            .env("PWD", &fixture.tree)
+            .env("VERIFY_SANDBOX", "off");
         let out = run(&mut command, "");
         assert_eq!(out.code, 0, "{dir:?}: {}", out.text());
     }

@@ -84,6 +84,7 @@ impl Repo {
 
     fn verify(&self, stub: &[(&str, &str)]) -> Output {
         let mut command = hook("verify");
+        command.env("VERIFY_SANDBOX", "off");
         run(self.env(&mut command).envs(stub.iter().copied()), "")
     }
 
@@ -113,7 +114,10 @@ fn runs_the_suites_without_the_worker_marker() {
     let env = "VERIFY_SANDBOX=\"off\"\nTEST_CMD=\"! printenv AGENT_WORKER\"\n";
     let repo = Repo::with_env("no-marker", env);
     let mut command = hook("verify");
-    let out = run(repo.env(&mut command).env("AGENT_WORKER", "w-1"), "");
+    command
+        .env("VERIFY_SANDBOX", "off")
+        .env("AGENT_WORKER", "w-1");
+    let out = run(repo.env(&mut command), "");
     assert_eq!(out.code, 0, "{}", out.stderr);
 }
 
@@ -736,6 +740,7 @@ fn runs_lint_outside_the_lock_and_the_suites_under_it() {
     let mut command = hook("verify");
     let mut verify = repo
         .env(&mut command)
+        .env("VERIFY_SANDBOX", "off")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

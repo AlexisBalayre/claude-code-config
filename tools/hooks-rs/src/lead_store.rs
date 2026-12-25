@@ -435,7 +435,8 @@ pub fn verify(args: &[String]) {
     }
     std::env::set_var("CARGO_TARGET_DIR", dir.join("target"));
     let store = lead.pinned.store().to_path_buf();
-    verify::contain(&lead.config, &checkout, &[store], false);
+    let main = Some(lead.pinned.main());
+    verify::contain(&lead.config, &checkout, &[store], main, false);
 
     // A fresh checkout has no installed dependencies.
     let install = lead.config.get("INSTALL_CMD");

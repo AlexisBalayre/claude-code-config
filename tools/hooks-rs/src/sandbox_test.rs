@@ -66,6 +66,7 @@ fn secrets_are_hidden_and_library_files_are_not() {
     let shown = [
         "venv/lib/site-packages/botocore/credentials.py",
         "deps/credentials.rb",
+        "conf/dist/credentials.js",
     ];
     for name in hidden_names.iter().chain(&shown) {
         dir.write(name);
@@ -81,6 +82,89 @@ fn secrets_are_hidden_and_library_files_are_not() {
         assert!(!hidden.contains(&dir.0.join(name)), "{name}: {hidden:?}");
     }
     assert!(!hidden.contains(&PathBuf::from("/dev/null")), "{hidden:?}");
+}
+
+fn rules_of(checkout: &Path, main: &Path) -> Result<Rules, String> {
+    rules(&Given {
+        checkout,
+        git_dirs: &[],
+        main: Some(main),
+        live: true,
+        own: &[],
+        reads: "",
+        deps: "",
+    })
+}
+
+#[test]
+fn the_main_checkout_is_closed_and_a_claude_link_refused() {
+    let dir = Dir::new("rules");
+    let checkout = dir.0.join(".worktrees/x");
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .arg(&checkout)
+        .status()
+        .expect("run git");
+    assert!(init.success());
+
+    let rules = rules_of(&checkout, &dir.0).expect("rules");
+    assert!(rules.closed.contains(&dir.0), "{:?}", rules.closed);
+    assert!(checkout.join(".claude").is_dir(), "an absent .claude");
+
+    fs::remove_dir(checkout.join(".claude")).expect("remove .claude");
+    symlink("../..", checkout.join(".claude")).expect("link");
+    assert!(rules_of(&checkout, &dir.0).is_err());
+}
+
+#[test]
+fn a_path_entry_a_branch_writes_reopens_nothing() {
+    let dir = Dir::new("path");
+    dir.write("other/tool");
+    dir.write("tools/bin/tool");
+    fs::create_dir(dir.0.join("co")).expect("make the checkout");
+    symlink(dir.0.join("other"), dir.0.join("co/bin")).expect("link");
+    let path = std::env::join_paths([dir.0.join("co/bin"), dir.0.join("tools/bin")]);
+    let closed = [dir.0.clone()];
+    let open = toolchain(&path.expect("join"), &closed, &[dir.0.join("co")]);
+    assert!(open.contains(&dir.0.join("tools/bin")), "{open:?}");
+    assert!(!open.contains(&dir.0.join("other")), "{open:?}");
+}
+
+#[test]
+fn no_cargo_home_goes_in_the_main_checkout() {
+    let dir = Dir::new("cargo");
+    for name in ["main/.worktrees/x", "scratch"] {
+        fs::create_dir_all(dir.0.join(name)).expect("make the folder");
+    }
+    let main = dir.0.join("main");
+    let kept = cargo_home(
+        &main.join(".worktrees/x"),
+        Some(&main),
+        Some(&main.join("target")),
+        &dir.0.join("scratch"),
+    )
+    .expect("a cargo home");
+    assert!(!kept.starts_with(&main), "{kept:?}");
+}
+
+#[test]
+fn a_hidden_file_that_moved_is_seen() {
+    let dir = Dir::new("pins");
+    dir.write("cfg/.env");
+    let rules = Rules {
+        closed: Vec::new(),
+        open: Vec::new(),
+        writable: vec![dir.0.clone()],
+        locked: Vec::new(),
+        hidden: vec![dir.0.join("cfg/.env"), PathBuf::from("/dev/null")],
+    };
+    let pins = pins(&rules);
+    assert_eq!(pins.len(), 1, "{pins:?}");
+    assert_eq!(moved(&pins), None);
+    fs::rename(dir.0.join("cfg"), dir.0.join("cfg2")).expect("move");
+    assert_eq!(moved(&pins), Some(dir.0.join("cfg/.env").as_path()));
+    dir.write("cfg/.env");
+    assert!(moved(&pins).is_some(), "another file at the path");
 }
 
 #[test]
