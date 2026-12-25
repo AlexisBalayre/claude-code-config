@@ -264,6 +264,29 @@ fn this_repository_fills_the_docs_it_keeps_a_skeleton_of() {
     }
 }
 
+// Bold and a bullet's marker are layout: a skeleton may keep them where `init` has prose.
+#[test]
+fn each_line_of_an_init_doc_starts_a_line_of_its_skeleton() {
+    if !is_the_template() {
+        return;
+    }
+    let bare = |line: &str| line.strip_prefix("- ").unwrap_or(line).replace("**", "");
+    for (init, path) in [
+        ("agents", "AGENTS.md"),
+        ("core", "docs/conventions/core.md"),
+        ("testing", "docs/conventions/testing.md"),
+    ] {
+        let skeleton = repository(&format!("skeleton/{path}"));
+        for line in repository(&format!("tools/hooks-rs/src/init/{init}-template.md")).lines() {
+            let line = bare(line);
+            assert!(
+                skeleton.lines().any(|twin| bare(twin).starts_with(&line)),
+                "skeleton/{path} has no line starting with: {line}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_release_and_the_upstream_sync_cover_every_skeleton() {
     if !is_the_template() {

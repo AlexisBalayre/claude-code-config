@@ -23,7 +23,7 @@ scripts/upstream-sync.sh
 It stops, and changes nothing, on a dirty tree, a shallow clone (run `git fetch --unshallow`), a branch of an earlier run that still exists, or when your copy already holds upstream's `main`. Otherwise it:
 
 1. fetches your trunk and upstream's `main`, and branches `chore/upstream-sync-<sha>` from your trunk (`GIT_TRUNK`, default `main`);
-2. merges upstream's `main` with `--no-ff`, keeping your own `AGENTS.md`, `docs/conventions/core.md`, `docs/conventions/testing.md`, `docs/explanation/security-model.md`, `docs/reference/architecture.md` and `docs/glossary.md`, and adding none you do not have. Upstream's text in them describes upstream; compare yours with `skeleton/` for new blank sections;
+2. merges upstream's `main` with `--no-ff`, keeping your own `AGENTS.md`, `docs/conventions/core.md`, `docs/conventions/testing.md`, `docs/explanation/security-model.md`, `docs/reference/architecture.md` and `docs/glossary.md`, and adding none you do not have. Upstream's text in them describes upstream; compare yours with `skeleton/` for new blank sections. A copy made from a `main` that already held upstream's text keeps that text as its own: before you fill them in, copy each file of `skeleton/` over its namesake, once;
 3. runs `.claude/bin/claude-hooks verify` when that binary is there, since the `pre-push` hook refuses a tree without a green record;
 4. pushes the branch and opens a draft PR with `gh`.
 

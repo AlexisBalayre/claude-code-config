@@ -69,9 +69,9 @@ How `.claude/`, the plugins and the docs load into a session:
 
 1. The lead runs `worker-launch`, which creates the worktree and starts a sandboxed session on the
    issue.
-2. Sandboxed Bash calls run unasked unless a hook objects. `worker-permission` decides a call Claude
-   Code asks permission for: it allows a short list, refuses some outright, and leaves the rest to a
-   grant, which the lead writes with `grant allow` on the user's word
+2. Sandboxed Bash calls run unasked unless a deny rule or a hook stops them. `worker-permission`
+   decides a call Claude Code asks permission for: it allows a short list, refuses some outright, and
+   leaves the rest to a grant, which the lead writes with `grant allow` on the user's word
    ([how-to](../how-to/run-a-lead-and-workers.md)).
 3. Changes to files the sandbox denies go to the state directory as drafts, which the lead installs.
 4. `verify` runs the gates on the committed tree and records it; the git `pre-push` hook refuses a
@@ -92,8 +92,11 @@ How `.claude/`, the plugins and the docs load into a session:
 A new project installs the plugins and runs `/guards:setup-project`, which has `claude-hooks init`
 create its `AGENTS.md`, conventions and `project.env` from the templates in
 `tools/hooks-rs/src/init/`, then fills them
-([ADR 0007](../adr/0007-set-a-project-up-from-the-installed-plugins.md)). Changes then reach it, or
-an existing copy, this way:
+([ADR 0007](../adr/0007-set-a-project-up-from-the-installed-plugins.md)). A template release ships
+`skeleton/` instead. A test requires each line of `init`'s `AGENTS.md`, `core.md` and `testing.md`
+to start a line of its twin there; `project.env` is `init`'s alone, and the security model,
+architecture page and glossary are `skeleton/`'s alone. Changes then reach a new project, or an
+existing copy, this way:
 
 1. Plugins: a merge to `main` that raises a plugin's `version` is its release, and
    `plugin-tag.yml` tags it for projects that pin.

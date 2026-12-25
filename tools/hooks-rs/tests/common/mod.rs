@@ -40,12 +40,14 @@ pub fn origin_is_the_template_or_absent() -> bool {
         || url.ends_with(&format!("github.com:{TEMPLATE}"))
 }
 
-/// Whether this tree is the template itself. A partial copy may take no `.claude-plugin/`.
+/// Whether this tree is the template itself. A partial copy may take no `.claude-plugin/`, and
+/// `template-sync` puts `skeleton/` under `vendor/`: a full copy verified by commit id has no
+/// `origin` to tell it apart.
 pub fn is_the_template() -> bool {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     !is_a_copy()
-        && Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.claude-plugin")
-            .is_dir()
+        && root.join(".claude-plugin").is_dir()
+        && root.join("skeleton").is_dir()
         && origin_is_the_template_or_absent()
 }
 
