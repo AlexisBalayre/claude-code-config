@@ -1,8 +1,9 @@
 name: Template release
 
 # Tags a whole-template release, template-vX.Y.Z, which `claude-hooks template-sync` merges into a
-# copy of this repository. Only when someone runs this workflow on the trunk. It pushes a tag and
-# publishes no GitHub release, so releases/latest stays on the claude-hooks binary.
+# copy of this repository. Only when someone runs this workflow on the trunk. It tags a commit off
+# the trunk's, with the files under skeleton/ in place of this repository's own docs, and publishes
+# no GitHub release, so releases/latest stays on the claude-hooks binary.
 on:
   workflow_dispatch:
     inputs:
@@ -73,4 +74,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$VERSION" -f sha="$GITHUB_SHA"
+        run: |
+          set -eo pipefail
+          api=repos/$GITHUB_REPOSITORY
+          # A copy gets the skeleton of each, never this repository's text. The parent stays the
+          # trunk's commit, which template-sync finds the binary release from.
+          entries='[]'
+          for path in AGENTS.md docs/conventions/core.md docs/conventions/testing.md \
+            docs/explanation/security-model.md docs/reference/architecture.md docs/glossary.md; do
+            blob=$(gh api "$api/contents/skeleton/$path?ref=$GITHUB_SHA" --jq .sha)
+            entries=$(jq -c --arg path "$path" --arg sha "$blob" \
+              '. + [{path: $path, mode: "100644", type: "blob", sha: $sha}]' <<<"$entries")
+          done
+          base=$(gh api "$api/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          tree=$(jq -n --arg base "$base" --argjson tree "$entries" '{base_tree: $base, tree: $tree}' |
+            gh api "$api/git/trees" --input - --jq .sha)
+          commit=$(jq -n --arg message "chore: $VERSION" --arg tree "$tree" --arg parent "$GITHUB_SHA" \
+            '{message: $message, tree: $tree, parents: [$parent]}' |
+            gh api "$api/git/commits" --input - --jq .sha)
+          gh api "$api/git/refs" -f ref="refs/tags/$VERSION" -f sha="$commit"

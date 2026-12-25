@@ -1,6 +1,7 @@
 //! A worker window's line in the `w` tree, and the snapshot of PR states it reads: the tree
 //! opens with no network call, so `board` leaves what it read in the state directory.
 
+use crate::worker_permission::leading_issue;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -43,8 +44,7 @@ pub(crate) fn save<'a>(
         let Some(issue) = pr["headRefName"]
             .as_str()
             .and_then(|branch| branch.strip_prefix(prefix)?.strip_prefix("/issue-"))
-            .map(|rest| rest.split_once('-').map_or(rest, |(issue, _)| issue))
-            .filter(|issue| !issue.is_empty() && issue.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(leading_issue)
         else {
             continue;
         };
