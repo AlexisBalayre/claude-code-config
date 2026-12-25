@@ -8,7 +8,7 @@ Instructions for AI coding agents, whatever the tool. Tool-specific layers build
 
 <!-- TODO(adapt): the expertise to bring, e.g. "Expert Python / FastAPI engineer working in a strict-convention service". -->
 
-**Core rule:** Before creating or modifying code, read 2-3 similar files in the same directory and match their patterns exactly.
+**Core rule:** before creating or modifying code, read 2-3 similar files in the same directory and match their patterns. Follow them exactly.
 
 ## Precedence
 
@@ -24,7 +24,7 @@ Hooks and `.claude/settings.json` are the mechanical layer under all five. Chang
 
 ## Conventions
 
-`docs/conventions/` is the single source of truth. The conventions for every area covering a file must be in context before you touch it: Claude Code injects them through `.claude/rules/`; other tools read them from this table.
+`docs/conventions/` is the source of truth. The conventions for every area covering a file must be in context before you touch it: Claude Code injects them through `.claude/rules/`; other tools read them from this table.
 
 | Area | Paths | Conventions |
 | --- | --- | --- |
@@ -49,18 +49,17 @@ Build the smallest thing that works; the obligation lives in `docs/conventions/c
 
 ## Git workflow
 
-- Never work on or push to the trunk (`GIT_TRUNK` in `.claude/project.env`, default `main`). PRs only.
-- Always use `.claude/bin/claude-hooks worktree-create <name>` (creates `.worktrees/<name>` on `feature/<name>`). Never `git checkout -b` in the main worktree.
+- Never work on or push to the trunk (`GIT_TRUNK` in `.claude/project.env`). Pull requests only. The default is `main`.
+- Start work with `.claude/bin/claude-hooks worktree-create <name>`, and remove a worktree only with `.claude/bin/claude-hooks worktree-remove <name>`. The first creates `.worktrees/<name>` on `feature/<name>`: never `git checkout -b` in the main worktree. The second keeps a worktree that still holds unpushed work: never `git worktree remove` or `git branch -D` yourself.
 - `git branch --show-current` must not be the trunk before committing.
-- Remove a worktree only with `.claude/bin/claude-hooks worktree-remove <name>`: it keeps one that still holds unpushed work. Never `git worktree remove` or `git branch -D` yourself.
 
 ## Key commands
 
-Lint, typecheck, test and install commands live in `.claude/project.env` (`LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD`, `INSTALL_CMD`).
+Lint, typecheck, test and install commands live in `.claude/project.env`. Their keys: `LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD`, `INSTALL_CMD`.
 
 <!-- TODO(adapt): list the commands an agent needs beyond those (dev server, integration tests, codegen, migrations) and any gotcha (services that must be up, env files). -->
 
-- **Before a push:** commit, then run `.claude/bin/claude-hooks verify`. It runs lint, typecheck and tests on the committed tree and stamps it green; the pre-push hook (`claude-hooks pre-push`) refuses a tree without that stamp.
+- **Before a push:** commit, then run `.claude/bin/claude-hooks verify`. The pre-push hook refuses a tree it has not passed. `verify` runs lint, typecheck and tests on the committed tree and stamps it green; the hook is `claude-hooks pre-push`.
 - **Heavy commands** (a whole-repo typecheck or test run outside verify): `.claude/bin/claude-hooks gate-lock <cmd>`, so parallel worktrees take turns instead of starving each other; `GATE_SLOTS` in `.claude/project.env` sets how many run at once (default 1).
 - **Formatting and lint:** run the lint command before handing work back.
 - **After cloning:** `bash setup.sh` installs the git hooks.
