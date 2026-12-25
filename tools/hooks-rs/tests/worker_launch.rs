@@ -4780,6 +4780,12 @@ fn a_ticket_id_the_record_does_not_allow_refuses_before_any_tmux_call() {
     let prefixed = "TRACKER_ID_PATTERN='T-[0-9]+'\nWORKER_TRACKER_ID_PREFIX=T-\n";
     for (at, (env, name, why)) in [
         ("", "w5-ENG-12", "the worker name must be"),
+        // The pattern does not widen the id's shape, and the refusal says what the shape is.
+        (
+            "TRACKER_ID_PATTERN='[a-z0-9]{7}'\n",
+            "w5-86c1abc",
+            "a tracker id such as ENG-12",
+        ),
         (ENG, "w5-OPS-12", "does not match TRACKER_ID_PATTERN"),
         (ENG, "w5-12", "does not match TRACKER_ID_PATTERN"),
         (prefixed, "w5-T-12", "N a number"),

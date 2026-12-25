@@ -307,7 +307,7 @@ pub(crate) fn belongs_to(dir: &str, key: &str) -> bool {
 }
 
 fn bad_name(name: &str) -> String {
-    format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number (got '{name}')")
+    format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number, or with TRACKER_ID_PATTERN a tracker id such as ENG-12 (got '{name}')")
 }
 
 /// Refuse a worker whose ticket id the recorded `TRACKER_ID_PATTERN` does not match, and, with

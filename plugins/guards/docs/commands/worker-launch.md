@@ -4,6 +4,7 @@ Event: run by the lead
 
 Starts the worker session `<handle>-<N>` for issue `<N>` in a new window of the tmux session `workers`, on the socket `tmux.sock` of the state directory.
 `<N>` is a number, or a tracker id of letters, digits and `_`, a `-` and a number (`ENG-12`).
+An id of any other shape gets no worker, whatever `TRACKER_ID_PATTERN` matches; `ready-check` still takes it.
 A tracker is recorded when the main checkout's `.claude/project.env` sets `TRACKER_ID_PATTERN` (a regex, read from the file alone, never the environment) or `WORKER_TRACKER_TOOL` is set; with neither, the ticket is GitHub issue `<N>`.
 The ticket id is `WORKER_TRACKER_ID_PREFIX` glued to `<N>` when a tracker is recorded. With a pattern, the whole id must match it, a prefix takes a numeric `<N>` alone, and a pattern that is no regex refuses every launch; with none, `<N>` is a number.
 The session takes its first turn on a first message naming the issue (the tracker ticket's id when one is recorded), so the extra arguments are claude options only, never a prompt.
