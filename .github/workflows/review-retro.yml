@@ -111,6 +111,9 @@ jobs:
           jq -r '.pr_number // empty' .review-retro/records/*.json | sort -un |
             while read -r number; do
               # shellcheck disable=SC2016 # GraphQL variables, not the shell's.
+              # The reviews apart, every page of them: each inline comment posted on its own is a
+              # review with no body, which would fill a `last:` window.
+              {
               gh api graphql -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" \
                 -F number="$number" -f query='
                 query($owner: String!, $name: String!, $number: Int!) {
@@ -118,13 +121,27 @@ jobs:
                     pullRequest(number: $number) {
                       number title state
                       comments(last: 100) { nodes { author { login } body } }
-                      reviews(last: 100) { nodes { author { login } state body } }
                       reviewThreads(last: 100) {
                         nodes { isResolved isOutdated path line comments(first: 50) { nodes { author { login } body } } }
                       }
                     }
                   }
-                }' >".review-retro/prs/$number.json"
+                }'
+              gh api graphql --paginate -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" \
+                -F number="$number" -f query='
+                query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+                  repository(owner: $owner, name: $name) {
+                    pullRequest(number: $number) {
+                      reviews(first: 100, after: $endCursor) {
+                        pageInfo { hasNextPage endCursor }
+                        nodes { author { login } state body }
+                      }
+                    }
+                  }
+                }'
+              } | jq -s '[.[1:][].data.repository.pullRequest.reviews.nodes[] |
+                  select(.body != "" or .state != "COMMENTED")] as $reviews |
+                .[0] | .data.repository.pullRequest.reviews = {nodes: $reviews}' >".review-retro/prs/$number.json"
             done
 
       # The release claude-code-review.yml pins, for the reason it states: a test
