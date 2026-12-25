@@ -1,0 +1,154 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T23:57:34.148Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51867051396",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51867051396",
+  "actor": "AlexisBalayre",
+  "commit_sha": "40ec8f5fa9537a7b600174609595b4a2264a04d5",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 620,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Small Rust logic change in the worker launcher; mixed-diff floor."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Guard on settings passed to claude is a trust boundary; mixed-diff floor."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with a new integration test to check for adequacy."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New doc prose, a code comment and an error message."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "Small addition of about 70 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #615 with four Done items."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One message-wording important with low-risk consequences."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "951-962",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "refusal-omits-template-path",
+      "description": "The new key refusal, and the parse or not-an-object refusal above it, name only the bare `worker-settings.json`, not which copy won. `template()` (lines 533-547) picks the first of `.claude/worker/`, `plugins/guards/worker/` and `vendor/claude-code-config/plugins/guards/worker/`, else the built-in, and drops the path it read. The remedy depends on the copy: remove the key from an override, but update the binary for a plugin or vendor copy. The message offers both and leaves the reader to find the file. The read-error path of the same function does print the full path. The ticket asks that the refusal name 'the file', which the bare name arguably meets. Returning the winning path from `template()` and printing it would settle it. The launch is still refused correctly, so only the diagnosis suffers.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "3208-3216",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-test-block",
+      "description": "The `--queue` block (\"At the cap, the one place a queue line is written\") repeats the `hooks` refusal the loop above already asserts, so delete it (`-9 +0`). The key check is at `src/worker_launch.rs:955-962`. It runs before worktree creation (about l.1180), which comes before `append_at_cap` (l.1250), and it does not branch on `queue`. The loop's `!created(&fixture)` already fails if the check moves past worktree creation, so it also covers moving past the queue append. That keeps the ticket's \"names key and file, creates nothing\" coverage without this block. Citation: AGENTS.md §Altitude and core.md §Altitude / YAGNI (build the smallest thing that works).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "959-961",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "Ticket item: \"`worker-launch` exits 2, names the key and the file, and creates nothing when a replacement holds a top-level key outside the accepted list; a test shows it.\" The refusal prints only the bare name `worker-settings.json`, which is the same for every copy `template()` can pick (`.claude/worker/`, `plugins/guards/worker/`, `vendor/claude-code-config/plugins/guards/worker/`, or the built-in one). The user is not told which file holds the key. `template()` returns only the text, so the winning path is lost before the check. The exit 2, the key name and creating nothing are met. The test asserts only the bare name (tools/hooks-rs/tests/worker_launch.rs:3193-3194), while `an_unreadable_template_refuses_and_names_the_file` expects the path `.claude/worker/worker-settings.json`.",
+      "refutation": "The refusal at worker_launch.rs:959-961 prints both `worker-settings.json` and the key, and the ticket asks for the file's name, not its path or the winning copy. The new test asserts both names and that nothing is created. Not saying which copy was read is a minor diagnostic gap, kept as a nit."
+    }
+  ],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.4704360999999997,
+  "duration_ms": 139817,
+  "num_turns": 18,
+  "tokens": {
+    "input": 12,
+    "output": 15700,
+    "cache_read": 307526,
+    "cache_creation": 55876,
+    "total": 379114
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 58,
+      "output": 29963,
+      "cache_read": 867369,
+      "cache_creation": 342704,
+      "cost_usd": 1.3270568999999997
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 28,
+      "output": 9537,
+      "cache_read": 324011,
+      "cache_creation": 177545,
+      "cost_usd": 1.1433791999999998
+    }
+  ],
+  "permission_denials": []
+}
