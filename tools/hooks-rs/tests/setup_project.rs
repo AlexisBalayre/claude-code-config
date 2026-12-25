@@ -111,7 +111,7 @@ fn files_already_there_get_only_the_missing_line() {
     write(dir, "docs/conventions/core.md", "# My rules\n");
     let out = init(dir);
     assert_eq!(out.code, 0, "{}", out.stderr);
-    assert_eq!(read(dir, "CLAUDE.md"), "# Mine\n@AGENTS.md\n");
+    assert_eq!(read(dir, "CLAUDE.md"), "@AGENTS.md\n\n# Mine");
     let ignored = "node_modules\n.claude/bin/\n.worktrees/\n";
     assert_eq!(read(dir, ".gitignore"), ignored);
     assert_eq!(read(dir, "docs/conventions/core.md"), "# My rules\n");
@@ -191,22 +191,29 @@ fn an_import_written_another_way_gets_no_second_line() {
     for text in [
         "@./AGENTS.md\n",
         "Read @AGENTS.md first.\n",
+        "- @AGENTS.md\n",
         "```sh\nls\n```\n@AGENTS.md\n",
+        "~~~~\n~~~\n~~~~\n@AGENTS.md\n",
         "`make` builds it.\n@AGENTS.md\n",
+        "`a span\nover two lines` @AGENTS.md\n",
         "```npm test``` runs the suite.\n@AGENTS.md\n",
         "<!-- a note -->\n@AGENTS.md\n",
+        "<!--\n```\n-->\n@AGENTS.md\n",
+        "A lone ` tick.\n\n@AGENTS.md\n",
+        "---\nkey: value\n---\n@AGENTS.md\n",
+        "\u{feff}@AGENTS.md\n",
     ] {
         write(dir, "CLAUDE.md", text);
         let out = init(dir);
         assert_eq!(out.code, 0, "{}", out.stderr);
         assert_eq!(read(dir, "CLAUDE.md"), text);
         let asked = init_with(dir, "--check").stderr;
-        assert!(!asked.contains("lacks the line @AGENTS.md"), "{asked}");
+        assert!(!asked.contains("no @AGENTS.md import"), "{asked}");
     }
 }
 
 #[test]
-fn a_mention_that_imports_nothing_gets_the_line() {
+fn a_file_with_no_sure_import_gets_the_line_at_the_top() {
     let tmp = repository("init-mentions");
     let dir = tmp.path();
     for text in [
@@ -218,30 +225,59 @@ fn a_mention_that_imports_nothing_gets_the_line() {
         "- step:\n\n  ```\n  @AGENTS.md\n  ```\n",
         "```\n```sh\n@AGENTS.md\n```\n",
         "Run `cat @AGENTS.md now`.\n",
+        "Run `cat\n@AGENTS.md` now.\n",
+        "``a ` b\n@AGENTS.md``\n",
         "<!--\n@AGENTS.md\n-->\n",
+        "text <!--\n@AGENTS.md\n-->\n",
+        "    cat @AGENTS.md\n",
+        "> @AGENTS.md\n",
+        "> ```\n> @AGENTS.md\n> ```\n",
+        "- ```sh\n  ls\n  ```\n@AGENTS.md\n",
+        "1. ```\n@AGENTS.md\n   ```\n",
+        "```\nls\n",
+        "<!-- unclosed\n",
     ] {
         write(dir, "CLAUDE.md", text);
+        let asked = init_with(dir, "--check").stderr;
+        assert!(asked.contains("no @AGENTS.md import"), "{text:?}: {asked}");
         for _ in 0..2 {
             let out = init(dir);
             assert_eq!(out.code, 0, "{}", out.stderr);
-            assert_eq!(read(dir, "CLAUDE.md"), format!("{text}@AGENTS.md\n"));
+            assert_eq!(read(dir, "CLAUDE.md"), format!("@AGENTS.md\n\n{text}"));
         }
     }
 }
 
 #[test]
-fn an_import_that_would_not_be_read_is_not_added() {
-    let tmp = repository("init-open-fence");
+fn the_line_goes_after_frontmatter_and_keeps_the_rest_of_the_file() {
+    let tmp = repository("init-frontmatter");
     let dir = tmp.path();
-    for text in ["```\nls\n", "<!-- unclosed\n"] {
-        write(dir, "CLAUDE.md", text);
+    let claude = dir.join("CLAUDE.md");
+    let cases: [(&[u8], &[u8]); 4] = [
+        (
+            b"---\nk: v\n---\n# Mine\n",
+            b"---\nk: v\n---\n@AGENTS.md\n\n# Mine\n",
+        ),
+        (b"---\nk: v\n---", b"---\nk: v\n---\n@AGENTS.md\n"),
+        (
+            b"\xef\xbb\xbf\r\nMine \xff\r\n",
+            b"\xef\xbb\xbf@AGENTS.md\n\r\nMine \xff\r\n",
+        ),
+        (b"---\nno end\n", b"@AGENTS.md\n\n---\nno end\n"),
+    ];
+    for (before, after) in cases {
+        fs::write(&claude, before).expect("write CLAUDE.md");
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o640)).expect("set the mode");
         let out = init(dir);
-        assert_eq!(out.code, 1, "{}", out.stderr);
-        let why = "would not be read";
-        assert!(out.stderr.contains(why), "{}", out.stderr);
-        assert_eq!(read(dir, "CLAUDE.md"), text);
-        // The other steps still run.
-        assert!(rule(dir, "core").is_some());
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        assert_eq!(fs::read(&claude).expect("read CLAUDE.md"), after);
+        let mode = fs::metadata(&claude).expect("stat CLAUDE.md").permissions();
+        assert_eq!(mode.mode() & 0o777, 0o640);
+    }
+    // No temporary file stays behind.
+    for entry in fs::read_dir(dir).expect("list the folder") {
+        let name = entry.expect("an entry").file_name();
+        assert!(!name.to_string_lossy().contains(".init-"), "{name:?}");
     }
 }
 
@@ -522,7 +558,7 @@ fn check_asks_no_import_of_linked_files() {
         write(tmp.path(), file, "# Both\n");
         symlink(file, tmp.path().join(link)).expect("link");
         let out = init_with(tmp.path(), "--check");
-        let asked = out.stderr.contains("lacks the line @AGENTS.md");
+        let asked = out.stderr.contains("no @AGENTS.md import");
         assert!(!asked, "{file}: {}", out.stderr);
     }
 }
@@ -550,7 +586,7 @@ fn check_names_each_thing_missing_and_writes_nothing() {
     assert_eq!(out.code, 1, "{}", out.stderr);
     for gap in [
         ".claude/project.env is missing",
-        "CLAUDE.md lacks the line @AGENTS.md",
+        "CLAUDE.md has no @AGENTS.md import",
         ".gitignore lacks the line .claude/bin/",
         "lacks the deny rule Edit(/.git)",
     ] {

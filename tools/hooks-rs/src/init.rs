@@ -6,9 +6,9 @@ mod settings;
 
 use crate::check_agent_config::{lists_paths, rule_drift, rules_drift};
 use crate::common::git_command;
-use crate::memory_lint::prose;
 use crate::nofollow::{Dir, Kind};
 use regex_lite::Regex;
+use std::fs::Permissions;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::exit;
@@ -64,18 +64,57 @@ fn add_line(path: &str, line: &str, is_there: Has) -> io::Result<&'static str> {
                 None | Some(b'\n') => "",
                 Some(_) => "\n",
             };
-            let added = format!("{gap}{line}\n");
-            if !is_there(&format!("{}{added}", String::from_utf8_lossy(&bytes))) {
-                let why = "a line added at the end would not be read: \
-                           close the open code fence or comment";
-                return Err(io::Error::new(io::ErrorKind::InvalidData, why));
-            }
             dir.open(name, libc::O_WRONLY | libc::O_APPEND)?
-                .write_all(added.as_bytes())?;
+                .write_all(format!("{gap}{line}\n").as_bytes())?;
             Ok("added a line to")
         }
         Some(_) => Ok("kept"),
     }
+}
+
+/// Make sure CLAUDE.md imports AGENTS.md, adding the line at the top of its body, where nothing
+/// before it can hide it. A link is left alone, as in `add_line`.
+fn add_import() -> io::Result<&'static str> {
+    let (dir, name) = parent("CLAUDE.md")?;
+    match dir.kind(name)? {
+        None => report(dir.create(name, "@AGENTS.md\n")),
+        Some(Kind::File) => {
+            let mut file = dir.open(name, libc::O_RDONLY)?;
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            if imports(&String::from_utf8_lossy(&bytes)) {
+                return Ok("kept");
+            }
+            let (head, tail) = bytes.split_at(body_start(&bytes));
+            // A frontmatter block that ends the file may lack its newline.
+            let before: &[u8] = if head.len() > 3 && !head.ends_with(b"\n") {
+                b"\n"
+            } else {
+                b""
+            };
+            let blank = tail.is_empty() || tail.starts_with(b"\n") || tail.starts_with(b"\r\n");
+            let after: &[u8] = if blank { b"" } else { b"\n" };
+            let new = [head, before, b"@AGENTS.md\n", after, tail].concat();
+            replace(&dir, name, &new, file.metadata()?.permissions())?;
+            Ok("added a line to")
+        }
+        Some(_) => Ok("kept"),
+    }
+}
+
+/// Write `bytes` over the file at `name` in one step: a new file, renamed onto it.
+fn replace(dir: &Dir, name: &str, bytes: &[u8], mode: Permissions) -> io::Result<()> {
+    let temp = format!(".{name}.init-{}", std::process::id());
+    let mut file = dir.open(&temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
+    let done = file
+        .write_all(bytes)
+        .and_then(|()| file.set_permissions(mode))
+        .and_then(|()| dir.rename(&temp, name));
+    if done.is_err() {
+        // The write's own error is the one to report.
+        let _ = dir.remove(&temp);
+    }
+    done
 }
 
 /// Link the area's rule to its doc, unless the doc lists no `paths:`, and say what is there.
@@ -136,14 +175,124 @@ fn refuse_ignored(paths: &[&str]) {
     exit(1)
 }
 
-/// Whether this text imports AGENTS.md: a word of its own, outside code and HTML comments.
+/// The offset of CLAUDE.md's body: past a byte order mark and a closed frontmatter block.
+fn body_start(bytes: &[u8]) -> usize {
+    let mark = if bytes.starts_with(b"\xef\xbb\xbf") {
+        3
+    } else {
+        0
+    };
+    let mut lines = bytes[mark..].split_inclusive(|&byte| byte == b'\n');
+    let dashes = |line: &[u8]| line.trim_ascii_end() == b"---";
+    let Some(first) = lines.next().filter(|line| dashes(line)) else {
+        return mark;
+    };
+    let mut at = mark + first.len();
+    for line in lines {
+        at += line.len();
+        if dashes(line) {
+            return at;
+        }
+    }
+    mark
+}
+
+/// The run of backticks or tildes that opens a code fence at the start of `line`.
+fn fence_run(line: &str) -> Option<&str> {
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let after = line.trim_start_matches(mark);
+    let run = &line[..line.len() - after.len()];
+    (run.len() >= 3 && !(mark == '`' && after.contains('`'))).then_some(run)
+}
+
+fn closes(open: &str, line: &str) -> bool {
+    let rest = line.trim_start_matches(' ');
+    line.len() - rest.len() <= 3
+        && rest.starts_with(open)
+        && rest.trim_start_matches(&open[..1]).trim().is_empty()
+}
+
+/// Whether an HTML comment is still open after a line that starts or continues one.
+fn stays_open(line: &str) -> bool {
+    !line.contains("-->") || line.rfind("<!--") > line.rfind("-->")
+}
+
+/// The text with each code span cut to `_`, its line ends kept; None for a run of backticks
+/// that nothing closes.
+fn without_spans(text: &str) -> Option<String> {
+    let ticks = Regex::new("`+").expect("a valid pattern");
+    let mut runs = ticks.find_iter(text);
+    let (mut out, mut at) = (String::new(), 0);
+    while let Some(open) = runs.next() {
+        let close = runs.find(|run| run.len() == open.len())?;
+        out.push_str(&text[at..open.start()]);
+        out.extend(text[open.start()..close.end()].matches('\n'));
+        out.push('_');
+        at = close.end();
+    }
+    out.push_str(&text[at..]);
+    Some(out)
+}
+
+/// Whether a line of this paragraph, not indented or quoted, imports AGENTS.md.
+fn paragraph_imports(paragraph: &str) -> bool {
+    without_spans(paragraph).is_some_and(|shown| {
+        shown
+            .lines()
+            .filter(|line| !line.starts_with([' ', '\t', '>']))
+            .flat_map(str::split_whitespace)
+            .any(|word| matches!(word, "@AGENTS.md" | "@./AGENTS.md"))
+    })
+}
+
+/// Whether CLAUDE.md is sure to import AGENTS.md. Only plain Markdown is trusted: a wrong "no"
+/// adds a second line, which is harmless, and a wrong "yes" leaves AGENTS.md unread. So the
+/// reading stops at a fence or a comment it cannot follow.
 fn imports(text: &str) -> bool {
-    let lines: Vec<String> = prose(text).into_iter().map(|(_, line)| line).collect();
-    let comment = Regex::new("(?s)<!--.*?(-->|$)").expect("a valid pattern");
-    comment
-        .replace_all(&lines.join("\n"), " ")
-        .split_whitespace()
-        .any(|word| matches!(word, "@AGENTS.md" | "@./AGENTS.md"))
+    let markers = Regex::new(r"^(?:\s|>|[-*+]\s|\d+[.)]\s)*").expect("a valid pattern");
+    let comment = Regex::new("<!--.*?-->").expect("a valid pattern");
+    let (mut paragraph, mut fence, mut hidden) = (String::new(), None, false);
+    for line in text[body_start(text.as_bytes())..].lines() {
+        if let Some(open) = fence {
+            if closes(open, line) {
+                fence = None;
+            }
+            continue;
+        }
+        if hidden {
+            hidden = stays_open(line);
+            continue;
+        }
+        let start = line.trim_start();
+        let block_comment = start.starts_with("<!--") && line.len() - start.len() <= 3;
+        fence = fence_run(line);
+        let mut shown = String::new();
+        if fence.is_none() {
+            let inside = markers.find(line).map_or(0, |found| found.end());
+            if fence_run(&line[inside..]).is_some() {
+                break;
+            }
+            if block_comment {
+                hidden = stays_open(line);
+            } else {
+                shown = comment.replace_all(line, " ").into_owned();
+                if shown.contains("<!--") {
+                    break;
+                }
+            }
+        }
+        // A fence, a comment block and a blank line each end the paragraph.
+        if fence.is_some() || block_comment || start.is_empty() {
+            if paragraph_imports(&paragraph) {
+                return true;
+            }
+            paragraph.clear();
+        } else {
+            paragraph.push_str(&shown);
+            paragraph.push('\n');
+        }
+    }
+    paragraph_imports(&paragraph)
 }
 
 fn names(text: &str, folder: &str) -> bool {
@@ -221,7 +370,8 @@ fn check() {
     }
     let linked = links_to("AGENTS.md", "CLAUDE.md") || links_to("CLAUDE.md", "AGENTS.md");
     if !linked && !has_line("CLAUDE.md", imports) {
-        gaps.push("CLAUDE.md lacks the line @AGENTS.md".to_owned());
+        let gap = "CLAUDE.md has no @AGENTS.md import that init can be sure is read";
+        gaps.push(gap.to_owned());
     }
     if std::fs::read_to_string("AGENTS.md").is_ok_and(|text| !has_table(&text)) {
         gaps.push("AGENTS.md has no table under ## Conventions".to_owned());
@@ -316,13 +466,7 @@ pub fn run(args: &[String]) {
     if links_to("AGENTS.md", "CLAUDE.md") {
         say("CLAUDE.md", Ok("kept"));
     } else {
-        match add_line("CLAUDE.md", "@AGENTS.md", imports) {
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                eprintln!("init: CLAUDE.md: {error}");
-                sound = false;
-            }
-            done => say("CLAUDE.md", done),
-        }
+        say("CLAUDE.md", add_import());
     }
     if let Some(why) = unread_ignore() {
         eprintln!("init: {why}");
