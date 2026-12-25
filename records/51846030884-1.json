@@ -1,0 +1,178 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T20:54:10.238Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51846030884",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51846030884",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c585d25bee211d431655c8584183937fc37dde42",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 604,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff: verify gating and copy-detection logic changed."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff: security-model claims on worker secrets and permissions."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New and re-gated tests in the delta."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Delta rewrites docs and comments that make claims about the code."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "c667f6c92b0bf6b0bc2a6d186dda423cfda6c2b7",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/template_release_workflow.rs",
+      "line": "242-247",
+      "description": "The new tests treat a tree as a copy only when `plugins/guards/PIN` is absent. A \"Use this template\" copy has that file at its root. `template-sync` puts the new `skeleton/` and `scripts/upstream-sync.sh` under `vendor/`, so four new tests fail there and turn `verify` and the Hooks workflow red.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "185-190",
+      "description": "Adding the six real docs to `read_by_crate` makes `verify` run the crate's cargo gates for an edit to `AGENTS.md`, the glossary and so on. No local test result depends on them. A copy with `tools/hooks-rs` but no cargo now gets a red `verify` and a refused push for a docs edit that was green before.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "59-61",
+      "description": "The new Secrets handling rule says a worker's sandbox hides `.env*`, `credentials*`, `secrets.env*` and `secrets.*.env` files, with no limit on depth or checkout. The code hides less. A nested `.env`, `secrets.env` or `credentials*` file in the main checkout or a sibling worktree stays readable to a worker, as does a nested `.env.production` or `secrets.prod.env` in its own worktree.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "46-48",
+      "description": "\"A worker's calls are decided by `worker-permission` ... what it does not allow needs a grant\" is false. Sandboxed Bash calls run unasked and never reach the hook (`plugins/guards/worker/worker-settings.json:21` `\"autoAllowBashIfSandboxed\": true`), and some calls are refused with no grant route.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "48",
+      "description": "Test adequacy: `git rm -q --ignore-unmatch -- \"$path\"` (no `-f`) passes the suite. No test has upstream newly add one of the six files that the copy lacks.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "scripts/upstream-sync.sh",
+      "line": "41",
+      "description": "Test adequacy: deleting the `MERGE_HEAD` guard passes the suite. No test makes `git merge` refuse to start.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/common/mod.rs",
+      "line": "33-35",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "absent-origin-read-as-template",
+      "description": "`origin_is_the_template_or_absent()` returns true when there is no `origin`. The lead's verify checkout never has an `origin`, in a copy as much as in the template. So `is_the_template()` is true there for a \"Use this template\" copy, and the six tests this PR gates on it run and fail. The fix for prior important (1) holds for a local `verify` and for the copy's CI, not for `verify <commit id>`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/reference/architecture.md",
+      "line": "72",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "sandbox-deny-rules-omitted",
+      "description": "Step 2 says \"Sandboxed Bash calls run unasked unless a hook objects\", which leaves out deny rules. Commit `c585d25` corrected the same claim in `docs/explanation/security-model.md` to \"unless a deny rule or a `PreToolUse` hook stops them\" but did not touch this page, so the two now disagree. Use the same wording here.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/common/mod.rs",
+      "line": "12-23",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "is-a-copy-doc-comment-overclaims",
+      "description": "The doc comment on the now-shared `pub fn is_a_copy()` describes three kinds of tree, including a \"Use this template\" copy that \"is no longer the template ... which the `origin` remote tells\". `is_a_copy()` checks only `plugins/guards/PIN`, so it returns false for that second kind; only `is_the_template()` (line 44) tells it apart. A test author could rely on `is_a_copy()` to skip such copies, which is the gap round 1 found. docs/conventions/core.md (Comments): \"Doc comments ...: an imperative one-line summary is the contract.\" Give `is_a_copy` its own one-line contract (the tree has no `plugins/guards/PIN`) and move the three-kinds explanation to `is_the_template`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.7799068000000005,
+  "duration_ms": 201022,
+  "num_turns": 20,
+  "tokens": {
+    "input": 18,
+    "output": 14172,
+    "cache_read": 474351,
+    "cache_creation": 71379,
+    "total": 559920
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 48,
+      "output": 29611,
+      "cache_read": 933791,
+      "cache_creation": 203514,
+      "cost_usd": 1.0054386
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 40,
+      "output": 22748,
+      "cache_read": 1131316,
+      "cache_creation": 418617,
+      "cost_usd": 2.7744682000000003
+    }
+  ],
+  "permission_denials": []
+}
