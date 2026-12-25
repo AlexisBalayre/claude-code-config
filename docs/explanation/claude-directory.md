@@ -213,6 +213,8 @@ claude --plugin-dir <export>/plugins/core
 
 A change under `plugins/<name>/`, or to a file a plugin links to, raises `version` in that plugin's `plugin.json`: `claude-hooks check-plugins` refuses it otherwise, and refuses a skill or agent missing from `.claude-plugin/shipped.txt`, or a name that two plugins, or a plugin and `.claude/`, both hold. Every marketplace entry is a folder of this repository. A repository without that file is not checked.
 
+The same check caps the size of the files an agent loads. A `limit <bytes> <target>` line of `shipped.txt` names a kind (`skill`, its `SKILL.md` alone and not the files beside it; `agent`; `description`, one a model is shown) or a file's path, whose own limit replaces its kind's. A `limits-for <owner>/<name>` line holds the limits to that repository, so that a fork is not held to them. A run prints each limit line that differs from the base's, since a PR can raise its own.
+
 ### 7. `settings.json`: Permissions & Plugins
 
 Shared project configuration. Contains:

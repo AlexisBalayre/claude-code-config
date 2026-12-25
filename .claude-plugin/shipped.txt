@@ -24,3 +24,13 @@ review/agents/review-validator
 review/skills/bugs-hunt
 review/skills/pr-ci-review
 review/skills/review-retro
+limits-for AlexisBalayre/claude-code-config
+limit 8300 skill
+limit 7600 agent
+limit 350 description
+limit 19400 plugins/guards/skills/lead/SKILL.md
+limit 40700 plugins/review/skills/pr-ci-review/SKILL.md
+limit 11200 plugins/guards/worker/worker-prompt.md
+limit 5450 AGENTS.md
+limit 1300 CLAUDE.md
+limit 4300 skeleton/AGENTS.md

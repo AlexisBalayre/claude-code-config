@@ -31,10 +31,9 @@ Proof: <test|check|removal>: <evidence>
 
 The Why stays on the ticket: the PR links it and never restates it. The closing line follows the [tracker rule](#body-rules). `claude-hooks ready-check --body-file <file> [--branch <b>]` checks the layout and the size before the push.
 
-> **Setup:** the tracker steps use an issue-tracker MCP server (`mcp__linear-server__*` tool
-> names are placeholders: use your tracker's tools in their place). The ticket prefix (`<KEY>`) comes
-> from `TRACKER_ISSUE_PREFIX` in `.env`. No tracker? Skip step 2, drop the ticket id from the title,
-> end the body with `No issue` unless the PR closes or touches one of the repo's own issues, and write `## Done` from the plan's acceptance criteria.
+> **Setup:** `mcp__linear-server__*` tool names stand for your issue tracker's tools, and `<KEY>` is
+> `TRACKER_ISSUE_PREFIX` from `.env`. No tracker? Skip step 2, drop the ticket id from the title,
+> write `## Done` from the plan's acceptance criteria, and end with `No issue` unless the PR closes or touches one of the repo's own issues.
 
 ## Sections
 
@@ -42,7 +41,7 @@ Skip all preambles and keep prose brief. Grep `docs/glossary.md` for a term befo
 
 ### What changed
 
-Up to 5 bullets or a table. When a view helps (pseudocode, a call tree, a component or file tree, Mermaid, a `diff` of one of them, or a whole block), pick the smallest that makes the point and place it next to the text it supports; keep only the calls, files, props, states and boundaries a reviewer needs. [VIEWS.md](VIEWS.md) has an example of each.
+When a view helps (pseudocode, a call tree, a component or file tree, Mermaid, a `diff` of one of them, or a whole block), pick the smallest that makes the point and place it next to the text it supports; keep only the calls, files, props, states and boundaries a reviewer needs. [VIEWS.md](VIEWS.md) has an example of each.
 
 A change within the Goal that the approved plan did not name gets one `Scope: <what and why>` line, last in this section.
 
@@ -58,7 +57,7 @@ End the body, after the closing line and a blank line (glued under a ticked item
 
 ### Merge danger
 
-One line: the door (two-way when a revert undoes it, one-way for a destructive or hard-to-reverse change) and the blast radius, or "None".
+The door is two-way when a revert undoes it, one-way for a destructive or hard-to-reverse change.
 
 When a schema definition or a migration changed, add one line per migration file: what it adds (additive or nullable, default, backfill) and the backwards-compat verdict. A destructive migration (a drop, a rename, a narrowed type) is a one-way door.
 
@@ -101,43 +100,22 @@ Communicate *what changed and why* at a glance, specific enough that a reviewer 
 <type>(<scope>): <summary> (<KEY>-NNN)
 ```
 
-- **`<type>`**: dominant intent of the diff.
-
-  | Type       | Use for                                     |
-  | :--------- | :------------------------------------------ |
-  | `feat`     | New feature or capability                   |
-  | `fix`      | Bug fix                                     |
-  | `refactor` | Code restructuring with no behaviour change |
-  | `docs`     | Documentation only (includes ADRs)          |
-  | `test`     | Adding or updating tests                    |
-  | `chore`    | Build config, dependencies, tooling         |
-  | `perf`     | Performance improvement                     |
-
-  Mixed diff: pick the user-visible win, mention the rest in What changed.
+- **`<type>`**: dominant intent of the diff: `feat`, `fix`, `refactor` (no behaviour change), `docs` (ADRs included), `test`, `chore` (build, dependencies, tooling) or `perf`. Mixed diff: pick the user-visible win, mention the rest in What changed.
 - **`<scope>`**: optional but usually present. Lowercase kebab, naming the component or area touched. Use the scopes the project's `AGENTS.md` lists, else those its `git log` already uses. Multi-scope `(api,db)` only when both are non-trivial. Drop the scope when the change is repo-wide.
 - **`<summary>`**: imperative present tense, lowercase first word, no trailing period. Proper nouns keep their case (`PostgreSQL`, `GitHub`, `ADR-0014`); double quotes around identifiers are fine.
 - **`(<KEY>-NNN)`**: most specific tracker id (slice over epic); drop entirely if none. Follow-ups with no ticket: `(follow-up to #NNNN)`.
 
 **Lint:**
 
-- No em dash or en dash (U+2014, U+2013). Hyphen, colon, or rephrase.
 - No trailing period; no capital after the colon (proper nouns excepted).
 - ≲ 80 chars including `(<KEY>-NNN)`; if over, trim adjectives, not specificity.
-- Reject generic verbs (`update`, `improve`, `change`, `various`). Strong fix-title names cause, surface, impact: `fix(api): race condition in cache invalidation that caused 502s under load`, not `fix bug`.
+- Reject generic verbs (`update`, `improve`, `change`, `various`). A strong fix title names cause, surface, impact.
 
-**Worked examples:**
-
-| Diff shape                          | Title |
-| :---------------------------------- | :---- |
-| FE + API slice tied to a ticket     | `feat(admin): rename and soft-archive a workspace (<KEY>-2509)` |
-| Targeted backend bug, no ticket     | `fix(db): resolve ambiguous "id" in admin list/detail reads` |
-| Docs/ADR landing ahead of impl      | `docs: add ADR-0014 per-workspace retention policies + Retention Policy glossary term` |
-| Follow-up to a prior PR             | `docs: scrub em-dashes from ADR-0014 (follow-up to #1287)` |
-| Repo-wide change, no scope          | `feat: collapse the user-role enum to admin and member (<KEY>-2504)` |
+Example: `feat(admin): rename and soft-archive a workspace (<KEY>-2509)`.
 
 ## Body rules
 
-- **No em dash or en dash** (U+2014, U+2013). Hyphen or colon.
+- **No em dash or en dash** (U+2014, U+2013), in the title or the body. Hyphen, colon, or rephrase.
 - **About 200 words of prose**, fenced code, tables, diagrams and headings excluded.
 - **400 production lines or more** (the PR Size warning, the first line `claude-hooks added-lines <base> <head>` prints): one line `Size: <why the change can't split>` before the closing line.
 - **No hardcoded hostnames/URLs.** Derive from config; link tracker issues by id/URL only.
