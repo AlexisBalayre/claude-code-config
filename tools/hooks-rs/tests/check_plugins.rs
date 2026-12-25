@@ -727,6 +727,10 @@ fn a_shown_description_is_one_line() {
     for (case, front) in [
         ("none", "name: reader\n"),
         ("folded", "name: reader\ndescription: >\n  Reads it\n"),
+        (
+            "folded-after-blank",
+            "name: reader\ndescription: >\n\n  Reads it\n",
+        ),
         ("continued", "name: reader\ndescription: Reads\n  it\n"),
     ] {
         let repo = sized(
@@ -738,6 +742,31 @@ fn a_shown_description_is_one_line() {
         let out = repo.check("HEAD");
         let problem = format!("{AGENT}: needs a description on one line");
         assert!(out.stderr.contains(&problem), "{case}: {}", out.text());
+    }
+}
+
+#[test]
+fn refuses_a_file_with_no_frontmatter_to_read_a_description_from() {
+    let repo = sized("limits-no-frontmatter", "limit 90 description\n");
+    repo.write(".claude/agents/plain.md", "plain\n");
+    repo.commit();
+    let out = repo.check("HEAD");
+    let problem = ".claude/agents/plain.md: has no frontmatter to read a description from";
+    assert!(out.stderr.contains(problem), "{}", out.text());
+}
+
+#[test]
+fn caps_each_skill_and_agent_of_claude() {
+    let repo = sized("limits-claude", "limit 19 skill\nlimit 20 agent\n");
+    repo.write(".claude/skills/local/SKILL.md", "---\nname: local\n---\n");
+    repo.write(".claude/agents/sub/helper.md", "---\nname: helper\n---\n");
+    repo.commit();
+    let out = repo.check("HEAD");
+    for problem in [
+        ".claude/skills/local/SKILL.md is 20 bytes, over its limit of 19",
+        ".claude/agents/sub/helper.md is 21 bytes, over its limit of 20",
+    ] {
+        assert!(out.stderr.contains(problem), "{problem}: {}", out.text());
     }
 }
 

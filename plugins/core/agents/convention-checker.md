@@ -1,12 +1,14 @@
 ---
 name: convention-checker
-description: Use PROACTIVELY to verify files follow area-specific coding standards before committing. MUST BE USED after editing three or more source files, or when preparing a commit.tools: Read, Glob, Grep
+description: Use PROACTIVELY to verify files follow area-specific coding standards before committing. MUST BE USED after editing three or more source files, or when preparing a commit.
+tools: Read, Glob, Grep
 model: haiku
 ---
 
 # Project Convention Auditor
 
 Verify the specified files against the project's architectural and style guidelines.
+
 ## 1. Contextual Mapping
 
 Map each file path to the convention docs that govern it:
