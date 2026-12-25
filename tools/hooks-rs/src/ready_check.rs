@@ -62,7 +62,8 @@ pub(crate) fn visible_body(body: &str) -> String {
 
 /// What is wrong with a PR body's layout, empty when it is right. The rule is written here and
 /// in the `pr-description` template: the four headings; after `## Merge danger`, one of `Closes #N`,
-/// `Part of #N`, `Refs #N` or `No issue` alone on its line with no period; a
+/// `Part of #N`, `Refs #N` or `No issue` alone on its line with no period (with
+/// `TRACKER_ID_PATTERN` recorded, an id it matches may replace `#N`); a
 /// `Proof: <test|check|removal>: <evidence>` line after a blank line, as the last line of the
 /// body; no `Generated with` footer.
 pub(crate) fn body_layout(body: &str) -> Vec<String> {
@@ -96,7 +97,8 @@ pub(crate) fn body_layout(body: &str) -> Vec<String> {
     let danger = lines
         .iter()
         .position(|line| line.trim_end() == "## Merge danger");
-    let issue_line = |line: &str| {
+    let after = danger.map_or(&[][..], |danger| &lines[danger + 1..]);
+    let github = |line: &&str| {
         let line = line.trim_end();
         line == "No issue"
             || ["Closes #", "Part of #", "Refs #"].iter().any(|word| {
@@ -104,13 +106,27 @@ pub(crate) fn body_layout(body: &str) -> Vec<String> {
                     .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
             })
     };
-    let closed =
-        danger.and_then(|danger| (danger + 1..lines.len()).find(|&at| issue_line(lines[at])));
-    if danger.is_some() && closed.is_none() {
-        wrong.push(
-            "no \"Closes #N\", \"Part of #N\", \"Refs #N\" or \"No issue\" line of its own, with no period, after the Merge danger heading"
-                .to_owned(),
-        );
+    if danger.is_some() && !after.iter().any(github) {
+        // Read only now, and from the main checkout: a worktree's copy is its branch's own.
+        let (tracked, note) = match Config::load_main(crate::common::project_dir()).id_pattern() {
+            Ok(None) => (false, String::new()),
+            Ok(Some(id)) => (
+                after.iter().any(|line| {
+                    ["Closes ", "Part of ", "Refs "].iter().any(|word| {
+                        line.trim_end()
+                            .strip_prefix(word)
+                            .is_some_and(|ticket| id.is_match(ticket))
+                    })
+                }),
+                " (an id that matches TRACKER_ID_PATTERN may replace #N)".to_owned(),
+            ),
+            Err(error) => (false, format!(" ({error})")),
+        };
+        if !tracked {
+            wrong.push(format!(
+                "no \"Closes #N\", \"Part of #N\", \"Refs #N\" or \"No issue\" line of its own, with no period, after the Merge danger heading{note}"
+            ));
+        }
     }
     // The footer opens a line, after an emoji at most: the words inside a sentence are prose,
     // and the footer's last line is often a session link, so the last line is no test.

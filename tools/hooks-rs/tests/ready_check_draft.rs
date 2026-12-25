@@ -330,6 +330,65 @@ fn warns_instead_of_failing_a_branch_the_user_waived() {
     );
 }
 
+fn recorded_row(name: &str, project_env: &str, line: &str) -> String {
+    let tmp = TempDir::new(name);
+    write(&tmp.path().join(".claude/project.env"), project_env);
+    let out = check(tmp.path(), &GOOD.replace("Closes #1", line), None);
+    out.stdout
+        .lines()
+        .find(|line| line.contains(" body: "))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn takes_a_closing_line_with_an_id_of_the_recorded_pattern() {
+    let env = "TRACKER_ID_PATTERN='ENG-[0-9]+|OPS-[0-9]+'\n";
+    for line in ["Closes ENG-12", "Part of OPS-1", "Refs ENG-3", "Closes #1"] {
+        let row = recorded_row("rcd-pattern", env, line);
+        assert!(row.starts_with("PASS body:"), "{line}: {row}");
+    }
+    for line in [
+        "Closes XENG-12",
+        "Closes ENG-12x",
+        "Closes ENG-12.",
+        "Closes ENG-12 and OPS-1",
+        "Fixes ENG-12",
+        "Closes SEC-1",
+    ] {
+        let row = recorded_row("rcd-mismatch", env, line);
+        let want = format!("{NO_CLOSING} (an id that matches TRACKER_ID_PATTERN may replace #N)");
+        assert_eq!(row, want, "{line}");
+    }
+}
+
+#[test]
+fn a_pattern_that_is_no_regex_passes_no_id_and_is_named() {
+    for pattern in ["(", "a)|(b"] {
+        let env = format!("TRACKER_ID_PATTERN='{pattern}'\n");
+        let row = recorded_row("rcd-bad-pattern", &env, "Closes a");
+        assert!(
+            row.contains("TRACKER_ID_PATTERN is no regex"),
+            "{pattern}: {row}"
+        );
+    }
+}
+
+#[test]
+fn the_pattern_is_never_read_from_the_environment() {
+    let tmp = TempDir::new("rcd-env-pattern");
+    let file = tmp.path().join("pr.md");
+    write(&file, &GOOD.replace("Closes #1", "Closes ENG-12"));
+    let mut command = hook("ready-check");
+    command
+        .arg("--body-file")
+        .arg(&file)
+        .env("TRACKER_ID_PATTERN", "ENG-[0-9]+")
+        .current_dir(tmp.path());
+    let out = run(&mut command, "");
+    assert!(out.stdout.contains(NO_CLOSING), "{}", out.stdout);
+}
+
 #[test]
 fn counts_the_same_lines_as_the_ci_counter() {
     let tmp = sized("rcd-same", 450);

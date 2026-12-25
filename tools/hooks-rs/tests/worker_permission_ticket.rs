@@ -381,6 +381,40 @@ fn a_call_that_leaves_the_sandbox_takes_the_grant_route_with_every_key_listed() 
     assert_eq!(kept.behavior, "allow", "{}", kept.message);
 }
 
+const RECORDED: &str = r#"TRACKER_ID_PATTERN='ENG-[0-9]+'
+WORKER_TRACKER_ID_PREFIX="ENG-"
+WORKER_TRACKER_OWN_KEYS="id body"
+"#;
+
+#[test]
+fn a_recorded_pattern_alone_prefixes_the_workers_id_for_any_tool() {
+    let ticket = prefixed("wpt-pattern", RECORDED);
+    let verdict = ticket.ask(TOOL, json!({"id": "ENG-12", "body": "done"}));
+    assert_eq!(verdict.behavior, "allow", "{}", verdict.message);
+    for input in [
+        json!({"id": "12"}),
+        json!({"id": 12}),
+        json!({"id": "ENG-13"}),
+    ] {
+        ticket.assert_grant_route(TOOL, input);
+    }
+}
+
+#[test]
+fn a_worker_named_for_a_lettered_id_owns_that_ticket_alone() {
+    let ticket = prefixed("wpt-lettered", "WORKER_TRACKER_OWN_KEYS=\"id body\"\n");
+    let ask = |id: &str| {
+        let input = json!({"id": id});
+        let payload = json!({"cwd": &ticket.repo, "tool_name": TOOL, "tool_input": input});
+        let mut hook = ticket.lead.hook("w5-ENG-12");
+        hook.env("AGENT_GH_REPO", "o/repo")
+            .current_dir(&ticket.repo);
+        verdict(&run(&mut hook, &payload.to_string()))
+    };
+    assert_eq!(ask("ENG-12").behavior, "allow");
+    assert!(!ask("12").id().is_empty());
+}
+
 #[test]
 fn blank_keys_refuse_an_id_only_call() {
     for keys in ["", "   "] {

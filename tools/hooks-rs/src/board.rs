@@ -34,7 +34,8 @@ impl Statuses {
     // decides which is newest, never the file it sits in.
     fn read(handoffs: &Path) -> Statuses {
         let handoff =
-            Regex::new(r"^\d{4}-\d{2}-\d{2}-([a-z][a-z0-9]*-\d+)\.md$").expect("a pattern");
+            Regex::new(r"^\d{4}-\d{2}-\d{2}-([a-z][a-z0-9]*-(?:[A-Za-z][A-Za-z0-9_]*-)?\d+)\.md$")
+                .expect("a pattern");
         // Leading a line with #N is how a worker claims a PR. A mention later in the line,
         // such as waiting for another PR to merge, claims nothing.
         let status = Regex::new(r"^STATUS (\d{4}-\d{2}-\d{2} \d{2}:\d{2})\b(?:: #(\d+)\b)?")

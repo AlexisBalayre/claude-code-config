@@ -4730,6 +4730,60 @@ fn an_mcp_config_hides_the_gh_variables_while_no_token_file_is_set() {
     );
 }
 
+const ENG: &str = "TRACKER_ID_PATTERN='ENG-[0-9]+'\n";
+
+#[test]
+fn a_recorded_pattern_launches_a_worker_for_a_matching_id() {
+    let fixture = Fixture::new("pattern-match");
+    fixture.worktree("issue-ENG-12");
+    fixture.project_env(ENG);
+    let out = fixture.launch(&["w5-ENG-12"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let prompt = fixture.record(&fixture.work.join("launch/w5-ENG-12.prompt.md"));
+    for filled in [
+        "Your issue is the tracker ticket `ENG-12`: read it as `docs/agents/issue-tracker.md` says",
+        "It is not a GitHub issue",
+        "write to your ticket `ENG-12` as `docs/agents/issue-tracker.md` says",
+    ] {
+        assert!(prompt.contains(filled), "no {filled:?} in {prompt}");
+    }
+    let set = format!(
+        "-S {} set-option -w -t %7 @worker_title ENG-12",
+        fixture.socket()
+    );
+    assert!(
+        fixture.tmux_log().contains(&set),
+        "{:?}",
+        fixture.tmux_log()
+    );
+}
+
+#[test]
+fn a_ticket_id_the_record_does_not_allow_refuses_before_any_tmux_call() {
+    let prefixed = "TRACKER_ID_PATTERN='T-[0-9]+'\nWORKER_TRACKER_ID_PREFIX=T-\n";
+    for (at, (env, name, why)) in [
+        ("", "w5-ENG-12", "the worker name must be"),
+        (ENG, "w5-OPS-12", "does not match TRACKER_ID_PATTERN"),
+        (ENG, "w5-12", "does not match TRACKER_ID_PATTERN"),
+        (prefixed, "w5-T-12", "N a number"),
+        (
+            "TRACKER_ID_PATTERN='('\n",
+            "w5-12",
+            "TRACKER_ID_PATTERN is no regex",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fixture = Fixture::new(&format!("pattern-refused-{at}"));
+        fixture.project_env(env);
+        let out = fixture.launch(&[name]);
+        assert_eq!(out.code, 2, "{name}: {}", out.text());
+        assert!(out.stderr.contains(why), "{name}: {}", out.stderr);
+        assert!(fixture.tmux_log().is_empty(), "{name} reached tmux");
+    }
+}
+
 #[test]
 fn an_mcp_config_leaves_the_gh_variables_to_the_token_file() {
     let fixture = Fixture::new("token-mcp");

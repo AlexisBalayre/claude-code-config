@@ -32,5 +32,5 @@ A PR whose state `gh` could not read has no action that run, so its actions prin
 
 The screen (no flag) opens with `WATCH down: ...` after the trunk line when a PR is open or a worker worktree exists, and `watch.beat` in the state directory is missing or older than three cycles (3 x the cycle length the beat itself records): see [`watch`](watch.md). `--notify`, `--changes` and `--inbox` print no such line on stdout.
 
-Each run that prints the screen also leaves the open PRs' states in `board-prs.json` in the state directory, with the time, for the workers' window tree (see [`worker-tmux`](worker-tmux.md)): for each issue, the number and one state word of the newest PR whose branch is `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `.../issue-<N>-<slug>`, a fork's PR left out.
+Each run that prints the screen also leaves the open PRs' states in `board-prs.json` in the state directory, with the time, for the workers' window tree (see [`worker-tmux`](worker-tmux.md)): for each issue, the number and one state word of the newest PR whose branch is `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `.../issue-<N>-<slug>`, `<N>` a number or a tracker id like `ENG-12`, a fork's PR left out.
 A failed write warns and changes nothing else.

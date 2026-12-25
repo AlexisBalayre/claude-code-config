@@ -3,7 +3,7 @@ use crate::common::{agent_work, git, lock_within, main_pin, Config};
 use crate::installed_plugins::{enabled, install_path, installed};
 use crate::plugin_dirs::{plugin_dir, PLUGINS};
 use crate::ready_check::gh_json_within;
-use crate::worker_permission::issue_of;
+use crate::worker_permission::{is_number, issue_of, ticket_id};
 use crate::worker_sign;
 use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, refuse_links, valid_name};
@@ -304,6 +304,28 @@ pub(crate) fn denied_reads() -> Result<Vec<String>, String> {
 /// <key>-* is, since a worktree that merely holds the key belongs to another issue.
 pub(crate) fn belongs_to(dir: &str, key: &str) -> bool {
     !dir.contains('/') && (dir == key || dir.starts_with(&format!("{key}-")))
+}
+
+fn bad_name(name: &str) -> String {
+    format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number (got '{name}')")
+}
+
+/// Refuse a worker whose ticket id the recorded `TRACKER_ID_PATTERN` does not match, and, with
+/// none recorded, an issue that is no number.
+fn check_ticket(config: &Config, name: &str, issue: &str) -> Result<(), String> {
+    let Some(pattern) = config.id_pattern()? else {
+        return is_number(issue).then_some(()).ok_or_else(|| bad_name(name));
+    };
+    let prefix = config.get("WORKER_TRACKER_ID_PREFIX");
+    if !prefix.trim().is_empty() && !is_number(issue) {
+        return Err(format!(
+            "with WORKER_TRACKER_ID_PREFIX set, the worker name is <handle>-<N>, N a number (got '{name}')"
+        ));
+    }
+    let ticket = ticket_id(config, issue).unwrap_or_else(|| issue.to_owned());
+    pattern.is_match(&ticket).then_some(()).ok_or_else(|| {
+        format!("ticket id '{ticket}' of worker '{name}' does not match TRACKER_ID_PATTERN")
+    })
 }
 
 /// `WORKER_SSH_AGENT_SOCK`, the one Unix socket the sandbox opens to a worker, links resolved
@@ -842,7 +864,7 @@ pub fn run(args: &[String]) {
         exit(2)
     };
     let Some(issue) = issue_of(name) else {
-        refuse(&format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number (got '{name}')"))
+        refuse(&bad_name(name))
     };
     // The title is the launcher's own option, taken out before claude's arguments are checked.
     let mut extra = extra.to_vec();
@@ -892,6 +914,8 @@ pub fn run(args: &[String]) {
         refuse("extensions.worktreeConfig is on, so a worker could write config the hooks run; turn it off with `git config --unset extensions.worktreeConfig`")
     }
     let config = Config::load(&main);
+    // Before anything is created too.
+    check_ticket(&config, name, issue).unwrap_or_else(|error| refuse(&error));
     // Before anything is created, and only for --queue: a direct launch has no cap.
     let cap = if queue {
         cap(&config).unwrap_or_else(|error| refuse(&error))
@@ -1439,16 +1463,29 @@ pub fn run(args: &[String]) {
         // Without a version, `gh` rewrites the config on start, which the sandbox refuses.
         write_or_refuse(&Path::new(dir).join("config.yml"), "version: \"1\"\n");
     }
-    // A set tracker tool means the ticket lives in that tracker: the GitHub issue of the same
-    // number is another's, and the prompt must not send the worker to it.
+    // With a tracker recorded, the GitHub issue of the same number is another's, and the prompt
+    // must not send the worker to it.
     let tool = config.get("WORKER_TRACKER_TOOL");
-    let ticket = (!tool.trim().is_empty())
-        .then(|| format!("{}{issue}", config.get("WORKER_TRACKER_ID_PREFIX").trim()));
+    let ticket = ticket_id(&config, issue);
     let (reference, short, comment) = match &ticket {
         Some(ticket) => (
-            format!("the tracker ticket `{ticket}`: read it with the tracker's MCP tools. It is not GitHub issue #{issue}: run no `gh issue` call on that number and write no `#{issue}`, since a closing keyword would close an unrelated issue. Wherever this prompt says the issue, it means that ticket"),
+            {
+                let read = match tool.trim() {
+                    "" => "as `docs/agents/issue-tracker.md` says",
+                    _ => "with the tracker's MCP tools",
+                };
+                let not_github = if is_number(issue) {
+                    format!("It is not GitHub issue #{issue}: run no `gh issue` call on that number and write no `#{issue}`, since a closing keyword would close an unrelated issue")
+                } else {
+                    "It is not a GitHub issue: run no `gh issue` call for it".to_owned()
+                };
+                format!("the tracker ticket `{ticket}`: read it {read}. {not_github}. Wherever this prompt says the issue, it means that ticket")
+            },
             format!("ticket {ticket}"),
-            format!("write to your ticket only with `{}`, naming it `{ticket}`; any other write to it takes the grant route", tool.trim()),
+            match tool.trim() {
+                "" => format!("write to your ticket `{ticket}` as `docs/agents/issue-tracker.md` says; a call that is refused takes the grant route"),
+                tool => format!("write to your ticket only with `{tool}`, naming it `{ticket}`; any other write to it takes the grant route"),
+            },
         ),
         None => (
             format!("#{issue} (`gh issue view {issue} -R {repo}`)"),

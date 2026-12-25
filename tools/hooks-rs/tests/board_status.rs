@@ -488,6 +488,16 @@ fn notify_prints_no_watch_line_with_no_beat_or_a_stale_one() {
 }
 
 #[test]
+fn takes_the_handoff_of_a_worker_named_for_a_lettered_id() {
+    let fixture = reviewed("status-lettered");
+    status(&fixture, "w5-ENG-12", &["09:00: #1 opened; next: wait"]);
+    assert_eq!(
+        owner(&fixture, "#1 "),
+        "w5-ENG-12 2026-10-29 09:00 next: wait"
+    );
+}
+
+#[test]
 fn exits_2_when_the_sent_file_cannot_be_opened() {
     let fixture = reviewed("notify-unwritable");
     let out = fixture.board(&[
