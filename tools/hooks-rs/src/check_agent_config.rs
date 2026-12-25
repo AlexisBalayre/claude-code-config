@@ -64,7 +64,7 @@ pub fn lists_paths(doc: &str) -> bool {
 /// How the conventions docs and their rules have drifted apart. A doc with `paths:` needs
 /// `.claude/rules/<area>-conventions.md` as a symlink to it: without one, Claude Code never
 /// injects the doc.
-fn rules_drift() -> Vec<String> {
+pub fn rules_drift() -> Vec<String> {
     let mut drift = Vec::new();
     for name in names_in("docs/conventions", ".md") {
         let area = name.trim_end_matches(".md");

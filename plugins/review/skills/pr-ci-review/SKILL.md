@@ -154,7 +154,7 @@ The brief says the run is CI, so the validator settles each finding by reading a
 
 ## 8. Act on the result
 
-**You post nothing.** You have no tool that can write to the PR, by design. The record you emit in §9 *is* the round's output: `post-review.script.ts` renders it, anchors each `important` to the diff, posts one review, and pins a `claude-review` commit status to the head SHA. So a finding you leave out of the record never reaches the author, and there is no second channel through which you could rescue it.
+**You post nothing.** You have no tool that can write to the PR, by design. The record you emit in §9 *is* the round's output: `post-review.script.ts` renders it, posts each `important` as an inline comment on the diff, writes the summary comment, and pins a `claude-review` commit status to the head SHA. So a finding you leave out of the record never reaches the author, and there is no second channel through which you could rescue it.
 
 What that means for the record you write:
 

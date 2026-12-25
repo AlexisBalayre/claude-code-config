@@ -183,9 +183,7 @@ esac
     head,
     calls,
     summary,
-    inline: sent(/--method POST repos\/owner\/repo\/pulls\/1\/reviews /).flatMap((review) =>
-      review.comments.map((comment: { body: string }) => comment.body),
-    ) as string[],
+    inline: sent(/--method POST repos\/owner\/repo\/pulls\/1\/comments /).map(({ body }) => body) as string[],
     verdict: sent(/--method POST repos\/owner\/repo\/statuses\//)[0].description as string,
     posted: JSON.parse(readFileSync(join(dir, "posted.json"), "utf8")),
     /** The run record the metrics step builds from this round's hand-off. */

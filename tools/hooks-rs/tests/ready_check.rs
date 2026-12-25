@@ -422,8 +422,8 @@ fn passes_no_success_posted_for_another_pr() {
         *link(&mut fixture) = target.clone();
         let out = fixture.check();
         for row in [
-            "FAIL claude-review: SUCCESS (no blocking issues); posted for another PR",
-            "FAIL importants: no verdict on the head: posted for another PR",
+            "FAIL claude-review: SUCCESS (no blocking issues); not posted for this PR",
+            "FAIL importants: no verdict on the head: not posted for this PR",
         ] {
             assert!(out.stdout.contains(row), "{target}: {}", out.stdout);
         }
