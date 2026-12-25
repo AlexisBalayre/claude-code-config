@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -261,6 +261,10 @@ describe("the model's reach to the conversation", () => {
 
   it("is read from the file by the skill, which names no `gh` read of it", () => {
     expect(SKILL).toContain("`Conversation file:");
-    expect(SKILL).not.toMatch(/gh pr view[^`\n]*(?:comments|reviews| -c\b)/);
+    const skillDir = join(ROOT, "plugins/review/skills/pr-ci-review");
+    for (const file of readdirSync(skillDir).filter((name) => name.endsWith(".md"))) {
+      const text = readFileSync(join(skillDir, file), "utf8");
+      expect(text).not.toMatch(/gh pr view[^`\n]*(?:comments|reviews| -c\b)/);
+    }
   });
 });
