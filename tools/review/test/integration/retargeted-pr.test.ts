@@ -46,8 +46,26 @@ describe("a review after a change of base", { timeout: 90_000 }, () => {
     expect(states(run.posts)).toEqual(["pending", "pending"]);
   });
 
-  it("drops the success of a head pushed back to, whose round was on the old base", () => {
-    expect(states(ready({ ...OLD, newerRound: true }).posts)).toEqual(["pending"]);
+  it.each([
+    ["was on the old base", OLD],
+    ["names no base", { recordBase: null }],
+  ] satisfies [string, Run][])("drops the success of a head pushed back to, whose round %s", (_label, options) => {
+    expect(states(ready({ ...options, newerRound: true }).posts)).toEqual(["pending"]);
+  });
+
+  it("drops a kept success whose round was on the old base", () => {
+    const description = `Verdict kept from ${"c".repeat(40)}; no blocking issues`;
+    const kept = { context: "claude-review", state: "success", target_url: "u?pr=1", description };
+    const statusBody = JSON.stringify({ statuses: [kept] });
+    const run = ready({ ...OLD, push: "commit", reviewed: undefined, chained: true, newerRound: true, statusBody });
+    expect(states(run.posts)).toEqual(["pending"]);
+  });
+
+  it.each([
+    ["another PR's success", { headPr: 2 }],
+    ["a pending status", { headState: "pending" }],
+  ] satisfies [string, Run][])("writes nothing over %s", (_label, status) => {
+    expect(ready({ ...OLD, ...status })).toMatchObject({ reviews: true, posts: [] });
   });
 });
 
