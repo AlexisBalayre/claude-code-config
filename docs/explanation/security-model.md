@@ -43,7 +43,7 @@ listed here, with the check that guards it. Anything not on this list is assumed
 
 ## Authorization
 
-- A worker's sandboxed Bash calls run unasked unless a `PreToolUse` hook denies or asks. A call
+- A worker's sandboxed Bash calls run unasked unless a deny rule or a `PreToolUse` hook stops them. A call
   Claude Code asks permission for is decided by `worker-permission`
   (`tools/hooks-rs/src/worker_permission.rs`): what it does not allow is refused outright or needs a
   grant, bound to the exact call, directory and `HEAD`, for a limited time. A new allow there or in
