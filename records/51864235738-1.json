@@ -1,0 +1,80 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T23:30:24.592Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51864235738",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51864235738",
+  "actor": "AlexisBalayre",
+  "commit_sha": "87646bbd34a6e6967f7e1da22460fc52781c64e4",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 612,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Six changed lines of agent instruction prose and a plugin version bump; manifest default."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "9d23a26112c80c96d577e7dcc39e30ac8d69b379",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "206",
+      "description": "`verify` now runs the review tooling's gates (`pnpm install` from the npm registry included) for any file under `plugins/review/skills/pr-ci-review/`. The two instructions that tell a worker to hand such a branch to the lead still list only that folder's `SKILL.md` (`plugins/guards/worker/worker-prompt.md:19`, `plugins/guards/skills/lead/SKILL.md:68`). A worker whose branch touches only `LATER-ROUNDS.md`, `DEPTH.md` or `REVIEW.md` is therefore told to run `verify` itself. Its sandbox cannot reach the registry, so it does not get the green stamp its push needs.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.3599794,
+  "duration_ms": 46536,
+  "num_turns": 15,
+  "tokens": {
+    "input": 10,
+    "output": 4871,
+    "cache_read": 238322,
+    "cache_creation": 44171,
+    "total": 287374
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 20,
+      "output": 7182,
+      "cache_read": 325204,
+      "cache_creation": 75737,
+      "cost_usd": 0.3599794
+    }
+  ],
+  "permission_denials": []
+}
