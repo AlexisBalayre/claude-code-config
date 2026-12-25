@@ -917,6 +917,54 @@ pub fn planted_submodule(tree: &Path) -> PathBuf {
     marker
 }
 
+/// The lines of the workflow step `name`, up to the next step.
+pub fn step(workflow: &str, name: &str) -> Vec<String> {
+    let header = format!("- name: {name}");
+    let lines: Vec<_> = workflow
+        .lines()
+        .skip_while(|line| line.trim() != header)
+        .skip(1)
+        .take_while(|line| !line.starts_with("      - "))
+        .map(str::to_owned)
+        .collect();
+    assert!(!lines.is_empty(), "no step named {name}");
+    lines
+}
+
+/// The script of the workflow step `name`.
+pub fn step_script(workflow: &str, name: &str) -> String {
+    let script: Vec<_> = step(workflow, name)
+        .into_iter()
+        .skip_while(|line| line.trim() != "run: |")
+        .skip(1)
+        .collect();
+    assert!(!script.is_empty(), "no script in the step {name}");
+    script.join("\n")
+}
+
+pub fn hooks_workflow() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/hooks-rs.yml");
+    std::fs::read_to_string(path).expect("read the Hooks workflow")
+}
+
+/// Run the Hooks workflow's Scope step on `base`..HEAD of `repo`, from the job's directory and
+/// with the runner's default shell flags, and say whether it found the PR untouched.
+pub fn hooks_scope(repo: &Path, base: &str) -> (Output, bool) {
+    let tmp = TempDir::new("hooks-scope");
+    let output = tmp.path().join("output");
+    let out = run(
+        isolated("bash")
+            .args(["-e", "-c", &step_script(&hooks_workflow(), "Scope")])
+            .current_dir(repo.join("tools/hooks-rs"))
+            .env("BASE", base)
+            .env("HEAD_SHA", "HEAD")
+            .env("GITHUB_OUTPUT", &output),
+        "",
+    );
+    let untouched = std::fs::read_to_string(output).is_ok_and(|text| text == "untouched=true\n");
+    (out, untouched)
+}
+
 /// Commit `file` with `text` in the checkout `dir`.
 pub fn commit(dir: &Path, file: &str, text: &str) {
     write(&dir.join(file), text);

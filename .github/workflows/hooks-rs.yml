@@ -2,68 +2,99 @@ name: Hooks
 
 # The static gate of tools/hooks-rs: format, clippy with warnings as errors,
 # and the integration tests. Linux only: the code has no per-OS branch, and the
-# hosted macOS runners queue for capacity. The paths outside the crate are what
-# the tests read: they run setup.sh, read the settings and the files tracked
-# under .claude/, the guards plugin, this workflow, the PR size, Quality,
-# Template release and Plugin tag workflows and the README's Quickstart, and
-# compile in files of plugins/guards/worker/ and the review package's
-# kept-verdict line and summary comment. claude-hooks verify lists the same.
+# hosted macOS runners queue for capacity.
 on:
+  # No paths filter: a required check whose workflow a filter skips stays pending. The Scope
+  # step decides what to run.
   pull_request:
-    paths:
-      - tools/hooks-rs/**
-      - setup.sh
-      - README.md
-      - plugins/guards/**
-      - "!plugins/guards/docs/**"
-      - .claude-plugin/shipped.txt
-      - docs/how-to/move-to-the-plugins.md
-      - .claude/**
-      - .github/workflows/hooks-rs.yml
-      - .github/workflows/plugin-tag.yml
-      - .github/workflows/pr-size.yml
-      - .github/workflows/quality.yml
-      - .github/workflows/template-release.yml
-      - tools/review/test/fixtures/kept-verdict.txt
-      - tools/review/test/fixtures/summary-comment.txt
+    # edited for a base retarget, which changes what the PR adds.
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
 
 jobs:
   hooks-rs:
+    # A ruleset can require the check by this name. No `if:` here: a skipped job passes a
+    # required check.
     name: Hooks
     concurrency:
       group: hooks-rs-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: tools/hooks-rs
     steps:
+      # The whole history and every tag: a test reads the release tag the guards plugin pins.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
-      # A test reads the release tag the guards plugin pins, through git: fetch that tag alone,
-      # at depth 1, not the whole history. A copy has no such tag: its test skips.
-      - name: Fetch the pinned tag
-        if: github.repository == 'AlexisBalayre/claude-code-config'
-        run: git fetch --no-tags --depth=1 origin tag "$(cat ../../plugins/guards/PIN)"
+      # What the base holds once the PR lands: after a retarget the checked-out merge commit may
+      # still sit on the old base, as quality.yml notes. HEAD^2 is the PR head.
+      - name: Merge the head into the base
+        working-directory: .
+        env:
+          # Through env, never inline in the script: a branch name is PR text.
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          head=$(git rev-parse HEAD^2)
+          git checkout -q --detach "refs/remotes/origin/$BASE_REF"
+          git -c user.name=hooks -c user.email=hooks@localhost merge -q --no-ff --no-edit "$head"
+          base=$(git merge-base "refs/remotes/origin/$BASE_REF" "$head")
+          printf 'BASE=%s\nHEAD_SHA=%s\n' "$base" "$head" >>"$GITHUB_ENV"
+
+      # The crate, and what its tests read outside it: they run setup.sh, read the settings, the
+      # files tracked under .claude/, .gitignore, the guards plugin and the marketplace, these
+      # workflows and the README's Quickstart, and compile in files of plugins/guards/worker/ and
+      # the review package's kept-verdict line and summary comment. claude-hooks verify lists the
+      # same. `:(top)`, since this runs in tools/hooks-rs. No rename detection, which would hide
+      # the listed file a PR moves away. A failed diff fails the step.
+      - name: Scope
+        id: scope
+        run: |
+          changed=$(git diff --no-renames --name-only "$BASE" "$HEAD_SHA" -- \
+            ':(top)tools/hooks-rs' \
+            ':(top)setup.sh' \
+            ':(top)README.md' \
+            ':(top)plugins/guards' \
+            ':(top,exclude)plugins/guards/docs' \
+            ':(top).claude-plugin/marketplace.json' \
+            ':(top).claude-plugin/shipped.txt' \
+            ':(top).gitignore' \
+            ':(top)docs/how-to/move-to-the-plugins.md' \
+            ':(top).claude' \
+            ':(top).github/workflows/hooks-rs.yml' \
+            ':(top).github/workflows/plugin-tag.yml' \
+            ':(top).github/workflows/pr-size.yml' \
+            ':(top).github/workflows/quality.yml' \
+            ':(top).github/workflows/template-release.yml' \
+            ':(top)tools/review/test/fixtures/kept-verdict.txt' \
+            ':(top)tools/review/test/fixtures/summary-comment.txt')
+          if [ -z "$changed" ]; then
+            echo "untouched=true" >>"$GITHUB_OUTPUT"
+            echo "The PR changes no file the crate or its tests read: nothing to build."
+          fi
 
       # rustup installs the toolchain rust-toolchain.toml pins on the first call.
       - name: Format
+        if: steps.scope.outputs.untouched != 'true'
         run: cargo fmt --check
 
       - name: Clippy
+        if: steps.scope.outputs.untouched != 'true'
         run: cargo clippy --release --locked --all-targets -- -D warnings
 
       # The worker-tmux tests drive a real tmux server and fail on a runner without one.
       - name: Install tmux
+        if: steps.scope.outputs.untouched != 'true'
         run: |
           command -v tmux >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q tmux; }
           tmux -V
 
       - name: Test
+        if: steps.scope.outputs.untouched != 'true'
         run: cargo test --release --locked

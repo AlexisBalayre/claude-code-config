@@ -198,7 +198,8 @@ fn each_guard_matches_the_tools_it_guards() {
 /// command table: a name in a comment or another match arm would pass too.
 #[test]
 fn the_plugin_names_only_commands_the_pinned_release_ships() {
-    if is_a_copy() {
+    // A copy's own tag of the same name would be read in place of the pinned release.
+    if is_a_copy() || !origin_is_the_template_or_absent() {
         return;
     }
     // A text match of each dispatch arm in main.rs at the tag, not a run of the binary.
@@ -210,8 +211,7 @@ fn the_plugin_names_only_commands_the_pinned_release_ships() {
         .output()
         .expect("run git");
     if !shown.status.success() {
-        // The template's CI fetches the pinned tag. A local verify checkout fetches none, and a copy's
-        // CI has none to fetch: both skip.
+        // The template's CI checks out every tag. A local verify checkout fetches none: it skips.
         let missing = format!(
             "the pinned tag {tag} (plugins/guards/PIN) is not in this checkout: fetch tags, or if {tag} is not a release, pick an existing one: {}",
             String::from_utf8_lossy(&shown.stderr)
