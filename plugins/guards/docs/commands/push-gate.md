@@ -6,6 +6,11 @@ Asks the user before a push that can create a branch on `origin`, unless the bra
 The lead's `merge-poll` drops a merged PR's line and `worktree-remove` a deleted branch's, each from the state directory's `approved-plans` and from another file `$AGENT_APPROVED_PLANS` names.
 Only a plain `git push origin <branch>`, alone in its call, can skip the prompt.
 
+Text that spells `gh` asks too, unless each `gh` has a listed shape or the call only reads, stages or commits.
+Such a call holds only known reads, `git add` of plain paths and `git commit` with no pathspec, a message source and no option but `-a`/`--all`, `-q`/`--quiet`, `-s`/`--signoff`, `--amend`, `--no-edit`, `-m`/`--message` and `-F`/`--file`.
+A heredoc, a redirect other than `2>/dev/null` and `2>&1`, or an expansion keeps the prompt.
+A git hook or editor that an earlier call set up can still run a commit message as a command, as it can the file that `git commit -F` reads.
+
 `push-gate` also asks in these cases:
 
 - `<branch>` is not the local branch `refs/heads/<branch>`: a symbolic ref, a tag or `heads/<name>`, which git pushes to another ref.
