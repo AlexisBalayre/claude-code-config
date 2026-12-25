@@ -3210,6 +3210,8 @@ fn a_template_key_the_launcher_does_not_expect_refuses_and_creates_nothing() {
     fixture.capped(1, 1);
     let out = fixture.launch(&["--queue", "w5-1"]);
     refused(&fixture, &out);
+    let named = "worker-settings.json: `hooks`";
+    assert!(out.stderr.contains(named), "{}", out.stderr);
     assert_eq!(fixture.queue(), "");
     assert!(!created(&fixture));
 }
