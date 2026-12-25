@@ -771,6 +771,26 @@ fn caps_each_skill_and_agent_of_claude() {
 }
 
 #[test]
+fn refuses_a_second_repository_the_limits_are_held_to() {
+    let limits = "limits-for Owner/name\nlimits-for other/name\nlimit 80 skill\n";
+    let out = sized("limits-for-twice", limits).check("HEAD");
+    assert_eq!(out.code, 1, "{}", out.text());
+    let problem = "there is a second `limits-for` line";
+    assert!(out.stderr.contains(problem), "{}", out.stderr);
+}
+
+#[test]
+fn prints_no_path_that_starts_a_log_command() {
+    let repo = sized("limits-escaped", "limit 90 description\n");
+    repo.write(".claude/agents/a\n::error::b.md", "plain\n");
+    repo.commit();
+    let out = repo.check("HEAD");
+    assert!(out.stderr.contains(r"a\n::error::b.md"), "{}", out.text());
+    let command = out.stderr.lines().any(|line| line.starts_with("::"));
+    assert!(!command, "{}", out.stderr);
+}
+
+#[test]
 fn a_description_only_the_user_invokes_has_no_limit() {
     let repo = sized("limits-hidden", "limit 9 description\n");
     repo.write(
@@ -805,11 +825,16 @@ fn limits_for_a_repository_hold_in_it_alone() {
     let out = repo.check("HEAD");
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert!(out.stderr.contains(skipped), "no origin: {}", out.stderr);
-    let other = "https://github.com/other/name";
-    git(&repo.dir(), &["remote", "add", "origin", other]);
-    let out = repo.check("HEAD");
-    assert_eq!(out.code, 0, "{}", out.stderr);
-    assert!(out.stderr.contains(skipped), "another: {}", out.stderr);
+    git(&repo.dir(), &["remote", "add", "origin", "none"]);
+    for url in [
+        "https://github.com/other/name",
+        "https://github.com/Owner/other",
+    ] {
+        git(&repo.dir(), &["remote", "set-url", "origin", url]);
+        let out = repo.check("HEAD");
+        assert_eq!(out.code, 0, "{url}: {}", out.stderr);
+        assert!(out.stderr.contains(skipped), "{url}: {}", out.stderr);
+    }
     for url in [
         "https://github.com/owner/name",
         "https://github.com/Owner/name.git",

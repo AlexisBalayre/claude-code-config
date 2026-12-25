@@ -17,11 +17,14 @@ pub fn check(
     head_list: &str,
     found: &mut Vec<String>,
 ) -> Result<(), i32> {
+    // Lines and paths are the change's own text: escaped, none can start a CI log command.
     let (before, after) = (lines(base_list), lines(head_list));
     for line in before.difference(&after) {
+        let line = line.escape_debug();
         eprintln!("check-plugins: note: the base's line `{line}` is gone");
     }
     for line in after.difference(&before) {
+        let line = line.escape_debug();
         eprintln!("check-plugins: note: new line `{line}`");
     }
 
@@ -30,7 +33,11 @@ pub fn check(
     let mut repository = None;
     for &line in &after {
         match line.split_whitespace().collect::<Vec<_>>()[..] {
-            ["limits-for", name] => repository = Some(name),
+            ["limits-for", name] => {
+                if repository.replace(name).is_some() {
+                    found.push("there is a second `limits-for` line".to_owned());
+                }
+            }
             ["limit", bytes, target] => match bytes.parse() {
                 Ok(bytes) if ["skill", "agent", "description"].contains(&target) => {
                     kinds.insert(target, bytes);
@@ -38,10 +45,15 @@ pub fn check(
                 Ok(bytes) => {
                     paths.insert(target, bytes);
                 }
-                Err(_) => found.push(format!("`{line}`: {bytes} is not a number of bytes")),
+                Err(_) => found.push(format!(
+                    "`{}`: {} is not a number of bytes",
+                    line.escape_debug(),
+                    bytes.escape_debug()
+                )),
             },
             _ => found.push(format!(
-                "`{line}` is neither `limit <bytes> <target>` nor `limits-for <owner>/<name>`"
+                "`{}` is neither `limit <bytes> <target>` nor `limits-for <owner>/<name>`",
+                line.escape_debug()
             )),
         }
     }
@@ -49,6 +61,7 @@ pub fn check(
         return Ok(());
     }
     if let Some(repository) = repository.filter(|repository| !origin_is(repository)) {
+        let repository = repository.escape_debug();
         eprintln!("check-plugins: note: size limits skipped: origin is not {repository}");
         return Ok(());
     }
@@ -68,22 +81,24 @@ pub fn check(
             }
             None => kind.and_then(|kind| kinds.get(kind).copied()),
         };
+        let shown_path = path.escape_debug().to_string();
         if let Some(limit) = limit.filter(|&limit| size > limit) {
-            found.push(too_long(path, size, limit));
+            found.push(too_long(&shown_path, size, limit));
         }
         if let (Some(_), Some(&limit)) = (kind, kinds.get("description")) {
             let text = git(".", &["show", &format!("{head}:{path}")]).unwrap_or_default();
             match description(&text) {
                 Ok(Some(shown)) if shown.len() as u64 > limit => {
-                    let what = format!("the description of {path}");
+                    let what = format!("the description of {shown_path}");
                     found.push(too_long(&what, shown.len() as u64, limit));
                 }
                 Ok(_) => {}
-                Err(problem) => found.push(format!("{path}: {problem}")),
+                Err(problem) => found.push(format!("{shown_path}: {problem}")),
             }
         }
     }
     for path in paths.keys().filter(|path| !sized.contains(*path)) {
+        let path = path.escape_debug();
         found.push(format!("a limit names {path}, which is no file"));
     }
     Ok(())

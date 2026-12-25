@@ -30,17 +30,17 @@ Four sources, all reachable through `gh` or `git`:
   | --: | :-- |
   | 3 | `model_usage` splits the whole run's tokens and `cost_usd` by model |
   | 4 | `review_depth`, `review_areas` record what a `@claude review` comment asked: a `quick` or area-restricted run is partial, a `deep` one spends by design; pool neither with standard runs |
-  | 5 | `permission_denials`: refused tool calls; a recurring one is a verb the CI allowlist lacks or a brief inviting a forbidden call: fix whichever is wrong |
+  | 5 | `permission_denials`: refused tool calls (tool and a cut-down input); a recurring one is a verb the CI allowlist lacks or a brief inviting a forbidden call: fix whichever is wrong |
   | 6 | `spec` is a reviewer area, spawned only when the change closes an issue: its absence is no coverage gap |
   | 8 | `prior_importants` also holds carried `unresolved` entries, with a `description`, counted in the `claude-review` status: a status's count and its record's `findings` differ |
   | 9 | full rounds carry `prior_importants` |
-  | 10 | `findings` carry a `rule`, deduplicated on file, lines and `rule`: counts are not comparable with earlier ones; an `incomplete_reason` naming a usage limit is an outage |
+  | 10 | `findings` carry a `rule`, deduplicated on file, lines and `rule`: counts are not comparable with earlier ones; an `incomplete_reason` naming a usage limit is an outage, not a pipeline failure |
   | 12 | `adjudicator_calls` (`review:review-adjudicator` calls) replaces `advisor_calls`: not comparable |
   | 14 | `adjudicator_calls` leaves out a failed call |
   | 15 | `suppressed_findings`: importants dropped from `findings` and `prior_importants` on a listed login's 👎 |
   | 16 | a round is errored when it tried `gh pr view` for title and body and none is known to have succeeded: error rates not comparable |
   | 17 | `confidence_score` and `impact` judge the whole PR, the score capped at 3 while an important blocks; null without a score and on a partial pass |
-  | 18 | `base_ref`: a round on another base than the PR's makes the next one full |
+  | 18 | `base_ref` names the base the round was reviewed against; a round on another base than the PR's makes the next one full |
 
   Once the poster script owned the PR write, the claimed-versus-actual comment drift of older records has no counterpart, and its disappearance is no trend. What replaces it is anchoring loss: `comments_posted_actual` against the count of `important` findings, the gap being importants that reached the author in the review body, not as a thread on the code.
 - **PR thread outcomes.** For each PR those runs reviewed, what humans did with the posted comments. A finding whose code was fixed or whose suggestion was applied earned its place; one dismissed, resolved with pushback, or retracted as a conceded challenge (via `address-review-comments`) is a false positive that survived validation. Mind the author when reading across a posting-identity change: a pipeline that switches which bot posts (e.g. from the CLI's login to `github-actions[bot]`) splits the comments across two logins, so a filter on either alone silently truncates the window to one side of the cutover.
