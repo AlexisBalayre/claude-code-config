@@ -6,7 +6,7 @@
 
 ## Context
 
-The plugins carry the skills, agents and hooks ([0001](0001-ship-the-library-as-plugins.md)). The files they cannot carry still came from `cp -R`: `.claude/`, `docs/`, `setup.sh`, two plugin folders (`guards`, for the worker templates the crate builds in, and `lead-board`, for the lead's board), and this repository's own settings, docs and history with them. A project then held a second source for what the plugins ship. `claude-hooks init` now creates the files a project needs, the released binary finds the worker templates and the board in the installed plugins, and the CI review is called as a reusable workflow.
+The plugins carry the skills, agents and hooks ([0001](0001-ship-the-library-as-plugins.md)). The files they cannot carry still came from `cp -R`: `.claude/`, `docs/`, `setup.sh`, two plugin folders (`guards`, for the worker templates the crate builds in, and `lead-board`, for the lead's board), and this repository's own settings, docs and history with them. A project then held a second source for what the plugins ship. `claude-hooks init` now creates the files a project needs, the released binary carries the worker templates and finds a worker's plugins among the installed ones, Claude Code loads the installed board, and the CI review is called as a reusable workflow.
 
 Removing the copy path is hard to reverse: the Quickstart and the skill that filled a copy go.
 
