@@ -1,0 +1,341 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T16:33:24.900Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51814238652",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51814238652",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ba961967784f2dee4911ecd3772de9cae7502c57",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 584,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Mixed diff over 15 files; whole-change instance, including the agent-executed setup skill."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Second instance for the data, lifecycle and callers lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The new skill writes permission and sandbox settings."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Binary pin, CI path filters and the verify gate list changed."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Tests deleted and trimmed alongside a verify.rs change."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Large prose change with a new ADR, a new skill and version bumps."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A new skill file is added, under 1,000 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review of a PR that closes issue #528."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "docs/adr/0007-set-a-project-up-from-the-installed-plugins.md",
+      "line": "15",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "claude-md-excludes-never-written-overstated",
+      "description": "ADR 0007 says the `claudeMdExcludes` line is \"printed, never written\", but `setup-project/SKILL.md:74` offers to write it into the git-ignored `settings.local.json`. Issue #528 only forbids a checked-in file, so qualify the sentence, and the \"for you to place\" wording in `README.md` and `docs/how-to/adopt-the-plugins.md`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/skills/setup-project/SKILL.md",
+      "line": "93",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "setup-handoff-omits-verify",
+      "description": "The closing steps (also README Quickstart step 3 and item 3 of the adopter guide's section 2) say to commit and open a PR without `.claude/bin/claude-hooks verify`, so the installed `pre-push` hook refuses the first push.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/skills/setup-project/SKILL.md",
+      "line": "30",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "kept-sandbox-values-not-reported",
+      "description": "`init --sandbox` keeps existing values such as `sandbox.enabled: false` and only prints a `kept ...` line, which step 2.3 does not keep for the report, so a requested sandbox can stay off unnoticed. Keep those lines and ask the user about each kept `sandbox.*` value before writing the settings.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/skills/setup-project/SKILL.md",
+      "line": "74",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "settings-local-example-broad-allow",
+      "description": "The agent now writes `settings.local.json` from an example that pre-approves `Bash(python3:*)`, `Bash(node -e:*)` and docker commands, with no instruction to drop them. Have it write only the `allow` entries the user names.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "78-88",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "other-clones-setup-not-documented",
+      "description": "Neither the README, the adopter guide nor the skill says that every other clone must install the plugins and run the setup command; until `guards` is installed there, no guard or git hook runs and nothing warns.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/skills/setup-project/SKILL.md",
+      "line": "90",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "todo-adapt-grep-no-excludes",
+      "description": "The `grep -rn \"TODO(adapt):\"` check dropped the removed skill's `--exclude-dir=node_modules --exclude-dir=.worktrees`, so linked worktrees report slots again and dependencies are scanned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".gitignore",
+      "line": "6",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-example-location",
+      "description": "The `.gitignore` comment still points to the core plugin's `settings.local.json.example`, which this PR moves to `guards:setup-project`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "90-91",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "hooks-noop-claim-false-before-binary",
+      "description": "\"Every hook no-ops\" until `project.env` names a command is false on the new path: after the plugins are installed and before the binary is there, the blocking hooks refuse Bash, Edit and Write. `plugins/guards/docs/README.md` makes the same claim.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "7",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-released-binary-project-env",
+      "description": "The README says the released binary still reads the firing checkout's `project.env`, but the newly pinned v3.1.0 `pre-commit` reads the main checkout's copy.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/adr/0007-set-a-project-up-from-the-installed-plugins.md",
+      "line": "9",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "adr-binary-lookup-inaccurate",
+      "description": "ADR 0007 says the binary finds the worker templates and the board in installed plugins, and that the crate built from two plugin folders. The code uses built-in templates, looks up only a worker's plugin folders in installs, and builds from `guards/worker` alone; fix before merge since ADRs are append-only.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "52",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "ambiguous-without-it",
+      "description": "\"Without it\" now reads as `.claude/settings.json` but means `--sandbox`; write \"Without `--sandbox`\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "235",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "quality-workflow-not-set-up",
+      "description": "The fine-tuning table still says the `Quality` workflow runs a project's `project.env` commands, but a project set up from the plugins gets no such workflow.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/lead.md",
+      "line": "16",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "lead-doc-omits-init",
+      "description": "The page says only `setup.sh` prints the `lead` and `workers` functions; a project set up from the plugins gets them from `claude-hooks init`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "291-306",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "removed-path-filter-entries-untested",
+      "description": "Test adequacy: putting the two removed paths back into `read_by_crate` would still pass the suite; add them to `runs_no_crate_gate_when_the_range_leaves_the_crate_alone`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/skills/setup-project/SKILL.md",
+      "line": "91",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-check-agent-config-step",
+      "description": "Step 5.2 (`check-agent-config HEAD HEAD`) can go: `init --check` already runs the same rules drift check, and an empty range checks nothing else (-1 line).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/skills/setup-project/SKILL.md",
+      "line": "84-86",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-refused-write-paragraphs",
+      "description": "Two adjacent paragraphs give different answers for a refused settings write; keep the copy command and add one sentence for a refused `project.env` edit (-2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/adopt-the-plugins.md",
+      "line": "52",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "sandbox-caveats-repeated-in-guide",
+      "description": "The last two sentences on sandbox caveats repeat `init.md`, which the paragraph can simply link to.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/skills/setup-project/SKILL.md",
+      "line": "29",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "sandbox-rationale-in-skill",
+      "description": "The last sentence of step 2.2 changes nothing the skill passes to `init` and is already recorded in `init.md` and ADR 0007; cut it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "4",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "subagent-count-wrong",
+      "description": "The README and `docs/explanation/claude-directory.md` say 13 subagents, but `shipped.txt` lists 14 agents.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.1957031,
+  "duration_ms": 384720,
+  "num_turns": 19,
+  "tokens": {
+    "input": 10,
+    "output": 20317,
+    "cache_read": 254035,
+    "cache_creation": 70210,
+    "total": 344572
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 130,
+      "output": 87080,
+      "cache_read": 6497611,
+      "cache_creation": 620594,
+      "cost_usd": 3.1776210999999996
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 76,
+      "output": 46437,
+      "cache_read": 1537315,
+      "cache_creation": 556315,
+      "cost_usd": 4.018082000000001
+    }
+  ],
+  "permission_denials": []
+}
