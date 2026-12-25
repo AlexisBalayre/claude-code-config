@@ -1,0 +1,147 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-25T11:09:10.571Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51774980085",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51774980085",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ec3dfb289512421cc7297f90d2868a67b5b2a037",
+  "source": "pr",
+  "pr_number": 580,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Mixed diff with new parsing and exit-code logic; this is the security-free floor for correctness, with the depth lens."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with testable source changes."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Command docs and code comments changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #558 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Parsing defects that can be settled by tracing the code."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "139-147",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "markdown-import-misread",
+      "description": "`imports` recognises code by a line scan that only sees a fence when the line starts with the fence characters. A fence opened on a list-item line (`- ```sh`) is missed, so its closing fence is read as an opener. Everything after it is dropped, and a valid `CLAUDE.md` that already has `@AGENTS.md` makes `init` and `init --check` exit 1. In the other direction, `@AGENTS.md` in an indented code block now counts as an import, so `init` prints `kept` and adds nothing.",
+      "body": "**`imports` misreads some Markdown, so `init` can fail on a working `CLAUDE.md`, or report a missing import as set up.**\n\n`imports` runs `prose` (which drops fenced blocks) and only then removes HTML comments. `prose` sees a fence only when the trimmed line starts with the fence characters.\n\n**A working file is refused.** Both of these hold the import, and the previous whole-line check accepted both.\n\nA fence opened on a list-item line. Its closing fence is read as an opener, which drops the rest of the file:\n\n````md\n- ```sh\n  ls\n  ```\n@AGENTS.md\n````\n\nA fence marker inside a comment, which opens a fence before the comment is removed:\n\n````md\n<!--\n```\n-->\n@AGENTS.md\n````\n\nIn both cases `init` exits 1 asking you to close a code fence or comment, although none is open. `init --check` reports the line as missing.\n\n**A missing import counts as present.** `init` prints `kept` and adds nothing for:\n\n- an indented code block line such as `    cat @AGENTS.md` (a line holding only `@AGENTS.md` already passed before this PR);\n- by the same scan, a mention in a fence opened on a list-item line or inside a blockquote, or in a code span that wraps over two lines.\n\nThis contradicts `plugins/guards/docs/commands/init.md`, which says an import counts \"outside code fences, code spans and HTML comments\".\n\nCode: [`imports`](https://github.com/AlexisBalayre/claude-code-config/blob/ec3dfb289512421cc7297f90d2868a67b5b2a037/tools/hooks-rs/src/init.rs#L139-L147), [`prose`](https://github.com/AlexisBalayre/claude-code-config/blob/ec3dfb289512421cc7297f90d2868a67b5b2a037/tools/hooks-rs/src/memory_lint.rs#L58-L78).\n\n**Possible fixes.** The list-item and comment cases each need their own handling and test. A CommonMark parser would cover the block and span forms together. Running `ready_check::visible_body` before `prose` would fix the comment case only, and it leaves mid-line comments visible.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "77",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "non-file-claude-md-kept",
+      "description": "`init` prints `kept CLAUDE.md` for a folder, a dangling link, or a link to a file without the `@AGENTS.md` import (other than a link to AGENTS.md), while `init --check` reports the missing line and exits 1.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "149-168",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "core.md §Altitude / YAGNI",
+      "description": "`ignores_bin` and `ignores_worktrees` are one-line wrappers around `names`; `IGNORED` could hold the two strings and pass a closure, saving about 13 lines.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7814028000000002,
+  "duration_ms": 149712,
+  "num_turns": 17,
+  "tokens": {
+    "input": 12,
+    "output": 13516,
+    "cache_read": 311366,
+    "cache_creation": 56915,
+    "total": 381809
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 56,
+      "output": 33505,
+      "cache_read": 660088,
+      "cache_creation": 237331,
+      "cost_usd": 1.0798708
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 20,
+      "output": 9492,
+      "cache_read": 144235,
+      "cache_creation": 96553,
+      "cost_usd": 0.7015319999999999
+    }
+  ],
+  "permission_denials": []
+}
