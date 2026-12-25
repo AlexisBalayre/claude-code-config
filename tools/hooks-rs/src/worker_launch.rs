@@ -8,7 +8,7 @@ use crate::worker_sign;
 use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, refuse_links, valid_name};
 use regex_lite::Regex;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::fs::{File, Permissions};
 use std::io::{ErrorKind, Read, Write};
@@ -34,6 +34,22 @@ const PROMPT_PLACEHOLDERS: [&str; 9] = [
     "@ISSUE@",
     "@WORKTREE@",
     "@REPO@",
+];
+
+/// The top-level keys `worker-settings.json` may hold: the built-in template's, and `env`, which
+/// a project sets to give its workers a variable (`CARGO_HOME`).
+const SETTINGS_KEYS: [&str; 11] = [
+    "autoCompactWindow",
+    "disableClaudeAiConnectors",
+    "disableWorkflows",
+    "enableArtifact",
+    "enabledPlugins",
+    "env",
+    "includeGitInstructions",
+    "permissions",
+    "promptSuggestionEnabled",
+    "sandbox",
+    "skillOverrides",
 ];
 
 // A settings.json is a few kilobytes.
@@ -932,8 +948,19 @@ pub fn run(args: &[String]) {
         "worker-settings.json",
         include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json")),
     );
-    let mut settings: Value = serde_json::from_str(&settings)
+    let settings: Map<String, Value> = serde_json::from_str(&settings)
         .unwrap_or_else(|error| refuse(&format!("worker-settings.json: {error}")));
+    // They go above the user's own settings, so a key the launcher does not expect, mistyped or
+    // one that runs a command (`hooks`, `apiKeyHelper`), stops the launch. Values are not checked.
+    if let Some(key) = settings
+        .keys()
+        .find(|key| !SETTINGS_KEYS.contains(&key.as_str()))
+    {
+        refuse(&format!(
+            "worker-settings.json: `{key}` is not an accepted key; remove or fix it, or, when the template gained it, run `bash setup.sh`, or the guards plugin's `claude-hooks-setup`, to update the binary"
+        ))
+    }
+    let mut settings = Value::Object(settings);
     let signing = worker_sign::check(&main, &config, &settings, agent.is_some(), &denied_reads);
     if let Some(warning) = signing.unwrap_or_else(|error| refuse(&error)) {
         eprintln!("worker-launch: {warning}");
