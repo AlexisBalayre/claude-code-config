@@ -20,12 +20,12 @@ Take one section at a time: ask with the recommended answer first, skip what the
 With the Read tool alone (the `guards` hooks refuse Bash until the binary is there), compare `.claude/bin/claude-hooks.tag` with `${CLAUDE_PLUGIN_ROOT}/PIN`. When the first is missing or differs, have the user run this from the git root in their own terminal, then run this skill again, and stop here:
 
 ```bash
-sh ${CLAUDE_PLUGIN_ROOT}/scripts/claude-hooks-setup
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/claude-hooks-setup"
 ```
 
 ## 2. Create the files
 
-1. Work on a branch in the main checkout, never the trunk: `git switch -c setup-claude`. A worktree has no binary yet.
+1. Work on a branch in the main checkout, never the trunk: `git switch -c setup-claude`. A worktree has no binary yet. On a rerun in a repository set up with `--sandbox`, have the user create the branch in their own terminal: the sandbox denies the `.git` write.
 2. Ask whether a lead and its workers will run here, and whether to sandbox sessions. Pass `--sandbox` to `init` only for a sandbox and no lead: it denies writes to `.git`, so a session in the main checkout can then no longer commit, add a worktree or run `verify`. Without it, the `Edit(/.git)` deny rules still feed the sandbox's write denies, so where the sandbox is on for another reason a sandboxed commit can fail.
 3. Run `.claude/bin/claude-hooks init > <file>`, with `<file>` outside the checkout. A non-zero exit means fix what stderr names and run it again. Otherwise an empty `<file>` means `.claude/settings.json` lacks nothing, and a non-empty one is the settings to write in step 4. Keep the `lead`, `workers` and `claudeMdExcludes` lines it prints for the report.
 
