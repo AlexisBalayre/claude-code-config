@@ -330,6 +330,101 @@ fn warns_instead_of_failing_a_branch_the_user_waived() {
     );
 }
 
+fn recorded_row(name: &str, project_env: &str, line: &str) -> String {
+    let tmp = TempDir::new(name);
+    write(&tmp.path().join(".claude/project.env"), project_env);
+    let out = check(tmp.path(), &GOOD.replace("Closes #1", line), None);
+    out.stdout
+        .lines()
+        .find(|line| line.contains(" body: "))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn takes_a_closing_line_with_an_id_of_the_recorded_pattern() {
+    let env = "TRACKER_ID_PATTERN='ENG-[0-9]+|OPS-[0-9]+'\n";
+    for line in ["Closes ENG-12", "Part of OPS-1", "Refs ENG-3", "Closes #1"] {
+        let row = recorded_row("rcd-pattern", env, line);
+        assert!(row.starts_with("PASS body:"), "{line}: {row}");
+    }
+    for line in [
+        "Closes XENG-12",
+        "Closes ENG-12x",
+        "Closes ENG-12.",
+        "Closes ENG-12 and OPS-1",
+        "Fixes ENG-12",
+        "Closes SEC-1",
+    ] {
+        let row = recorded_row("rcd-mismatch", env, line);
+        let want = format!("{NO_CLOSING} (an id that matches TRACKER_ID_PATTERN may replace #N)");
+        assert_eq!(row, want, "{line}");
+    }
+}
+
+#[test]
+fn a_pattern_that_is_no_regex_passes_no_id_and_is_named() {
+    for pattern in ["(", "a)|(b"] {
+        let env = format!("TRACKER_ID_PATTERN='{pattern}'\n");
+        let row = recorded_row("rcd-bad-pattern", &env, "Closes a");
+        assert!(
+            row.contains("TRACKER_ID_PATTERN is no regex"),
+            "{pattern}: {row}"
+        );
+    }
+}
+
+#[test]
+fn an_id_above_the_merge_danger_heading_is_no_closing_line() {
+    let tmp = TempDir::new("rcd-id-above");
+    write(
+        &tmp.path().join(".claude/project.env"),
+        "TRACKER_ID_PATTERN='ENG-[0-9]+'\n",
+    );
+    let body = GOOD
+        .replace("Closes #1\n\n", "")
+        .replace("## Done", "Closes ENG-12\n\n## Done");
+    let out = check(tmp.path(), &body, None);
+    assert!(out.stdout.contains(NO_CLOSING), "{}", out.stdout);
+}
+
+#[test]
+fn the_pattern_is_read_from_the_main_checkout_not_the_worktree() {
+    let tmp = TempDir::new("rcd-main-pattern");
+    let main = tmp.path().canonicalize().expect("resolve the temp dir");
+    git(&main, &["init", "-q"]);
+    git(&main, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    git(&main, &["worktree", "add", "-q", "-b", "w", ".worktrees/w"]);
+    let tree = main.join(".worktrees/w");
+    let body = GOOD.replace("Closes #1", "Closes ENG-12");
+    let env = "TRACKER_ID_PATTERN='ENG-[0-9]+'\n";
+    write(&tree.join(".claude/project.env"), env);
+    let own = check(&tree, &body, None);
+    assert!(own.stdout.contains(NO_CLOSING), "{}", own.stdout);
+    write(&main.join(".claude/project.env"), env);
+    let recorded = check(&tree, &body, None);
+    assert!(
+        recorded.stdout.contains("PASS body:"),
+        "{}",
+        recorded.stdout
+    );
+}
+
+#[test]
+fn the_pattern_is_never_read_from_the_environment() {
+    let tmp = TempDir::new("rcd-env-pattern");
+    let file = tmp.path().join("pr.md");
+    write(&file, &GOOD.replace("Closes #1", "Closes ENG-12"));
+    let mut command = hook("ready-check");
+    command
+        .arg("--body-file")
+        .arg(&file)
+        .env("TRACKER_ID_PATTERN", "ENG-[0-9]+")
+        .current_dir(tmp.path());
+    let out = run(&mut command, "");
+    assert!(out.stdout.contains(NO_CLOSING), "{}", out.stdout);
+}
+
 #[test]
 fn counts_the_same_lines_as_the_ci_counter() {
     let tmp = sized("rcd-same", 450);

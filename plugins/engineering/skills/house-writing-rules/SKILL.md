@@ -3,7 +3,7 @@ name: house-writing-rules
 description: This template's house rules for documents agents read. Use when creating or editing a skill, an agent, AGENTS.md or CLAUDE.md.
 ---
 
-Read the `mattpocock-skills:writing-for-agents` skill first: it covers context pointers, the information hierarchy, completion criteria, pruning and skill mechanics. Then apply these rules, which win where the two differ.
+Read the `mattpocock-skills:writing-for-agents` skill first when it is in your skill list: it covers context pointers, the information hierarchy, completion criteria, pruning and skill mechanics. Then apply these rules, which win where the two differ.
 
 - **Skill names are kebab-case and match their directory.** New skills take imperative names (`setup-project`, `address-review-comments`). No skill exists twice, so one that builds on a skill of an enabled plugin takes a name of its own.
 - **Hardcode repo specifics; source machine specifics from config.** Skills bake in doc paths and take the project's commands from `.claude/project.env` (`LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD`, ...) rather than naming a toolchain; tracker metadata (`TRACKER_TEAM_ID`, `TRACKER_PROJECT_ID`, `TRACKER_ASSIGNEE_ID`, ...) and other per-machine values come from `.env` keys (see `.env.example`).

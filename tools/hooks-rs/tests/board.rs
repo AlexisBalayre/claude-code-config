@@ -1034,6 +1034,31 @@ fn exits_2_when_gh_cannot_list_the_prs() {
 }
 
 #[test]
+fn the_snapshot_reads_a_lettered_issue_id_ahead_of_the_slug() {
+    let fixture = LeadRepo::new("board-snapshot-lettered");
+    let branch = |number: u64, name: &str| {
+        let mut pr = ready_pr(number, &fixture.head);
+        pr["headRefName"] = json!(name);
+        pr
+    };
+    fixture.serve(
+        &[
+            branch(1, "feature/issue-ENG-7-slug"),
+            branch(2, "feature/issue-ENG-8"),
+            branch(3, "feature/issue-ENG-x"),
+        ],
+        &clean_state(),
+    );
+    let out = fixture.board(&[]);
+    assert_eq!(
+        snapshot(&fixture)["prs"],
+        json!({"ENG-7": {"number": 1, "state": "ready"}, "ENG-8": {"number": 2, "state": "ready"}}),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
 fn reads_the_trunk_name_from_project_env() {
     let fixture = LeadRepo::new("board-trunk");
     git(

@@ -29,7 +29,7 @@ This matters more with an agent in the loop:
        ├─ explore + plan (read 2-3 neighbours; match patterns)
        ├─ TDD: red → green → refactor       (red first)
        ├─ Stop hook gates every response     (format/lint dirty files)
-       ├─ core:convention-checker before commit (≥3 source files changed)
+       ├─ core:convention-checker before commit (≥3 source files changed; not in a worker)
        ├─ commit (pre-commit lints staged files; lands on feature/ branch, never main)
        ├─ .claude/bin/claude-hooks verify    (lint, typecheck, tests; stamps the tree green)
        └─ open PR  →  /pr-description  →  CI review (pr-ci-review)  →  /address-review-comments
@@ -175,7 +175,7 @@ Mark a PR that removes or renames a file adopters copy with `!` and say what to 
 gh workflow run template-release.yml --ref main -f version=template-v1.3.0
 ```
 
-It pushes the tag and nothing else: no GitHub release or notes, so `releases/latest` stays on the `claude-hooks` binary. It refuses a run from another branch, a version that is not `template-vX.Y.Z` or whose tag exists, a trunk whose `claude-hooks next-version` still has a binary to release, and a crate that changed since the last `vX.Y.Z` tag. Run `release.yml` first in those two cases.
+The tag is one commit on top of the trunk's, holding the files of `skeleton/` in place of this repository's own docs, so a copy receives blank ones. It pushes the tag and nothing else: no GitHub release or notes, so `releases/latest` stays on the `claude-hooks` binary. It refuses a run from another branch, a version that is not `template-vX.Y.Z` or whose tag exists, a trunk whose `claude-hooks next-version` still has a binary to release, and a crate that changed since the last `vX.Y.Z` tag. Run `release.yml` first in those two cases.
 
 ### Plugin releases
 
