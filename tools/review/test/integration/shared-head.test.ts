@@ -43,7 +43,7 @@ function postsOnRebase(pr: number, env: Record<string, string> = {}): string[] {
   git("checkout", "-q", "--orphan", "metrics");
   git("rm", "-rqf", ".");
   mkdirSync(join(repo, "records"));
-  const record = { pr_number: 1, commit_sha: before, timestamp: "1", is_error: false };
+  const record = { pr_number: 1, commit_sha: before, timestamp: "1", is_error: false, base_ref: "main" };
   writeFileSync(join(repo, "records", "1.json"), JSON.stringify(record, null, 2));
   git("add", "records");
   git("commit", "-q", "-m", "records");

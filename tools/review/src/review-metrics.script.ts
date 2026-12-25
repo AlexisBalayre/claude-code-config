@@ -26,7 +26,7 @@ import {
 // Bump whenever the record's meaning changes (a field added or repurposed, a
 // pipeline change that alters what a field measures): the retro partitions
 // trends by schema_version, so a silent semantic change poisons its baselines.
-const SCHEMA_VERSION = 17;
+const SCHEMA_VERSION = 18;
 
 function warn(message: string): void {
   process.stdout.write(`::warning::${message}\n`);
@@ -292,6 +292,7 @@ function main(): void {
     run_url: repository && runId ? `https://github.com/${repository}/actions/runs/${runId}` : null,
     actor: env.GITHUB_ACTOR ?? null,
     commit_sha: commitSha,
+    base_ref: posted?.base_ref ?? null,
     source: "pr",
     pr_number: prNumber,
     action: "review",

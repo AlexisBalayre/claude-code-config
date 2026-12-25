@@ -140,6 +140,11 @@ describe("the score at the top of the summary comment", () => {
     expect(run.record).toMatchObject({ confidence_score: 4, impact: "medium" });
   });
 
+  it("records the base the round was reviewed against", () => {
+    const run = pullRequest().round(verdict(), { REVIEW_BASE_REF: "main" });
+    expect(run.record.base_ref).toBe("main");
+  });
+
   it.each([
     [5, "3/5", "merge after the blocking findings are fixed"],
     [1, "1/5", "do not merge as it stands"],

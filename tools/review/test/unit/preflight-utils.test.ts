@@ -10,6 +10,7 @@ import {
   parseReviewRequest,
   porcelainPaths,
   positiveInt,
+  recordedBase,
   reviewableChanges,
   skippedLine,
   workflowPath,
@@ -26,6 +27,22 @@ function record(overrides: Partial<PriorRecord> = {}): PriorRecord {
     ...overrides,
   };
 }
+
+describe("recordedBase", () => {
+  const onParent = record({ base_ref: "parent", timestamp: "2026-08-01T00:00:00.000Z" });
+  const onMain = record({ base_ref: "main", timestamp: "2026-08-02T00:00:00.000Z" });
+
+  it("takes the base of the head's newest complete record", () => {
+    const partial = record({ base_ref: "other", timestamp: "2026-08-03T00:00:00.000Z", partial: true });
+    expect(recordedBase([onParent, onMain, partial], "aaa")).toBe("main");
+    expect(recordedBase([onMain, onParent], "aaa")).toBe("main");
+  });
+
+  it("tells a record that names no base from a head with no record", () => {
+    expect(recordedBase([record({ base_ref: null })], "aaa")).toBeNull();
+    expect(recordedBase([record()], "bbb")).toBeUndefined();
+  });
+});
 
 describe("workflowPath", () => {
   it("strips the repository and the ref", () => {

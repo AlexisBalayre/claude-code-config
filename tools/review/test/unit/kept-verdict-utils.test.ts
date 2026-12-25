@@ -200,6 +200,7 @@ describe("keepVerdict", () => {
       after?: string;
       before?: string;
       beforeStatus?: string;
+      reviewedOnBase?: (sha: string) => boolean;
     } = {},
   ) => {
     const calls: string[][] = [];
@@ -217,6 +218,8 @@ describe("keepVerdict", () => {
       headReview: () => ("headReview" in opts ? (opts.headReview ?? null) : null),
       fetchBefore: () => true,
       samePush,
+      reviewedOnBase: opts.reviewedOnBase ?? (() => true),
+      movedBase: () => null,
     });
     const posts = calls.filter((call) => call.includes("POST"));
     return { kept, posts };
@@ -279,6 +282,15 @@ describe("keepVerdict", () => {
       expect(run(samePush, { before: HEAD }).kept).toBe(false);
       expect(run(samePush, { before: "not-a-sha" }).kept).toBe(false);
     });
+  });
+
+  it("asks for the round of the head the verdict was reviewed on, and posts nothing without one", () => {
+    const asked: string[] = [];
+    const reviewedOnBase = (sha: string) => asked.push(sha) === 0;
+    const beforeStatus = beforeStatusFor("Verdict kept from aaaaaaa; no blocking issues", `${LINK}?pr=1`);
+    expect(run(() => true, { reviewedOnBase }).posts).toEqual([]);
+    expect(run(() => true, { reviewedOnBase, beforeStatus }).posts).toEqual([]);
+    expect(asked).toEqual([BEFORE, "aaaaaaa"]);
   });
 
   it("posts nothing when the push is not cleared", () => {
