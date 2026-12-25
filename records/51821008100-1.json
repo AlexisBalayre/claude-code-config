@@ -1,0 +1,243 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T17:27:47.006Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51821008100",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51821008100",
+  "actor": "AlexisBalayre",
+  "commit_sha": "dea9ad57db091ff641599c4b5c1b2954932c0323",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 586,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff with new symlink resolution and git ignore logic in init."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Repository-controlled symlinks and paths reach filesystem checks and git; floor for a mixed diff."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix that changes source a test suite covers."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code, command doc and doc comments changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review that adds code, about 400 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #562 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Six importants on symlink handling and test gaps."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "32-75, 362-370",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "symlink-chain-not-checked",
+      "description": "`unfit`, `through_absolute_link` and `committed` look only at the leaf links and the final canonical target. A linked parent folder or an intermediate hop that no clone will have still gets `kept` / \"nothing is missing\". A linked `docs` folder also fails only after files have been written.",
+      "body": "**`init` still reports `kept` for some links that will dangle in a clone, because it does not check every link on the way to the target.**\n\n[`through_absolute_link`](https://github.com/AlexisBalayre/claude-code-config/blob/dea9ad57db091ff641599c4b5c1b2954932c0323/tools/hooks-rs/src/init.rs#L61-L75) calls `read_link` on the whole path, which reads only a link in the last component. The OS follows a linked parent folder silently. [`unfit`](https://github.com/AlexisBalayre/claude-code-config/blob/dea9ad57db091ff641599c4b5c1b2954932c0323/tools/hooks-rs/src/init.rs#L45-L55) then tests only where `canonicalize()` ends, and [`committed`](https://github.com/AlexisBalayre/claude-code-config/blob/dea9ad57db091ff641599c4b5c1b2954932c0323/tools/hooks-rs/src/init.rs#L361-L370) adds only that final target to the ignore check.\n\n`init.md` says a link is kept only as \"a relative link to a file in the repository, with no absolute link on the way\". These get through:\n\n1. **Absolute link in a parent folder of the target.** `AGENTS.md -> shared/AGENTS.md`, with `shared -> /home/me/repo/common`. It is `kept`, and dangles on another machine.\n2. **Ignored intermediate link.** `AGENTS.md -> private/hop.md -> ../real.md`, with `private/` ignored. Git is never asked about `private/hop.md`, so a clone gets a dangling `AGENTS.md`.\n3. **Out of the repository and back.** `AGENTS.md -> ../repo/docs/A.md` ends inside the root, so it is kept. It dangles in a clone under another folder name, and in `.worktrees/<name>`.\n\nThe same applies to a `CLAUDE.md` that reaches `AGENTS.md` this way.\n\nOne rule covers all three: walk every link on the way, parent folders included. Require a relative target that stays inside the root at each step, and add each link to the paths given to `check-ignore`.\n\nA test for case 2:\n\n```rust\n#[test]\nfn a_link_through_one_git_ignores_is_named() {\n    let tmp = repository(\"init-ignored-hop\");\n    let dir = tmp.path();\n    write(dir, \"real.md\", \"# Mine\\n\");\n    write(dir, \".gitignore\", \"private/\\n\");\n    fs::create_dir(dir.join(\"private\")).expect(\"make the folder\");\n    symlink(\"../real.md\", dir.join(\"private/hop.md\")).expect(\"link the hop\");\n    symlink(\"private/hop.md\", dir.join(\"AGENTS.md\")).expect(\"link AGENTS.md\");\n    for out in [init(dir), init_with(dir, \"--check\")] {\n        assert_eq!(out.code, 1, \"{}\", out.stderr);\n        let named = \"git ignores private/hop.md\";\n        assert!(out.stderr.contains(named), \"{}\", out.stderr);\n    }\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "361-370",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "submodule-target-fails-check-ignore",
+      "description": "A link to a file in a submodule passes `unfit`, but its target is now given to `git check-ignore`, which exits 128 for a path inside a submodule. `init` then exits 1 with a raw git error and never prints the settings. This setup passed before and is not in the PR's list of setups that now fail.",
+      "body": "**A file linked into a submodule now makes `init` fail with a raw git error.**\n\nTake shared conventions in a submodule: `AGENTS.md -> shared/AGENTS.md`. `unfit` accepts it, as a relative link to a file under the root. [`committed`](https://github.com/AlexisBalayre/claude-code-config/blob/dea9ad57db091ff641599c4b5c1b2954932c0323/tools/hooks-rs/src/init.rs#L361-L370) now also adds the target `shared/AGENTS.md`. `git check-ignore` refuses a path inside a submodule with `fatal: Pathspec ... is in submodule`, exit 128 (from knowledge of git; not run here).\n\n`refuse_ignored` turns that into `git check-ignore failed` and exits 1:\n\n- `init` has already said `kept AGENTS.md`, and exits before printing the settings, on every rerun.\n- `init --check` fails with the same message, which names no fix.\n\nBefore this PR only the link's own path was asked about, so the setup passed. `init.md` says such a link is kept, and the \"Merge danger\" list does not mention it.\n\nRefusing it may be right, since a new worktree leaves submodules empty. In that case `unfit` should name it with its reason before anything is written, and the docs should say so. Otherwise, leave targets inside a submodule out of the ignore check.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "71-72",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-relative-hop-resolution",
+      "description": "Test adequacy: relative hop resolution in `through_absolute_link` (`at.pop(); at.push(to);`) is unpinned. The mutant `at = to;` passes the suite, because every multi-hop chain tested starts at the repository root.",
+      "body": "**Test adequacy:** `through_absolute_link` resolves each relative hop against the link's own folder (`at.pop(); at.push(to);`), but the suite still passes with `at = to;`. The only multi-hop chain tested starts at the repository root, where both forms give the same path. With the mutant, a nested doc that leads to an absolute link is reported as kept.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/dea9ad57db091ff641599c4b5c1b2954932c0323/tools/hooks-rs/src/init.rs#L61-L75>\n\n```rust\n#[test]\nfn a_nested_link_that_leads_to_an_absolute_one_is_named() {\n    let tmp = repository(\"init-nested-hop\");\n    let dir = tmp.path();\n    write(dir, \"real.md\", \"# Mine\\n\");\n    fs::create_dir_all(dir.join(\"docs/conventions\")).expect(\"make the folder\");\n    symlink(dir.join(\"real.md\"), dir.join(\"docs/conventions/hop.md\")).expect(\"link the hop\");\n    symlink(\"hop.md\", dir.join(\"docs/conventions/core.md\")).expect(\"link the doc\");\n    refused(dir, \"docs/conventions/core.md\", \"is an absolute link\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "63-74",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-link-loop-limit",
+      "description": "Test adequacy: the hop limit in `through_absolute_link` (`for _ in 0..40`, then `false`) has no test. No test creates a link loop, so `loop { ... }` (which hangs `init`) or a final `true` (which calls a loop an absolute link) passes the suite.",
+      "body": "**Test adequacy:** the 40-hop limit is what makes a loop of links end, and no test creates a loop. The suite passes with `loop { ... }` in place of `for _ in 0..40` (`init` would hang), and with a final `true` (a loop would be called an absolute link).\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/dea9ad57db091ff641599c4b5c1b2954932c0323/tools/hooks-rs/src/init.rs#L61-L75>\n\n```rust\n#[test]\nfn a_loop_of_links_is_named() {\n    let tmp = repository(\"init-loop\");\n    let dir = tmp.path();\n    symlink(\"hop.md\", dir.join(\"AGENTS.md\")).expect(\"link AGENTS.md\");\n    symlink(\"AGENTS.md\", dir.join(\"hop.md\")).expect(\"link the hop\");\n    refused(dir, \"AGENTS.md\", \"is a link to nothing\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "508",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-added-line-report",
+      "description": "Test adequacy: `|| !matches!(done, Ok(\"kept\"))` is unpinned. With `if why.is_none() { say(\".gitignore\", done); }` the suite passes, although a line that was appended but does not work is then not reported as added.",
+      "body": "**Test adequacy:** the suite still passes with `if why.is_none() { say(\".gitignore\", done); }`. The tests that assert on a line git does not honor start with it already in `.gitignore`, so `done` is always `kept` there. With the mutant, `init` changes `.gitignore` without saying so.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/dea9ad57db091ff641599c4b5c1b2954932c0323/tools/hooks-rs/src/init.rs#L504-L515>\n\n```rust\n#[test]\nfn an_added_line_that_does_not_work_is_still_reported_as_added() {\n    let tmp = repository(\"init-added-unworking\");\n    let dir = tmp.path();\n    fs::create_dir(dir.join(\"elsewhere\")).expect(\"make the folder\");\n    symlink(\"elsewhere\", dir.join(\".worktrees\")).expect(\"link .worktrees\");\n    write(dir, \".gitignore\", \"\");\n    let out = init(dir);\n    assert_eq!(out.code, 1, \"{}\", out.stderr);\n    let added = out.stderr.matches(\"added a line to .gitignore\").count();\n    assert_eq!(added, 2, \"{}\", out.stderr);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "367",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "untested-outside-target-filter",
+      "description": "Test adequacy: the filter that drops link targets outside the repository (`strip_prefix(&root).ok()?`) is unpinned. Passing the absolute path on to `git check-ignore` instead still passes the suite, and adds a spurious `git check-ignore failed` to `--check`.",
+      "body": "**Test adequacy:** the suite still passes if targets outside the repository are passed to git:\n\n```rust\n.filter_map(|at| at.strip_prefix(&root).unwrap_or(&at).to_str().map(str::to_owned))\n```\n\nWith that mutant, `--check` adds a spurious `git check-ignore failed`. A plain `init` with a `CLAUDE.md` linked outside the repository would also exit before printing the settings.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/dea9ad57db091ff641599c4b5c1b2954932c0323/tools/hooks-rs/src/init.rs#L361-L370>\n\nAdding this inside the loop of `refused` in `setup_project.rs` pins it:\n\n```rust\nassert!(!out.stderr.contains(\"git check-ignore failed\"), \"{}\", out.stderr);\n```",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/init.md",
+      "line": "11",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "linked-parent-folder-not-named",
+      "description": "A linked folder on one of `init`'s own paths (such as `docs`) is not named: `init.md` promises a bad file is named before anything is written, but plain `init` writes some files and then fails, and `--check` only shows a raw `git check-ignore failed`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "30-31",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The doc comment on `unfit` says a relative link to a file inside the repository returns None, but any link at `.claude/project.env` is refused; the comment should name that exception.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup_project.rs",
+      "line": "1022-1069",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-refusal-test-matrix",
+      "description": "`each_file_that_will_not_work_is_named_before_anything_is_written` runs 4 paths by 4 cases, though `unfit` treats every path alike except `.claude/project.env`, which has its own test; running the cases on `AGENTS.md` alone saves about 11 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/setup_project.rs",
+      "line": "1113-1141",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-claude-md-link-case",
+      "description": "In `a_claude_md_that_will_not_work_is_named`, the `elsewhere` and `namesake` cases reach the same refusal in `unfit_import`; dropping `elsewhere` saves about 6 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "442-456",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "linked-settings-json-reported-kept",
+      "description": "`init` still says `kept .claude/settings.json` for a linked settings file, and `--check` can report nothing missing, although worktree creation (`worktree_create.rs`) refuses that link.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.9943693000000007,
+  "duration_ms": 321994,
+  "num_turns": 19,
+  "tokens": {
+    "input": 14,
+    "output": 21445,
+    "cache_read": 397406,
+    "cache_creation": 67338,
+    "total": 486203
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 72,
+      "output": 62765,
+      "cache_read": 1065109,
+      "cache_creation": 326434,
+      "cost_usd": 1.6513969
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 32,
+      "output": 20582,
+      "cache_read": 308647,
+      "cache_creation": 173895,
+      "cost_usd": 1.3429724
+    }
+  ],
+  "permission_denials": []
+}
