@@ -366,6 +366,8 @@ fn lead_starts_no_claude_on_a_settings_key_it_does_not_use() {
         "{\"hooks\": {}}",
         "{\"permissions\": {\"deny\": [], \"allow\": []}}",
         "{\"permissions\": []}",
+        "{\"permissions\": {\"defaultMode\": \"bypassPermissions\"}}",
+        "{\"env\": {}}",
         "not JSON",
     ] {
         write(&own, text);
