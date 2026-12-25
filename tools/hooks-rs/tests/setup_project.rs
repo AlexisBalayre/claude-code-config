@@ -411,6 +411,9 @@ fn a_repository_git_cannot_read_is_an_error_not_nothing_ignored() {
     assert_eq!(out.code, 1, "{}", out.stderr);
     let failed = "git check-ignore failed";
     assert!(out.stderr.contains(failed), "{}", out.stderr);
+    // A git that fails has not said that a folder is not ignored.
+    let claimed = "git does not ignore";
+    assert!(!out.stderr.contains(claimed), "{}", out.stderr);
 }
 
 #[test]
@@ -883,5 +886,454 @@ fn the_templates_name_nothing_a_new_project_lacks() {
     let documented = keys(&read(&crate_dir.join("../.."), ".claude/project.env"));
     for key in keys(&read(crate_dir, "src/init/project.env")) {
         assert!(documented.contains(&key), "{key}");
+    }
+}
+
+/// Both runs fail and say `why` of `path`, and neither calls it kept.
+fn refused(dir: &Path, path: &str, why: &str) {
+    for out in [init(dir), init_with(dir, "--check")] {
+        assert_eq!(out.code, 1, "{path}: {}", out.stderr);
+        let named = format!("init: {path} {why}");
+        assert!(out.stderr.contains(&named), "{named}: {}", out.stderr);
+        let kept = format!("kept {path}");
+        assert!(!out.stderr.contains(&kept), "{}", out.stderr);
+        let raw = "git check-ignore failed";
+        assert!(!out.stderr.contains(raw), "{}", out.stderr);
+    }
+}
+
+#[test]
+fn an_added_line_that_does_not_work_is_still_reported_as_added() {
+    let tmp = repository("init-added-unworking");
+    let dir = tmp.path();
+    fs::create_dir(dir.join("elsewhere")).expect("make the folder");
+    symlink("elsewhere", dir.join(".worktrees")).expect("link .worktrees");
+    write(dir, ".gitignore", "");
+    let out = init(dir);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    let added = out.stderr.matches("added a line to .gitignore").count();
+    assert_eq!(added, 2, "{}", out.stderr);
+}
+
+#[test]
+fn a_line_that_a_later_one_undoes_is_named() {
+    for line in [".claude/bin/", ".worktrees/"] {
+        let tmp = repository("init-negated");
+        let dir = tmp.path();
+        let text = format!(".claude/bin/\n.worktrees/\n!{line}\n");
+        write(dir, ".gitignore", &text);
+        let (set_up, asked) = (init(dir), init_with(dir, "--check"));
+        for out in [&set_up, &asked] {
+            assert_eq!(out.code, 1, "{line}: {}", out.stderr);
+            let named = format!("git does not ignore {line}");
+            assert_eq!(out.stderr.matches(&named).count(), 1, "{}", out.stderr);
+        }
+        // One `kept`, for the line that still works, and the later steps still run.
+        let kept = set_up.stderr.matches("kept .gitignore").count();
+        assert_eq!(kept, 1, "{}", set_up.stderr);
+        assert!(rule(dir, "core").is_some(), "{line}");
+        assert_eq!(read(dir, ".gitignore"), text);
+    }
+}
+
+#[test]
+fn a_folder_git_cannot_answer_for_is_named_not_kept() {
+    let tmp = repository("init-linked-worktrees");
+    let dir = tmp.path();
+    fs::create_dir(dir.join("elsewhere")).expect("make the folder");
+    symlink("elsewhere", dir.join(".worktrees")).expect("link .worktrees");
+    write(dir, ".gitignore", ".claude/bin/\n.worktrees/\n");
+    let (set_up, asked) = (init(dir), init_with(dir, "--check"));
+    for out in [&set_up, &asked] {
+        assert_eq!(out.code, 1, "{}", out.stderr);
+        let named = "init: git cannot say whether it ignores .worktrees/";
+        assert!(out.stderr.contains(named), "{}", out.stderr);
+    }
+    let kept = set_up.stderr.matches("kept .gitignore").count();
+    assert_eq!(kept, 1, "{}", set_up.stderr);
+}
+
+#[test]
+fn a_link_to_a_file_git_ignores_is_named() {
+    let tmp = repository("init-ignored-target");
+    let dir = tmp.path();
+    write(dir, "private/A.md", "# Mine\n");
+    write(dir, ".gitignore", "private/\n");
+    symlink("private/A.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    for out in [init(dir), init_with(dir, "--check")] {
+        assert_eq!(out.code, 1, "{}", out.stderr);
+        let named = "git ignores private/A.md";
+        assert!(out.stderr.contains(named), "{}", out.stderr);
+    }
+}
+
+const NOT_STRAIGHT: &str = "does not point straight at its file";
+
+#[test]
+fn a_link_in_a_folder_to_a_file_git_ignores_is_named() {
+    let tmp = repository("init-ignored-nested-target");
+    let dir = tmp.path();
+    write(dir, "docs/conventions/notes.md", "# Mine\n");
+    write(dir, ".gitignore", "docs/conventions/notes.md\n");
+    let doc = dir.join("docs/conventions/core.md");
+    symlink("notes.md", doc).expect("link the doc");
+    let out = init_with(dir, "--check");
+    let named = "git ignores docs/conventions/notes.md";
+    assert!(out.stderr.contains(named), "{}", out.stderr);
+}
+
+#[test]
+fn a_linked_settings_file_is_named() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        eprintln!("skipped: the sandbox refuses a .claude/settings.json write");
+        return;
+    }
+    // Each case: a target git ignores, then one in a submodule.
+    for target in ["private/settings.json", "shared/notes.md"] {
+        let tmp = repository("init-linked-settings");
+        let dir = tmp.path();
+        submodule(dir);
+        write(dir, ".gitignore", "private/\n");
+        write(dir, target, "{}");
+        fs::create_dir_all(dir.join(".claude")).expect("make .claude");
+        let to = format!("../{target}");
+        symlink(to, dir.join(SETTINGS)).expect("link the settings");
+        refused(dir, SETTINGS, LINK_AT_LAUNCH);
+    }
+}
+
+#[test]
+fn a_link_that_does_not_point_straight_at_its_file_is_named() {
+    let doc = "docs/conventions/core.md";
+    // Each case: the links to make, as (link, target), and the file that is named.
+    let cases: [&[(&str, &str)]; 6] = [
+        // Through another link, ignored or not, absolute or not.
+        &[
+            ("private/hop.md", "../real.md"),
+            ("AGENTS.md", "private/hop.md"),
+        ],
+        &[("docs/conventions/hop.md", "ABSOLUTE"), (doc, "hop.md")],
+        // Through a linked folder of the target.
+        &[
+            ("shared", "ABSOLUTE_FOLDER"),
+            ("AGENTS.md", "shared/real.md"),
+        ],
+        // Out of the repository and back.
+        &[("AGENTS.md", "../NAME/real.md")],
+        // A `..` after a folder.
+        &[("AGENTS.md", "private/../real.md")],
+        // A linked folder of the path itself.
+        &[
+            ("docs", "other"),
+            ("docs/conventions/testing.md", "../../real.md"),
+            (doc, "../../real.md"),
+        ],
+    ];
+    for links in cases {
+        let tmp = repository("init-not-straight");
+        let dir = tmp.path();
+        write(dir, "real.md", "# Mine\n");
+        write(dir, ".gitignore", "private/\n");
+        for folder in ["private", "docs/conventions", "other/conventions"] {
+            if !(folder.starts_with("docs") && links[0].0 == "docs") {
+                fs::create_dir_all(dir.join(folder)).expect("make the folder");
+            }
+        }
+        let name = dir.file_name().expect("a name").to_str().expect("UTF-8");
+        for (link, to) in links {
+            let to = match *to {
+                "ABSOLUTE" => dir.join("real.md").display().to_string(),
+                "ABSOLUTE_FOLDER" => dir.display().to_string(),
+                to => to.replace("NAME", name),
+            };
+            symlink(to, dir.join(link)).expect("make the link");
+        }
+        let (path, _) = links[links.len() - 1];
+        refused(dir, path, NOT_STRAIGHT);
+    }
+}
+
+#[test]
+fn a_loop_of_links_is_named() {
+    let tmp = repository("init-loop");
+    let dir = tmp.path();
+    symlink("hop.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    symlink("AGENTS.md", dir.join("hop.md")).expect("link the hop");
+    refused(dir, "AGENTS.md", "is a link to nothing");
+}
+
+#[test]
+fn a_link_into_another_repository_is_named_and_git_is_not_asked() {
+    let tmp = repository("init-submodule");
+    let dir = tmp.path();
+    write(dir, "shared/AGENTS.md", "# Shared\n");
+    git(&dir.join("shared"), &["init", "-q"]);
+    symlink("shared/AGENTS.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    let why = "leads into another repository";
+    refused(dir, "AGENTS.md", why);
+}
+
+/// A nested repository at `shared`, added to the one at `dir` as a submodule is: its `.git` is a
+/// file, and the gitlink in the index is what makes `git check-ignore` refuse its paths.
+fn submodule(dir: &Path) {
+    let apart = ["--separate-git-dir", ".git/shared-repo", "shared"];
+    git(dir, &[&["init", "-q"][..], &apart].concat());
+    write(dir, "shared/notes.md", "# Shared\n");
+    git(&dir.join("shared"), &["add", "notes.md"]);
+    git(&dir.join("shared"), &["commit", "-q", "-m", "start"]);
+    git(dir, &["add", "shared"]);
+}
+
+#[test]
+fn a_claude_md_linked_into_a_submodule_is_named_and_git_is_not_asked() {
+    let tmp = repository("init-claude-submodule");
+    let dir = tmp.path();
+    submodule(dir);
+    symlink("shared/notes.md", dir.join("CLAUDE.md")).expect("link CLAUDE.md");
+    refused(dir, "CLAUDE.md", "leads into another repository");
+}
+
+#[test]
+fn a_link_inside_another_repository_is_named() {
+    let tmp = repository("init-link-nested");
+    let dir = tmp.path();
+    write(dir, "real.md", "# Mine\n");
+    write(dir, "docs/conventions/testing.md", "# Mine\n");
+    git(&dir.join("docs/conventions"), &["init", "-q"]);
+    let doc = "docs/conventions/core.md";
+    symlink("../../real.md", dir.join(doc)).expect("link the doc");
+    let out = init_with(dir, "--check");
+    let named = format!("init: {doc} leads into another repository");
+    assert!(out.stderr.contains(&named), "{}", out.stderr);
+}
+
+#[test]
+fn a_claude_md_linked_to_a_linked_agents_md_is_kept() {
+    for to in ["AGENTS.md", "./AGENTS.md"] {
+        let tmp = repository("init-chain");
+        let dir = tmp.path();
+        write(dir, "shared/AGENTS.md", "# Shared\n");
+        symlink("shared/AGENTS.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+        symlink(to, dir.join("CLAUDE.md")).expect("link CLAUDE.md");
+        let out = init(dir);
+        assert_eq!(out.code, 0, "{to}: {}", out.stderr);
+        assert!(out.stderr.contains("kept CLAUDE.md"), "{}", out.stderr);
+    }
+}
+
+#[test]
+fn check_names_a_claude_md_linked_to_an_agents_md_that_will_not_work() {
+    // Each case: what CLAUDE.md links to, what AGENTS.md links to, and why CLAUDE.md fails.
+    // For a `/` after a file, macOS and Linux differ on the reason.
+    for (to, agents, why) in [
+        ("AGENTS.md", Some("hop.md"), NOT_STRAIGHT),
+        ("AGENTS.md", None, "is a link to nothing"),
+        ("AGENTS.md/", Some("real.md"), "is "),
+    ] {
+        let tmp = repository("init-bad-chain");
+        let dir = tmp.path();
+        write(dir, "real.md", "# Mine\n");
+        symlink("real.md", dir.join("hop.md")).expect("link the hop");
+        if let Some(agents) = agents {
+            symlink(agents, dir.join("AGENTS.md")).expect("link AGENTS.md");
+        }
+        symlink(to, dir.join("CLAUDE.md")).expect("link CLAUDE.md");
+        let out = init_with(dir, "--check");
+        let named = format!("init: CLAUDE.md {why}");
+        assert!(out.stderr.contains(&named), "{named}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn a_link_that_starts_with_a_dot_is_kept() {
+    let tmp = repository("init-dot-link");
+    let dir = tmp.path();
+    write(dir, "shared/AGENTS.md", "# Shared\n");
+    symlink("./shared/AGENTS.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stderr.contains("kept AGENTS.md"), "{}", out.stderr);
+}
+
+#[test]
+fn an_agents_md_linked_to_another_claude_md_still_gets_the_import() {
+    let tmp = repository("init-namesake-agents");
+    let dir = tmp.path();
+    write(dir, "CLAUDE.md", "# Mine\n");
+    write(dir, "other/CLAUDE.md", "# Theirs\n");
+    symlink("other/CLAUDE.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    let asked = init_with(dir, "--check").stderr;
+    assert!(asked.contains("no @AGENTS.md import"), "{asked}");
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(read(dir, "CLAUDE.md"), "@AGENTS.md\n\n# Mine\n");
+}
+
+#[test]
+fn a_tracked_file_under_an_ignored_folder_is_no_gap() {
+    let tmp = repository("init-tracked");
+    let dir = tmp.path();
+    write(dir, ".gitignore", ".claude/bin/\n.worktrees/\n");
+    write(dir, ".claude/bin/tool", "x\n");
+    git(dir, &["add", "-f", ".claude/bin/tool"]);
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
+fn a_file_that_cannot_be_looked_at_is_named_before_anything_is_written() {
+    let tmp = repository("init-docs-file");
+    let dir = tmp.path();
+    write(dir, "docs", "");
+    for out in [init(dir), init_with(dir, "--check")] {
+        assert_eq!(out.code, 1, "{}", out.stderr);
+        let named = "init: docs/conventions/core.md: ";
+        assert!(out.stderr.contains(named), "{}", out.stderr);
+    }
+    assert!(!dir.join("AGENTS.md").exists());
+}
+
+#[test]
+fn a_line_with_leading_spaces_counts_as_absent() {
+    let tmp = repository("init-spaced");
+    let dir = tmp.path();
+    write(dir, ".gitignore", "  .claude/bin/\n.worktrees/  \n");
+    let asked = init_with(dir, "--check").stderr;
+    let lacks = "lacks the line .claude/bin/";
+    assert!(asked.contains(lacks), "{asked}");
+    assert!(!asked.contains("git does not ignore"), "{asked}");
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let added = "  .claude/bin/\n.worktrees/  \n.claude/bin/\n";
+    assert_eq!(read(dir, ".gitignore"), added);
+}
+
+const PROFILE: &str = ".claude/project.env";
+
+const LINK_AT_LAUNCH: &str = "is a link, which the worker launch refuses";
+
+#[test]
+fn each_file_that_will_not_work_is_named_before_anything_is_written() {
+    let outside = TempDir::new("init-elsewhere");
+    write(outside.path(), "file", "@AGENTS.md\n");
+    let out_of_tree = outside.path().join("file");
+    let name = outside
+        .path()
+        .file_name()
+        .expect("a name")
+        .to_string_lossy();
+    let own = [
+        PROFILE,
+        "AGENTS.md",
+        "docs/conventions/core.md",
+        "docs/conventions/testing.md",
+    ];
+    for path in own {
+        let up = "../".repeat(path.matches('/').count() + 1);
+        for case in ["folder", "dangling", "absolute", "outside"] {
+            let tmp = repository("init-unfit");
+            let dir = tmp.path();
+            let at = dir.join(path);
+            fs::create_dir_all(at.parent().expect("a folder")).expect("make the folder");
+            let why = match case {
+                "folder" => {
+                    fs::create_dir(&at).expect("make the folder");
+                    "is not a file"
+                }
+                "dangling" => {
+                    symlink("nowhere", &at).expect("link");
+                    "is a link to nothing"
+                }
+                "absolute" => {
+                    symlink(&out_of_tree, &at).expect("link");
+                    "is an absolute link"
+                }
+                _ => {
+                    symlink(format!("{up}{name}/file"), &at).expect("link");
+                    "leads out of the repository"
+                }
+            };
+            let linked = path == PROFILE && case != "folder";
+            refused(dir, path, if linked { LINK_AT_LAUNCH } else { why });
+            assert!(!dir.join("CLAUDE.md").exists(), "{path} {case}");
+            assert!(!dir.join(".gitignore").exists(), "{path} {case}");
+        }
+    }
+}
+
+#[test]
+fn every_bad_file_is_named_at_once() {
+    let tmp = repository("init-all-bad");
+    let dir = tmp.path();
+    symlink("CLAUDE.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    fs::create_dir_all(dir.join("docs/conventions/core.md")).expect("make the folder");
+    for _ in 0..2 {
+        let out = init(dir);
+        assert_eq!(out.code, 1, "{}", out.stderr);
+        for named in [
+            "AGENTS.md is a link to nothing",
+            "docs/conventions/core.md is not a file",
+        ] {
+            assert!(out.stderr.contains(named), "{}", out.stderr);
+        }
+        assert!(!dir.join("CLAUDE.md").exists());
+        assert!(!dir.join("docs/conventions/testing.md").exists());
+    }
+}
+
+#[test]
+fn a_link_inside_the_repository_is_kept_except_at_project_env() {
+    let tmp = repository("init-inside-links");
+    let dir = tmp.path();
+    write(dir, "shared/core.md", "# Mine\n");
+    fs::create_dir_all(dir.join("docs/conventions")).expect("make the folder");
+    symlink("../../shared/core.md", dir.join("docs/conventions/core.md")).expect("link the doc");
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let kept = "kept docs/conventions/core.md";
+    assert!(out.stderr.contains(kept), "{}", out.stderr);
+
+    write(dir, "shared/env", "");
+    fs::remove_file(dir.join(PROFILE)).expect("remove the profile");
+    symlink("../shared/env", dir.join(PROFILE)).expect("link the profile");
+    refused(dir, PROFILE, LINK_AT_LAUNCH);
+}
+
+#[test]
+fn a_claude_md_that_will_not_work_is_named() {
+    let outside = TempDir::new("init-claude-elsewhere");
+    write(outside.path(), "file", "@AGENTS.md\n");
+    for case in ["folder", "dangling", "absolute", "elsewhere", "namesake"] {
+        let tmp = repository("init-bad-claude");
+        let dir = tmp.path();
+        let at = dir.join("CLAUDE.md");
+        let other = "links to a file other than AGENTS.md";
+        let why = match case {
+            "folder" => {
+                fs::create_dir(&at).expect("make the folder");
+                "is not a file"
+            }
+            "dangling" => {
+                symlink("nowhere", &at).expect("link");
+                "is a link to nothing"
+            }
+            "absolute" => {
+                symlink(outside.path().join("file"), &at).expect("link");
+                "is an absolute link"
+            }
+            "elsewhere" => {
+                write(dir, "notes.md", "@AGENTS.md\n");
+                symlink("notes.md", &at).expect("link");
+                other
+            }
+            _ => {
+                write(dir, "other/AGENTS.md", "@AGENTS.md\n");
+                symlink("other/AGENTS.md", &at).expect("link");
+                other
+            }
+        };
+        refused(dir, "CLAUDE.md", why);
+        // The other steps still run.
+        assert!(rule(dir, "core").is_some(), "{case}");
     }
 }
