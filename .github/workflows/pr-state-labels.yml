@@ -25,7 +25,10 @@ name: PR State Labels
 # Advisory: never a required check. A conflicted PR gets no pull_request run,
 # and a required context that never reports deadlocks the PR. A fork or Dependabot
 # PR runs with a read-only token, so the run skips it; pull_request_target
-# would restore the write by handing a write token to fork-triggered runs.
+# would restore the write by handing a write token to fork-triggered runs, which
+# labels are not worth. Claude Review Base Change does take that trigger: it
+# keeps a stale success from letting a PR merge, runs nothing of the PR and
+# writes one status. Its runs' pull_requests are not read here, so they sweep.
 on:
   pull_request:
     types:
