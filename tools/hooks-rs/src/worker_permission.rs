@@ -58,19 +58,52 @@ fn named(rule: &str, segment: &str) -> String {
     format!("rule: {rule}; segment: {shown}")
 }
 
-/// The issue number in a worker name `<handle>-<N>`, or None for any other name.
+/// The issue in a worker name `<handle>-<issue>`, or None for any other name. An issue that is
+/// not a number, such as `ENG-12`, is another tracker's: `worker-launch` alone holds it to
+/// `TRACKER_ID_PATTERN`.
 // The name is also a tmux window target, where `:` and `.` would parse as separators.
 pub(crate) fn issue_of(name: &str) -> Option<&str> {
     let (handle, issue) = name.split_once('-')?;
     let mut letters = handle.bytes();
     (letters.next()?.is_ascii_lowercase()
         && letters.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && issue
-            .bytes()
-            .next()
-            .is_some_and(|c| (b'1'..=b'9').contains(&c))
-        && issue.bytes().all(|c| c.is_ascii_digit()))
+        && leading_issue(issue) == Some(issue))
     .then_some(issue)
+}
+
+pub(crate) fn is_number(text: &str) -> bool {
+    text.starts_with(|c: char| ('1'..='9').contains(&c)) && text.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// The issue `text` starts with, `12` or `ENG-12`, ended by the end of `text` or a `-`.
+// The shape is fixed so that the slug after it, in `issue-<issue>-<slug>`, is never read as
+// part of the issue.
+pub(crate) fn leading_issue(text: &str) -> Option<&str> {
+    let mut parts = text.split('-');
+    let first = parts.next()?;
+    if is_number(first) {
+        return Some(first);
+    }
+    let number = parts.next()?;
+    let key = first.starts_with(|c: char| c.is_ascii_alphabetic())
+        && first
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_');
+    (key && is_number(number)).then(|| &text[..first.len() + 1 + number.len()])
+}
+
+/// Whether the worker's tickets live outside GitHub: an id pattern or a tracker's write tool is
+/// recorded. A pattern that does not compile still counts, so that no GitHub issue passes for
+/// the ticket.
+fn tracked(config: &Config) -> bool {
+    let pattern = config.own("TRACKER_ID_PATTERN").unwrap_or_default();
+    !pattern.trim().is_empty() || !config.get("WORKER_TRACKER_TOOL").trim().is_empty()
+}
+
+/// The tracker's id of the ticket of worker issue `issue`, `WORKER_TRACKER_ID_PREFIX` glued to
+/// it, or None when the ticket is GitHub issue `issue`.
+pub(crate) fn ticket_id(config: &Config, issue: &str) -> Option<String> {
+    tracked(config).then(|| format!("{}{issue}", config.get("WORKER_TRACKER_ID_PREFIX").trim()))
 }
 
 fn pattern(text: &str) -> Regex {
@@ -218,10 +251,10 @@ fn tracker_call(command: &str, issue: &str, repo: &str, writes: bool) -> bool {
 /// `repo` or `repository` key must name `repo`, the launcher's repository. An empty key list
 /// names no ticket key, so no call passes, an id-only one included.
 ///
-/// With `WORKER_TRACKER_TOOL` empty, any tool may write the bare issue number with listed keys.
-/// With it set, the id is `WORKER_TRACKER_ID_PREFIX` glued to the number, and only that tool may
-/// write, with the listed keys, or a tool of `WORKER_TRACKER_READ_TOOLS` read, with the ticket
-/// key and those of `WORKER_TRACKER_READ_KEYS`.
+/// The ticket's id is `ticket_id`'s, or the bare issue with no tracker recorded. With
+/// `WORKER_TRACKER_TOOL` empty, any tool may write it with listed keys. With it set, only that
+/// tool may write, with the listed keys, or a tool of `WORKER_TRACKER_READ_TOOLS` read, with the
+/// ticket key and those of `WORKER_TRACKER_READ_KEYS`.
 fn own_ticket_call(tool: &str, input: &Value, config: &Config, issue: &str, repo: &str) -> bool {
     let own_keys = config.get("WORKER_TRACKER_OWN_KEYS");
     let own_keys: Vec<&str> = own_keys.split_whitespace().collect();
@@ -245,13 +278,10 @@ fn own_ticket_call(tool: &str, input: &Value, config: &Config, issue: &str, repo
     });
     let write_tool = config.get("WORKER_TRACKER_TOOL");
     let write_tool = write_tool.trim();
-    let prefix = match write_tool {
-        "" => String::new(),
-        _ => config.get("WORKER_TRACKER_ID_PREFIX").trim().to_owned(),
-    };
+    let id = ticket_id(config, issue).unwrap_or_else(|| issue.to_owned());
     let names_own = match args.get(ticket_key) {
-        Some(Value::String(text)) => text.strip_prefix(&prefix) == Some(issue),
-        Some(Value::Number(number)) => prefix.is_empty() && number.to_string() == issue,
+        Some(Value::String(text)) => *text == id,
+        Some(Value::Number(number)) => id == issue && number.to_string() == issue,
         _ => false,
     };
     let only = |listed: &[&str]| args.keys().all(|key| listed.contains(&key.as_str()));
@@ -898,8 +928,7 @@ pub fn run_secrets() {
         pre_tool_use("ask", &named("a script no reviewer saw", &segment));
     } else if let Some(segment) = issue_write {
         // Auto-allow runs a sandboxed `gh` with no dialog, so `run` alone would never see it.
-        let tool = Config::load_main(project_dir()).get("WORKER_TRACKER_TOOL");
-        if !tool.trim().is_empty() {
+        if tracked(&Config::load_main(project_dir())) {
             let head = "a call that can write a GitHub issue, while the worker's ticket is in another tracker";
             pre_tool_use("ask", &named(head, &segment));
         }
@@ -907,7 +936,8 @@ pub fn run_secrets() {
 }
 
 /// The `gh` call the words hold that can write a GitHub issue: a writing `gh issue` verb, or a
-/// `gh api` call of any method on `issues/<issue>`, with options anywhere before either. It
+/// `gh api` call of any method on `issues/<N>`, `<N>` the issue's number (a tracker id's digits,
+/// which a worker may take for a GitHub number), with options anywhere before either. It
 /// catches accidents: a GraphQL or comment id names no issue number, and code a wrapper is handed
 /// in quotes is one word, which `push-gate` asks on.
 fn issue_write(words: &[String], issue: Option<&str>) -> Option<String> {
@@ -915,7 +945,9 @@ fn issue_write(words: &[String], issue: Option<&str>) -> Option<String> {
         "close", "comment", "delete", "develop", "edit", "lock", "pin", "reopen", "transfer",
         "unlock", "unpin",
     ];
-    let own = issue.map(|issue| pattern(&format!(r"issues/{issue}\b")));
+    let own = issue
+        .and_then(|issue| issue.rsplit('-').next())
+        .map(|number| pattern(&format!(r"issues/{number}\b")));
     let separator = |word: &String| matches!(word.as_str(), "|" | "||" | "&&" | ";" | "&");
     words.split(separator).find_map(|command| {
         let at = command
@@ -1107,7 +1139,7 @@ pub fn run() {
     let repo = std::env::var("AGENT_GH_REPO").unwrap_or_default();
     // The keys are read from the main checkout: a worktree's project.env is its branch's copy.
     let config = Config::load_main(project_dir());
-    let github = config.get("WORKER_TRACKER_TOOL").trim().is_empty();
+    let github = !tracked(&config);
     if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo, github) {
         allow();
     }

@@ -64,10 +64,14 @@ impl Scripts {
     }
 
     fn expect(&self, want: &str, commands: &[&str]) {
+        self.expect_as("issue-3", want, commands);
+    }
+
+    fn expect_as(&self, worker: &str, want: &str, commands: &[&str]) {
         for command in commands {
             let mut call = hook("worker-secrets");
             call.env("CLAUDE_PROJECT_DIR", &self.worktree)
-                .env("AGENT_WORKER", "issue-3")
+                .env("AGENT_WORKER", worker)
                 .env("AGENT_GIT_COMMON_DIR", self.main.join(".git"))
                 .env("AGENT_WORK", self.main.join("state"));
             let payload = json!({
@@ -113,6 +117,20 @@ fn a_github_issue_write_asks_when_the_ticket_is_in_another_tracker() {
         "WORKER_TRACKER_TOOL=\"mcp__tracker__get\"\n",
     );
     scripts.expect("ask", &writes);
+    // A pattern records a tracker with no tool, one that does not compile included.
+    for pattern in ["ENG-[0-9]+", "("] {
+        write(
+            &scripts.main.join(".claude/project.env"),
+            &format!("TRACKER_ID_PATTERN='{pattern}'\n"),
+        );
+        scripts.expect("ask", &writes);
+    }
+    // A tracker id's digits are the GitHub number the worker may take it for.
+    scripts.expect_as(
+        "w5-ENG-3",
+        "ask",
+        &["gh api -X PATCH repos/o/r/issues/3 -f state=closed"],
+    );
     scripts.expect(
         "none",
         &[

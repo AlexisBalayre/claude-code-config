@@ -302,6 +302,32 @@ fn a_tracker_call_that_leaves_the_sandbox_takes_the_grant_route() {
 }
 
 #[test]
+fn a_recorded_id_pattern_takes_every_github_write_to_the_grant_route() {
+    let tracker = Tracker::new("wpt-recorded");
+    common::write(
+        &tracker.repo.join(".claude/project.env"),
+        "TRACKER_ID_PATTERN='ENG-[0-9]+'\n",
+    );
+    let ask = |command: &str| {
+        let input = json!({"command": command});
+        let payload = json!({"cwd": &tracker.repo, "tool_name": "Bash", "tool_input": input});
+        let mut hook = tracker.lead.hook(WORKER);
+        hook.env("AGENT_GH_REPO", "o/repo")
+            .env("CLAUDE_PROJECT_DIR", &tracker.repo);
+        verdict(&run(&mut hook, &payload.to_string()))
+    };
+    for command in [
+        COMMENT,
+        "gh issue edit 12 -R o/repo --body 'the whole new body'",
+    ] {
+        let write = ask(command);
+        assert!(!write.id().is_empty(), "{command}: {}", write.message);
+    }
+    let read = ask("gh issue view 12 -R o/repo");
+    assert_eq!(read.behavior, "allow", "{}", read.message);
+}
+
+#[test]
 fn a_tracker_call_that_keeps_the_sandbox_by_name_is_allowed() {
     let tracker = Tracker::new("wpt-sandboxed");
     let input = json!({"command": COMMENT, "dangerouslyDisableSandbox": false});
