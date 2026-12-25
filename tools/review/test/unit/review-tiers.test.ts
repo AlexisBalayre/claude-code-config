@@ -35,7 +35,9 @@ describe("the pinned model ids", () => {
   it("are the 5.6 ones, in the workflow and in the eval script", () => {
     const script = read("tools/review/src/review-eval.script.ts");
     // Whole lines, all of them: a suffixed, commented-out or second pin changes the list.
-    const aliases = (text: string) => text.match(/^ *ANTHROPIC_DEFAULT_\w+_MODEL:.*$/gm)?.map((line) => line.trim());
+    const aliases = (text: string) => text.match(/^.*ANTHROPIC_DEFAULT_\w+_MODEL.*$/gm)?.map((line) => line.trim());
+
+    expect(aliases('  "ANTHROPIC_DEFAULT_OPUS_MODEL": "x"')).toHaveLength(1);
 
     expect(aliases(workflow)).toEqual([
       "ANTHROPIC_DEFAULT_OPUS_MODEL: claude-opus-5-6",
