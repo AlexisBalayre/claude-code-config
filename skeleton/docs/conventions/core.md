@@ -5,9 +5,9 @@ paths:
 
 # Core Conventions
 
-Universal rules for every source file. Area docs in this folder inherit from here; they never relax these rules.
+Rules for every source file. Obligations only; system description belongs elsewhere. Area docs in this folder inherit from here; they never relax these rules.
 
-**Genre contract:** obligations only (rules, gotchas, decision rules, naming). System description lives in `docs/reference/`.
+**Genre contract:** rules, gotchas, decision rules and naming. System description lives in `docs/reference/`.
 
 <!-- TODO(adapt): sections marked TODO(adapt) are placeholders; replace each with this project's rules (read 5-10 representative files first) or delete the section. The language-agnostic sections (Altitude, Comments) apply as-is. -->
 
@@ -15,13 +15,13 @@ Universal rules for every source file. Area docs in this folder inherit from her
 
 Build the smallest thing that meets the requirement. Prefer a deep module (simple surface, logic hidden) over several shallow ones; a module too thin to justify its file gets folded into its caller.
 
-- **Inline by default.** No new file, helper, wrapper, param, option, interface, or generic with a single caller, unless a second caller exists today or a convention in this folder prescribes the construct. A one-call `formatX` helper or one-field `options` object is the bloat this targets.
-- **No unreachable defensiveness.** No guard, `catch`, or fallback for a state the types or surrounding code already guarantee. Test: if you cannot write the input that reaches the branch, delete it. Real error handling at seams (I/O, external calls, user input) is exempt.
-- **Delete when replacing.** No shims, no "removed" markers, no backwards-compat re-exports.
+- **Inline by default.** No new file, helper, wrapper, param, option or interface with a single caller, unless a second caller exists today or a convention prescribes it. The same holds for a generic, and only a convention in this folder counts. A one-call `formatX` helper or one-field `options` object is the bloat this targets.
+- **No unreachable defensiveness.** No guard, `catch` or fallback for a state the types or the surrounding code already rule out. Error handling at seams (I/O, external calls, user input) is exempt. Test: if you cannot write the input that reaches the branch, delete it.
+- **Delete when replacing.** No shims, "removed" markers or backwards-compatibility re-exports.
 
 ## Comments
 
-Default to no inline comment. A comment explains **WHY** (invariant, unit, ordering, gotcha), never WHAT. A comment whose removal wouldn't confuse a future reader should not exist.
+Default to none. A comment explains **why** (an invariant, unit, ordering or gotcha), never what the code says. That default is for inline comments; doc comments follow the contract below. A comment whose removal wouldn't confuse a future reader should not exist.
 
 ```
 retries += 1  # increment the retry counter           (BAD: restates the code)
@@ -44,14 +44,14 @@ Doc comments (docstrings, JSDoc, `///`): an imperative one-line summary is the c
 
 ## Logging
 
-- Never log secrets or PII (passwords, tokens, cookies, emails, names). Identify actors by opaque IDs.
+- Never log secrets or personal data. Identify actors by opaque ids. That covers passwords, tokens, cookies, emails and names.
 - Structured logs: one event = one line, with stable snake_case join keys.
 
 <!-- TODO(adapt): the logger to use and how to build it, required fields, sampling rules for high-volume paths. -->
 
 ## Structure
 
-- **No hardcoded values**: ports, URLs, timeouts, pool sizes and rates come from configuration, not literals.
+- No hardcoded ports, URLs, timeouts or limits: they come from configuration. So do pool sizes and rates: never literals.
 
 <!-- TODO(adapt): module/package layout rules, dependency direction (what may import what), where config and shared types live. -->
 

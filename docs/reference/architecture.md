@@ -92,8 +92,11 @@ How `.claude/`, the plugins and the docs load into a session:
 A new project installs the plugins and runs `/guards:setup-project`, which has `claude-hooks init`
 create its `AGENTS.md`, conventions and `project.env` from the templates in
 `tools/hooks-rs/src/init/`, then fills them
-([ADR 0007](../adr/0007-set-a-project-up-from-the-installed-plugins.md)). Changes then reach it, or
-an existing copy, this way:
+([ADR 0007](../adr/0007-set-a-project-up-from-the-installed-plugins.md)). A template release ships
+`skeleton/` instead. A test requires each line of `init`'s `AGENTS.md`, `core.md` and `testing.md`
+to start a line of its twin there; `project.env` is `init`'s alone, and the security model,
+architecture page and glossary are `skeleton/`'s alone. Changes then reach a new project, or an
+existing copy, this way:
 
 1. Plugins: a merge to `main` that raises a plugin's `version` is its release, and
    `plugin-tag.yml` tags it for projects that pin.
