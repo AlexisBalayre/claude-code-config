@@ -42,6 +42,7 @@ mod remove_path;
 mod rule_audit;
 mod scheduled_run;
 mod session;
+mod size_limits;
 mod source_check;
 mod stamp;
 mod statusline;

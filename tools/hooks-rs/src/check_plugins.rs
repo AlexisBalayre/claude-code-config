@@ -2,6 +2,7 @@
 
 use crate::added_lines::git_loud;
 use crate::common::{git, pin_repository};
+use crate::size_limits;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -71,9 +72,9 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
         .filter(|path| !path.is_empty())
         .collect();
     let list_at = |revision: &str| git(".", &["show", &format!("{revision}:{SHIPPED}")]);
-    let list = list_at(head);
+    let (list, base_list) = (list_at(head), list_at(base));
     // The base's list too, so that removing the file cannot turn the check off.
-    if list.is_none() && list_at(base).is_none() {
+    if list.is_none() && base_list.is_none() {
         return Ok(Vec::new());
     }
     let list = list.unwrap_or_default();
@@ -257,6 +258,7 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
             ));
         }
     }
+    size_limits::check(head, &base_list.unwrap_or_default(), &list, &mut found)?;
     Ok(found)
 }
 
