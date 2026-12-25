@@ -897,7 +897,22 @@ fn refused(dir: &Path, path: &str, why: &str) {
         assert!(out.stderr.contains(&named), "{named}: {}", out.stderr);
         let kept = format!("kept {path}");
         assert!(!out.stderr.contains(&kept), "{}", out.stderr);
+        let raw = "git check-ignore failed";
+        assert!(!out.stderr.contains(raw), "{}", out.stderr);
     }
+}
+
+#[test]
+fn an_added_line_that_does_not_work_is_still_reported_as_added() {
+    let tmp = repository("init-added-unworking");
+    let dir = tmp.path();
+    fs::create_dir(dir.join("elsewhere")).expect("make the folder");
+    symlink("elsewhere", dir.join(".worktrees")).expect("link .worktrees");
+    write(dir, ".gitignore", "");
+    let out = init(dir);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    let added = out.stderr.matches("added a line to .gitignore").count();
+    assert_eq!(added, 2, "{}", out.stderr);
 }
 
 #[test]
@@ -952,14 +967,89 @@ fn a_link_to_a_file_git_ignores_is_named() {
     }
 }
 
+const NOT_STRAIGHT: &str = "does not point straight at its file";
+
 #[test]
-fn a_link_that_leads_to_an_absolute_one_is_named() {
-    let tmp = repository("init-absolute-hop");
+fn a_link_that_does_not_point_straight_at_its_file_is_named() {
+    let doc = "docs/conventions/core.md";
+    // Each case: the links to make, as (link, target), and the file that is named.
+    let cases: [&[(&str, &str)]; 6] = [
+        // Through another link, ignored or not, absolute or not.
+        &[
+            ("private/hop.md", "../real.md"),
+            ("AGENTS.md", "private/hop.md"),
+        ],
+        &[("docs/conventions/hop.md", "ABSOLUTE"), (doc, "hop.md")],
+        // Through a linked folder of the target.
+        &[
+            ("shared", "ABSOLUTE_FOLDER"),
+            ("AGENTS.md", "shared/real.md"),
+        ],
+        // Out of the repository and back.
+        &[("AGENTS.md", "../NAME/real.md")],
+        // A `..` after a folder.
+        &[("AGENTS.md", "private/../real.md")],
+        // A linked folder of the path itself.
+        &[
+            ("docs", "other"),
+            ("docs/conventions/testing.md", "../../real.md"),
+            (doc, "../../real.md"),
+        ],
+    ];
+    for links in cases {
+        let tmp = repository("init-not-straight");
+        let dir = tmp.path();
+        write(dir, "real.md", "# Mine\n");
+        write(dir, ".gitignore", "private/\n");
+        for folder in ["private", "docs/conventions", "other/conventions"] {
+            if !(folder.starts_with("docs") && links[0].0 == "docs") {
+                fs::create_dir_all(dir.join(folder)).expect("make the folder");
+            }
+        }
+        let name = dir.file_name().expect("a name").to_str().expect("UTF-8");
+        for (link, to) in links {
+            let to = match *to {
+                "ABSOLUTE" => dir.join("real.md").display().to_string(),
+                "ABSOLUTE_FOLDER" => dir.display().to_string(),
+                to => to.replace("NAME", name),
+            };
+            symlink(to, dir.join(link)).expect("make the link");
+        }
+        let (path, _) = links[links.len() - 1];
+        refused(dir, path, NOT_STRAIGHT);
+    }
+}
+
+#[test]
+fn a_loop_of_links_is_named() {
+    let tmp = repository("init-loop");
     let dir = tmp.path();
-    write(dir, "real.md", "# Mine\n");
-    symlink(dir.join("real.md"), dir.join("hop.md")).expect("link the hop");
     symlink("hop.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
-    refused(dir, "AGENTS.md", "is an absolute link");
+    symlink("AGENTS.md", dir.join("hop.md")).expect("link the hop");
+    refused(dir, "AGENTS.md", "is a link to nothing");
+}
+
+#[test]
+fn a_link_into_another_repository_is_named_and_git_is_not_asked() {
+    let tmp = repository("init-submodule");
+    let dir = tmp.path();
+    write(dir, "shared/AGENTS.md", "# Shared\n");
+    git(&dir.join("shared"), &["init", "-q"]);
+    symlink("shared/AGENTS.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    let why = "leads into another repository";
+    refused(dir, "AGENTS.md", why);
+}
+
+#[test]
+fn a_claude_md_linked_to_a_linked_agents_md_is_kept() {
+    let tmp = repository("init-chain");
+    let dir = tmp.path();
+    write(dir, "shared/AGENTS.md", "# Shared\n");
+    symlink("shared/AGENTS.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+    symlink("./AGENTS.md", dir.join("CLAUDE.md")).expect("link CLAUDE.md");
+    let out = init(dir);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stderr.contains("kept CLAUDE.md"), "{}", out.stderr);
 }
 
 #[test]

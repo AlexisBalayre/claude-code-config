@@ -9,7 +9,7 @@ use crate::common::{git_command, same_place};
 use crate::nofollow::{Dir, Kind};
 use std::fs::Permissions;
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::exit;
 
 const FILES: [(&str, &str); 4] = [
@@ -38,9 +38,9 @@ fn unfit(path: &str) -> Option<String> {
     let link = found.is_symlink();
     let why = if link && path == PROFILE {
         "is a link, which the worker launch refuses: make it a file"
-    } else if through_absolute_link(path) {
-        "is an absolute link or leads to one, which gives a clone or worktree no file of its \
-         own: make it relative"
+    } else if std::fs::read_link(path).is_ok_and(|to| to.is_absolute()) {
+        "is an absolute link, which gives a clone or worktree no file of its own: make it \
+         relative"
     } else {
         match (
             Path::new(path).canonicalize(),
@@ -49,7 +49,10 @@ fn unfit(path: &str) -> Option<String> {
             (Ok(at), Ok(root)) if !at.starts_with(&root) => {
                 "leads out of the repository, so a clone lacks it"
             }
-            (Ok(at), Ok(_)) if at.is_file() => return None,
+            (Ok(at), Ok(root)) if at.is_file() => match std::fs::read_link(path) {
+                Ok(to) => unreached(Path::new(path), &to, &at, &root)?,
+                Err(_) => return None,
+            },
             (Ok(_), Ok(_)) => "is not a file",
             _ => "is a link to nothing",
         }
@@ -57,26 +60,66 @@ fn unfit(path: &str) -> Option<String> {
     Some(format!("{path} {why}"))
 }
 
-/// Whether any link on the way from `path` to its file is absolute.
-fn through_absolute_link(path: &str) -> bool {
-    let mut at = PathBuf::from(path);
-    // As many hops as Linux follows, so a loop of links ends.
-    for _ in 0..40 {
-        let Ok(to) = std::fs::read_link(&at) else {
-            return false;
-        };
-        if to.is_absolute() {
-            return true;
+/// Why the link at `path`, which leads to `at` in the repository at `root`, may still give a
+/// clone or new worktree no file. Only a link straight to its file is sure to: following other
+/// links here would be to resolve paths as git and each system do.
+fn unreached(path: &Path, to: &Path, at: &Path, root: &Path) -> Option<&'static str> {
+    let folder = path.parent().unwrap_or(Path::new(""));
+    // A link in the path's own folders, or in the target's, leads `canonicalize` elsewhere.
+    let straight = joined(folder, to).filter(|target| {
+        root.join(folder)
+            .canonicalize()
+            .is_ok_and(|real| real == root.join(folder))
+            && root.join(target) == at
+    });
+    let Some(target) = straight else {
+        return Some(
+            "does not point straight at its file, so a clone may lack it: link straight to \
+             the file",
+        );
+    };
+    let nested = [folder, &target].iter().any(|inside| {
+        inside
+            .ancestors()
+            .filter(|above| !above.as_os_str().is_empty())
+            .any(|above| root.join(above).join(".git").exists())
+    });
+    nested.then_some(
+        "leads into another repository, such as a submodule, which a new worktree leaves empty",
+    )
+}
+
+/// `to` as read from `folder`, when its only `..` come first and stay in the repository: one
+/// further on would depend on what the folder before it is.
+fn joined(folder: &Path, to: &Path) -> Option<PathBuf> {
+    let mut at = folder.to_path_buf();
+    let mut down = false;
+    for part in to.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if !down && at.pop() => {}
+            Component::Normal(name) => {
+                down = true;
+                at.push(name);
+            }
+            _ => return None,
         }
-        at.pop();
-        at.push(to);
     }
-    false
+    Some(at)
 }
 
 /// As `unfit`, for CLAUDE.md, whose import is sure to be read through a link only when the link
 /// leads to AGENTS.md.
 fn unfit_import() -> Option<String> {
+    // The one chain that is kept: a link to AGENTS.md, itself a link that serves.
+    let chained = std::fs::read_link("CLAUDE.md").is_ok_and(|to| {
+        ["AGENTS.md", "./AGENTS.md"]
+            .iter()
+            .any(|name| to == Path::new(name))
+    });
+    if chained && Path::new("AGENTS.md").is_file() && unfit("AGENTS.md").is_none() {
+        return None;
+    }
     unfit("CLAUDE.md").or_else(|| {
         let elsewhere = Path::new("CLAUDE.md").is_symlink() && !imports_itself();
         elsewhere.then(|| "CLAUDE.md links to a file other than AGENTS.md: make it a file".into())
@@ -356,8 +399,17 @@ fn rule_of(area: &str) -> String {
 
 /// The paths that must reach a commit.
 fn committed() -> Vec<String> {
-    let mut paths: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
-    paths.extend(["CLAUDE.md".to_owned(), settings::PATH.to_owned()]);
+    // A file already named as one that will not work is not asked about: for one in a
+    // submodule, git only fails.
+    let mut paths: Vec<String> = FILES
+        .iter()
+        .filter(|(path, _)| unfit(path).is_none())
+        .map(|(path, _)| (*path).to_owned())
+        .collect();
+    if unfit_import().is_none() {
+        paths.push("CLAUDE.md".to_owned());
+    }
+    paths.push(settings::PATH.to_owned());
     // A link reaches a clone without its file when git ignores the file.
     if let Ok(root) = Path::new(".").canonicalize() {
         let targets: Vec<String> = paths
