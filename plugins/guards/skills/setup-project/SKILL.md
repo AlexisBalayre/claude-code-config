@@ -71,7 +71,7 @@ Then confirm the detected stack, the `project.env` values and the areas with the
 - `docs/reference/architecture.md`, `docs/explanation/security-model.md` (unverified properties stay open questions) and `docs/glossary.md`, written from the survey.
 - `.github/CODEOWNERS`, with the owners the user named.
 - The CI review, set up as [Use the CI review from another repository](https://github.com/AlexisBalayre/claude-code-config/blob/main/docs/how-to/use-the-ci-review.md) says. Where the project has rules every reviewer must apply to every change, write them to `.claude/review-manifest.md`: a `# Review manifest` heading, then each rule as a short obligation.
-- `.claude/settings.local.json` (add it to `.gitignore` unless `git check-ignore` already names it), from [the example](settings.local.json.example), with the `claudeMdExcludes` line `init` printed.
+- `.claude/settings.local.json` (add it to `.gitignore` unless `git check-ignore` already names it), from [the example](settings.local.json.example), with the `claudeMdExcludes` line `init` printed. Leave out the example's `Bash(docker …)`, `Bash(python3:*)` and `Bash(node -e:*)` approvals, which run any code unasked, unless the user asks for one.
 
 ## 4. Settings, last
 

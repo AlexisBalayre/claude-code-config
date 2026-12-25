@@ -82,7 +82,8 @@ with that project's commands, conventions and architecture docs.
    codebase, confirms what it found with you, creates and fills `.claude/project.env`, `AGENTS.md` and
    `docs/conventions/` with one rule loader per area, and writes the protective rules to
    `.claude/settings.json`, which you accept in Claude Code's permission prompt. It also prints the
-   `lead` and `workers` shell functions and the `claudeMdExcludes` line, for you to place.
+   `lead` and `workers` shell functions, for you to paste, and the `claudeMdExcludes` line, which the
+   skill writes to `.claude/settings.local.json` if you ask it for that file.
 3. **Commit.** Run the setup command again, since the git hooks pin commands the skill filled in,
    then commit and open a PR. Run `/guards:setup-project` again whenever the project grows a new area:
    it keeps what you wrote.

@@ -6,13 +6,13 @@
 
 ## Context
 
-The plugins carry the skills, agents and hooks ([0001](0001-ship-the-library-as-plugins.md)). The files they cannot carry still came from `cp -R`: `.claude/`, `docs/`, `setup.sh`, two plugin folders that the crate built from, and this repository's own settings, docs and history with them. A project then held a second source for what the plugins ship. `claude-hooks init` now creates the files a project needs, the released binary finds the worker templates and the board in the installed plugins, and the CI review is called as a reusable workflow.
+The plugins carry the skills, agents and hooks ([0001](0001-ship-the-library-as-plugins.md)). The files they cannot carry still came from `cp -R`: `.claude/`, `docs/`, `setup.sh`, two plugin folders (`guards`, for the worker templates the crate builds in, and `lead-board`, for the lead's board), and this repository's own settings, docs and history with them. A project then held a second source for what the plugins ship. `claude-hooks init` now creates the files a project needs, the released binary finds the worker templates and the board in the installed plugins, and the CI review is called as a reusable workflow.
 
 Removing the copy path is hard to reverse: the Quickstart and the skill that filled a copy go.
 
 ## Decision
 
-A repository is set up by installing the plugins and running `/guards:setup-project`. The skill prints the command that fetches the binary, for the user's terminal, then runs `claude-hooks init`, fills what it created from the code and the user's answers, and writes the protective rules to `.claude/settings.json` itself, which the user accepts in Claude Code's permission prompt. The `claudeMdExcludes` line and the `lead` and `workers` shell functions are printed, never written. There is no copy path: `core:adapt-to-project` is removed, and the README offers no template copy.
+A repository is set up by installing the plugins and running `/guards:setup-project`. The skill prints the command that fetches the binary, for the user's terminal, then runs `claude-hooks init`, fills what it created from the code and the user's answers, and writes the protective rules to `.claude/settings.json` itself, which the user accepts in Claude Code's permission prompt. `init` prints the `claudeMdExcludes` line and the `lead` and `workers` shell functions. The functions are for the user to paste; the skill writes the line only into a `.claude/settings.local.json` the user asked it for. There is no copy path: `core:adapt-to-project` is removed, and the README offers no template copy.
 
 The skill is in `guards`, not `core`: it runs the binary `guards` pins.
 
