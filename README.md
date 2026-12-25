@@ -70,7 +70,7 @@ with that project's commands, conventions and architecture docs.
    Auto-update is off by default for third-party marketplaces and runs in interactive sessions
    only. A merge to `main` is a release, so with it on you run new plugin code from `main`. To review
    a release first, leave auto-update off, or pin the marketplace to a plugin tag, such as
-   `core--v1.2.1` (`claude plugin marketplace add AlexisBalayre/claude-code-config#<tag>`). The tag
+   `guards--v1.6.0` (`claude plugin marketplace add AlexisBalayre/claude-code-config#<tag>`). The tag
    fixes every plugin of the marketplace at that commit
    ([which tag to pin](docs/how-to/adopt-the-plugins.md#pin-the-marketplace-to-a-plugin-tag)); the
    `vX.Y.Z` and `template-vX.Y.Z` tags are not plugin releases. A headless `claude -p` run updates
