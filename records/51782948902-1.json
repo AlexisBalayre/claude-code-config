@@ -1,0 +1,269 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-25T12:16:55.353Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51782948902",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51782948902",
+  "actor": "AlexisBalayre",
+  "commit_sha": "8a6f6fea7dec6618a7bcd362d3d273475877ab8b",
+  "source": "pr",
+  "pr_number": 582,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff changing a merge-gate status; this instance reads the whole change."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "More than 15 files: second instance reads the whole change through the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "claude-review verdict integrity; mixed-diff floor."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "More than 15 files: untrusted branch names, records and workflow inputs."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with source and test changes."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Record schema change and docs prose."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review that adds code."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with issue #573 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One test adequacy important, settled by reading the tests."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/preflight.utils.ts",
+      "line": "145-148",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-recorded-base-selection",
+      "description": "Test adequacy: `recordedBase` must answer from the NEWEST complete record of the sha, but no test stores two records of one head. The mutant `return records.find((c) => c.commit_sha === sha)?.base_ref;` (first record, not newest complete) still passes the suite. Checked: preflight-utils.test.ts (no recordedBase case), kept-verdict-utils.test.ts (`reviewedOnBase` is stubbed), retargeted-pr.test.ts, shared-head.test.ts and full-round-names-the-prior.test.ts (at most one record per sha).",
+      "body": "**Test adequacy:** nothing pins which record `recordedBase` reads when one head has several.\n\nThis happens after a retarget: the head is reviewed on the old base, then `@claude review full` reviews the same sha on the new one. If the older record won, the preflight would see the old base and turn the new, valid verdict `pending`. The mutant `return records.find((c) => c.commit_sha === sha)?.base_ref;` passes the current suite.\n\nIn `tools/review/test/unit/preflight-utils.test.ts`, add `recordedBase` to the `@src/preflight.utils` import, then:\n\n```ts\ndescribe(\"recordedBase\", () => {\n  const onParent = record({ base_ref: \"parent\", timestamp: \"2026-08-01T00:00:00.000Z\" });\n  const onMain = record({ base_ref: \"main\", timestamp: \"2026-08-02T00:00:00.000Z\" });\n\n  it(\"takes the base of the head's newest complete record\", () => {\n    const partial = record({ base_ref: \"other\", timestamp: \"2026-08-03T00:00:00.000Z\", partial: true });\n    expect(recordedBase([onParent, onMain, partial], \"aaa\")).toBe(\"main\");\n    expect(recordedBase([onMain, onParent], \"aaa\")).toBe(\"main\");\n  });\n\n  it(\"tells a record that names no base from a head with no record\", () => {\n    expect(recordedBase([record({ base_ref: null })], \"aaa\")).toBeNull();\n    expect(recordedBase([record()], \"bbb\")).toBeUndefined();\n  });\n});\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/8a6f6fea7dec6618a7bcd362d3d273475877ab8b/tools/review/src/preflight.utils.ts#L145-L148",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/kept-verdict.utils.ts",
+      "line": "105-113, 153-159",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "kept-success-survives-failed-pending",
+      "description": "If the base moves while a verdict is copied and the follow-up `pending` write fails, `keepVerdict` returns false with the copied `success` still on the head, against its doc comment's \"returns false having posted nothing\"; with the review hold or a spent budget, that success is then kept.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-preflight.script.ts",
+      "line": "168-184",
+      "area": "security",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "old-base-success-on-other-commits",
+      "description": "A retarget invalidates only the current head's verdict: force-pushing back to an earlier commit shows its old-base `success` until a preflight runs (none for drafts or unlisted pushers). This PR narrows the gap; consider naming it under \"Not covered\" or in #581.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/retargeted-pr.test.ts",
+      "line": "583-587",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-pending-description",
+      "description": "No test asserts the text of the `pending` status `dropOldBaseVerdict` posts, or its 40-character cap on the base name; adding `expect(run.posts[0]).toContain(\"description=Not reviewed on base main; comment @claude review full\")` covers the text.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/use-the-ci-review.md",
+      "line": "73, 91",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-prose-base-change",
+      "description": "These lines still say a head keeps its existing verdict past the round limit or under the hold, which is false after a retarget: that verdict now turns `pending`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/README.md",
+      "line": "42",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-prose-base-change",
+      "description": "The preflight contract omits the change of base: it forces a full round (even on the same sha), blocks verdict copying, and turns an existing verdict `pending`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "121",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-prose-base-change",
+      "description": "The text on incremental rounds and copied verdicts omits that both now require the earlier round to be on the PR's current base.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "README.md",
+      "line": "219",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-prose-base-change",
+      "description": "The list of cases where `@claude review` reviews the whole PR omits a change of base, or a prior record that names no base.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/preflight.utils.ts",
+      "line": "180-185",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "comment-separated-from-code",
+      "description": "The base-change branch was inserted between the same-SHA re-review comment and the code it explains; move the new comment and `if` above that comment.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/kept-verdict-utils.test.ts",
+      "line": "287-295, 203, 221",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-reviewed-head",
+      "description": "The new `keepVerdict` unit test repeats what `retargeted-pr.test.ts` covers through the real preflight (the chained kept-verdict cases); it can be cut, along with the `reviewedOnBase?` option.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/base-moved-during-review.test.ts",
+      "line": "88, 100-102, 134",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-base-ref-handoff",
+      "description": "\"hands the reviewed base to the metrics step\" duplicates `score-header.test.ts`'s end-to-end `base_ref` check; it can be cut with the `handOff` field, restoring `toEqual`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/preflight.utils.ts",
+      "line": "145-148",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "collapsible-recorded-base",
+      "description": "`recordedBase` can be one line, `return newestCleanRecord(records.filter(...))?.base_ref;`, since `priorRecords` always sets `base_ref` to a string or null.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.330290900000002,
+  "duration_ms": 252218,
+  "num_turns": 23,
+  "tokens": {
+    "input": 18,
+    "output": 20261,
+    "cache_read": 602329,
+    "cache_creation": 81512,
+    "total": 704120
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 82,
+      "output": 54574,
+      "cache_read": 1556038,
+      "cache_creation": 401463,
+      "cost_usd": 1.8274333000000003
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 60,
+      "output": 40335,
+      "cache_read": 936613,
+      "cache_creation": 501719,
+      "cost_usd": 3.5028576
+    }
+  ],
+  "permission_denials": []
+}
