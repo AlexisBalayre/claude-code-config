@@ -1,0 +1,199 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T23:28:14.335Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51863606597",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51863606597",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b9fa97c3ff90d2354ce10d67dd7217baf4238015",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 616,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff that changes guard logic in two hooks."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The change loosens a prompt and refusal trust boundary."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Manifest default; a fix with new branches and tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Manifest default; docs, worker prompt and refusal text changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review that adds code, well under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #592 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Two importants on refusal text and test coverage; no data or concurrency risk."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "1005-1012, 713-725, 739-745, 790-793, 936-939, 943-946, 1146",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "subagent-refusal-hands-to-lead",
+      "description": "`SUBAGENT` is set only in `run()`, the `PermissionRequest` hook. `run_secrets()`, the `PreToolUse` hook `worker-secrets`, lives in the same module, and its settings run it on every worker Bash and `mcp__` call. It denies first and never reads `agent_id`. A subagent that runs `op read op://vault/item` is therefore told \"A secrets tool is the user's own to run: give the lead the exact command for the user.\" The new report-back text never shows for that call. Subagent MCP merges and review markers are denied there with neither an allowed form nor a report-back. The call stays denied and no request is recorded, so only the reason is wrong. That reason is what issue #592's second Done item asks for.",
+      "body": "**A subagent refused by `worker-secrets` is still sent to the lead**\n\n`SUBAGENT` is stored only in `run()` ([L1144-L1146](https://github.com/AlexisBalayre/claude-code-config/blob/b9fa97c3ff90d2354ce10d67dd7217baf4238015/tools/hooks-rs/src/worker_permission.rs#L1144-L1146)). The worker settings also run `worker-secrets` as a `PreToolUse` hook on `Bash` and `mcp__.*` ([worker_launch.rs L1438-L1447](https://github.com/AlexisBalayre/claude-code-config/blob/b9fa97c3ff90d2354ce10d67dd7217baf4238015/tools/hooks-rs/src/worker_launch.rs#L1438-L1447)). It refuses before `PermissionRequest` is reached and never looks at `agent_id`.\n\nWhat a subagent sees in a launched worker:\n\n- Secrets tool (`op read op://vault/item`) or `fish` with inline code: \"give the lead the exact command for the user\", from [`secrets_deny`](https://github.com/AlexisBalayre/claude-code-config/blob/b9fa97c3ff90d2354ce10d67dd7217baf4238015/tools/hooks-rs/src/worker_permission.rs#L1005-L1012). This is the instruction `hand_over` removes in `run()`.\n- MCP merge or the user's own words ([L713-L725](https://github.com/AlexisBalayre/claude-code-config/blob/b9fa97c3ff90d2354ce10d67dd7217baf4238015/tools/hooks-rs/src/worker_permission.rs#L713-L725)), and a review marker in Bash ([L739-L745](https://github.com/AlexisBalayre/claude-code-config/blob/b9fa97c3ff90d2354ce10d67dd7217baf4238015/tools/hooks-rs/src/worker_permission.rs#L739-L745)): no allowed form and no report-back.\n\nThe call stays denied and no request is recorded; only the reason is wrong. Issue #592 asks that a call refused inside a subagent get \"a reason that names an allowed form or tells it to report back\", and `worker-permission.md` now says [\"every refusal it gets\"](https://github.com/AlexisBalayre/claude-code-config/blob/b9fa97c3ff90d2354ce10d67dd7217baf4238015/plugins/guards/docs/commands/worker-permission.md?plain=1#L38) does. The test that checks `op read op://vault/item` drives `worker-permission` only, so it passes on a message a launched worker's subagent does not get.\n\nSuggested fix: set the flag from the payload in `run_secrets()` too, and have the refusals there add the report-back sentence instead of the lead advice. `agent_id` was observed only on `PermissionRequest`, so check that `PreToolUse` carries it as well.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "1177",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-subagent-mcp-refusal",
+      "description": "Test adequacy: the MCP refusal's `hand_over(\"request\")` has no test. Mutant: replace `{}\", hand_over(\"request\")` with the old literal `Give the lead the exact request for the user.\"`. The suite still passes, and a subagent's MCP refusal then says both to give the lead the request and not to ask the lead.",
+      "body": "**Test adequacy: a subagent's MCP refusal is not pinned**\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/b9fa97c3ff90d2354ce10d67dd7217baf4238015/tools/hooks-rs/src/worker_permission.rs#L1172-L1178>\n\nRestoring the old literal `Give the lead the exact request for the user.` in place of `hand_over(\"request\")` passes the suite: every test that sends `agent_id` uses a Bash call. In a launched worker `worker-secrets` denies these calls first, so this line is a second line of defence, but the hook's own tests can reach it.\n\n`docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix.\"\n\nMissing test, for `tools/hooks-rs/tests/worker_permission_refusal.rs`:\n\n```rust\n#[test]\nfn a_subagents_mcp_refusal_does_not_say_to_hand_the_request_over() {\n    let lead = Lead::new(\"wpr-subagent-mcp\");\n    let repo = lead.repo(\"repo\", \"feature/issue-12\");\n    let tool = \"mcp__tracker__merge_pull_request\";\n    let mut extra = subagent();\n    extra[\"tool_name\"] = tool.into();\n    let refused = ask_with(&lead, &repo, \"\", &extra);\n    assert_eq!(refused.behavior, \"deny\");\n    assert!(refused.message.ends_with(REPORT_BACK), \"{}\", refused.message);\n    let hand_over = \"Give the lead the exact request\";\n    assert!(!refused.message.contains(hand_over), \"{}\", refused.message);\n    let main = lead.ask_as(WORKER, &repo, tool, json!({}));\n    assert!(main.message.contains(hand_over), \"{}\", main.message);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "1239-1244",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "refusal-names-wrong-segment",
+      "description": "In `git commit -m 'fix: gh shapes' && sh -c 'gh pr view 5'`, the refusal names the commit segment, not the `sh -c` one: the segment is rebuilt with `words.join(\" \")`, so the quotes are lost and `inert` rejects it. The verdict is correct, but the worker is pointed at a commit the new rule allows on its own.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "491-493",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The `inert` doc comment says a redirect makes `worker_reads::parse` refuse the call, but `2>/dev/null` and `2>&1` are accepted; the sentence also restates the callee's doc comment, so it can be dropped.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/push-gate.md",
+      "line": "9-11",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs-known-reads-omits-cd",
+      "description": "The new `push-gate.md` text says \"known reads\", which `worker-permission.md` defines to include `cd`, but `inert` rejects `cd`: `cd ./src && grep -n 'gh pr' f` still asks. Name `cd` among what keeps the prompt.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_push.rs",
+      "line": "80-86",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-test-half",
+      "description": "The second half of the subagent push test passes without the new code, because a wrong-branch push is refused before the subagent gate; delete it and rename the test to `a_subagent_keeps_the_approved_push`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "115-141",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "simpler-short-option-parse",
+      "description": "The short-option arm of `commit_listed` can drop the `flags` closure and index arithmetic by using `trim_start_matches(['a','q','s'])` then `strip_prefix(['m','F'])`, the idiom `worker_reads::listed_options` already uses.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.060172399999998,
+  "duration_ms": 255454,
+  "num_turns": 20,
+  "tokens": {
+    "input": 16,
+    "output": 20590,
+    "cache_read": 512959,
+    "cache_creation": 76768,
+    "total": 610333
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 88,
+      "output": 55077,
+      "cache_read": 1842868,
+      "cache_creation": 422264,
+      "cost_usd": 1.9060448
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 36,
+      "output": 28961,
+      "cache_read": 665768,
+      "cache_creation": 288322,
+      "cost_usd": 2.1541276000000003
+    }
+  ],
+  "permission_denials": []
+}
