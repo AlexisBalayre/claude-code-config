@@ -2,6 +2,7 @@
 mod common;
 
 use common::{executable, git, hook, path_with, run, write, Output, TempDir, TmuxServer};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -9,6 +10,12 @@ const BINDINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.
 
 /// What a new lead runs on when `project.env` names nothing.
 const DEFAULTS: [&str; 4] = ["--model", "sonnet", "--autocompact", "200000"];
+
+/// The settings a lead starts with when the checkout holds none of its own.
+fn shipped_settings() -> String {
+    let text = include_str!(concat!(env!("WORKER_TEMPLATES"), "/lead-settings.json"));
+    serde_json::from_str::<Value>(text).unwrap().to_string()
+}
 
 /// `DEFAULTS`, then `rest`.
 fn with_defaults(rest: &[&str]) -> Vec<String> {
@@ -110,6 +117,15 @@ impl Fixture {
         text.lines().map(str::to_owned).collect()
     }
 
+    /// The arguments claude got, without the lead's `--settings` pair.
+    fn claude_args(&self) -> Vec<String> {
+        let mut args = self.record("claude.args");
+        if let Some(at) = args.iter().position(|arg| arg == "--settings") {
+            assert_eq!(args.drain(at..at + 2).nth(1), Some(shipped_settings()));
+        }
+        args
+    }
+
     /// Run `lead` from `dir`, which must start claude in the main checkout, and return the
     /// arguments claude got.
     fn lead(&self, dir: &Path, args: &[&str]) -> Vec<String> {
@@ -124,7 +140,12 @@ impl Fixture {
             dir.display()
         );
         assert_eq!(self.record("lead_session"), ["launch"], "{args:?}");
-        self.record("claude.args")
+        assert!(
+            self.record("claude.args")
+                .contains(&"--settings".to_owned()),
+            "{args:?}"
+        );
+        self.claude_args()
     }
 
     /// The tmux calls without their socket, which must be the state directory's.
@@ -157,7 +178,7 @@ fn lead_is_named_for_the_checkout_folder_and_prints_the_name() {
     let out = fixture.run(&fixture.repo, &["lead"]);
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(
-        fixture.record("claude.args"),
+        fixture.claude_args(),
         with_defaults(&["--name", "lead-my-repo-x", "/guards:lead"])
     );
     assert!(
@@ -181,7 +202,7 @@ fn lead_continue_passes_no_name_and_says_the_resumed_session_keeps_its_own() {
     let fixture = Fixture::new("lead-continue-print");
     let out = fixture.run(&fixture.repo, &["lead", "--continue"]);
     assert_eq!(out.code, 0, "{}", out.text());
-    assert_eq!(fixture.record("claude.args"), ["--continue"]);
+    assert_eq!(fixture.claude_args(), ["--continue"]);
     assert!(!out.text().contains("AGENT_LEAD="), "{}", out.text());
     assert!(
         out.text().contains(
@@ -304,6 +325,65 @@ fn lead_continue_resumes_the_main_checkouts_session() {
             );
         }
     }
+}
+
+#[test]
+fn a_leads_settings_keep_what_the_lead_uses() {
+    let settings: Value = serde_json::from_str(&shipped_settings()).unwrap();
+    let denied = settings["permissions"]["deny"].as_array().unwrap();
+    let guide = include_str!(concat!(
+        env!("WORKER_TEMPLATES"),
+        "/../skills/lead/SKILL.md"
+    ));
+    let writes = include_str!(concat!(
+        env!("WORKER_TEMPLATES"),
+        "/../skills/lead/PROTECTED-WRITES.md"
+    ));
+    for rule in denied {
+        let rule = rule.as_str().unwrap();
+        assert!(!guide.contains(rule) && !writes.contains(rule), "{rule}");
+    }
+    let tools = "Agent AskUserQuestion Bash Edit ListAgents Monitor Read ReportFindings \
+                 SendMessage Skill TaskStop ToolSearch WebSearch Write Agent(Plan) \
+                 Agent(general-purpose) Agent(claude-code-guide) Agent(web-fetch)";
+    for kept in tools.split_whitespace() {
+        assert!(!denied.iter().any(|rule| rule == kept), "{kept} is denied");
+    }
+    for kept in [
+        "claude-in-chrome",
+        "core:file-ticket",
+        "core:pr-description",
+        "doctor",
+        "guards:lead",
+        "mattpocock-skills:code-review",
+        "simplify",
+    ] {
+        assert!(settings["skillOverrides"][kept].is_null(), "{kept} is off");
+    }
+}
+
+#[test]
+fn lead_starts_no_claude_on_settings_that_could_add_something() {
+    let fixture = Fixture::new("lead-settings-refused");
+    let own = fixture.repo.join(".claude/worker/lead-settings.json");
+    for text in [
+        "{\"hooks\": {}}",
+        "{\"permissions\": {\"allow\": []}}",
+        "not JSON",
+    ] {
+        write(&own, text);
+        let out = fixture.run(&fixture.repo, &["lead"]);
+        assert_eq!(out.code, 2, "{text}: {}", out.text());
+        assert!(out.stderr.contains("lead-settings.json"), "{}", out.stderr);
+    }
+    assert!(fixture.record("claude.args").is_empty());
+    // The user's own settings replace the lead's, which are then not read.
+    let out = fixture.run(&fixture.repo, &["lead", "--continue", "--settings={}"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        fixture.record("claude.args"),
+        ["--continue", "--settings={}"]
+    );
 }
 
 #[test]

@@ -511,10 +511,10 @@ fn refresh(tree: &Path, exe: &str) -> Result<(), String> {
         })
 }
 
-/// The worker template `file`: the main checkout's own copy, else the one of its `guards` plugin,
+/// The session template `file`: the main checkout's own copy, else the one of its `guards` plugin,
 /// which may be newer than the binary, else `built_in`, the binary's. A file that is absent falls
 /// back, one that cannot be read is an error, so a broken copy never hides.
-fn template(main: &Path, file: &str, built_in: &str) -> Result<String, String> {
+pub(crate) fn template(main: &Path, file: &str, built_in: &str) -> Result<String, String> {
     let plugins = PLUGINS.map(|plugins| format!("{plugins}/guards/worker"));
     for dir in std::iter::once(".claude/worker".to_owned()).chain(plugins) {
         let path = main.join(dir).join(file);
