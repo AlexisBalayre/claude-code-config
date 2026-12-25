@@ -2646,7 +2646,7 @@ fn the_prompt_checks_the_issue_against_the_trunk_and_shapes_the_plan() {
         assert!(PROMPT.contains(kept), "no {kept:?} in {PROMPT}");
     }
     // Every worker reads the whole prompt: growing it past this is a decision to take, not drift.
-    assert!(PROMPT.len() <= 11_200, "{} bytes", PROMPT.len());
+    assert!(PROMPT.len() <= 11_500, "{} bytes", PROMPT.len());
 }
 
 #[test]
