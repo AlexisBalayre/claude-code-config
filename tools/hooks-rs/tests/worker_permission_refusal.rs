@@ -1,7 +1,7 @@
 mod common;
 
 use common::{git, run, verdict, write, Lead, TempDir, Verdict, WORKER};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::path::Path;
 
 const PUSH: &str = "git push origin feature/issue-12";
@@ -252,6 +252,78 @@ fn escapes_that_end_and_start_at_the_cuts_are_kept() {
         "a".repeat(93)
     );
     assert_names(&verdict, "a secrets tool", &segment);
+}
+
+/// Ask about `command` with the fields of `extra` added to the payload.
+fn ask_with(lead: &Lead, cwd: &Path, command: &str, extra: &Value) -> Verdict {
+    let mut payload = json!({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd});
+    for (key, value) in extra.as_object().unwrap() {
+        payload[key] = value.clone();
+    }
+    let mut hook = lead.hook(WORKER);
+    hook.env("CLAUDE_PROJECT_DIR", cwd);
+    verdict(&run(&mut hook, &payload.to_string()))
+}
+
+fn subagent() -> Value {
+    json!({"agent_id": "ac42d2cb62544198e", "agent_type": "general-purpose"})
+}
+
+const REPORT_BACK: &str = "report the refused call back to the session that started you.";
+
+#[test]
+fn a_subagents_refusal_records_no_request_and_says_to_report_back() {
+    let lead = Lead::new("wpr-subagent");
+    let repo = lead.repo("repo", "feature/issue-12");
+    let verdict = ask_with(&lead, &repo, "cargo publish", &subagent());
+    assert_eq!(verdict.behavior, "deny");
+    for words in [
+        "rule: no standing allow (",
+        "known reads",
+        "a subagent's call has no grant route",
+        REPORT_BACK,
+    ] {
+        assert!(verdict.message.contains(words), "{}", verdict.message);
+    }
+    assert!(!lead.state().join("requests").exists());
+    assert!(!lead.state().join("lead-inbox.txt").exists());
+}
+
+#[test]
+fn a_subagents_call_spends_no_grant_which_the_main_session_then_takes() {
+    let lead = Lead::new("wpr-subagent-grant");
+    let repo = lead.repo("repo", "feature/issue-12");
+    // `agent_type` alone is the main thread of a session started with `--agent`.
+    let main = json!({"agent_type": "general-purpose"});
+    let id = ask_with(&lead, &repo, "cargo publish", &main)
+        .id()
+        .to_owned();
+    let request = lead.state().join("requests").join(format!("{id}.json"));
+    assert!(request.exists());
+    let grant = lead.state().join("grants").join(&id);
+    write(&grant, &format!("{WORKER}\n"));
+    let refused = ask_with(&lead, &repo, "cargo publish", &subagent());
+    assert_eq!(refused.behavior, "deny");
+    assert!(grant.exists());
+    let granted = ask_with(&lead, &repo, "cargo publish", &main);
+    assert_eq!(granted.behavior, "allow");
+}
+
+#[test]
+fn a_subagent_keeps_the_standing_allows_and_the_refusals_with_no_grant_route() {
+    let lead = Lead::new("wpr-subagent-rules");
+    let repo = lead.repo("repo", "feature/issue-12");
+    let read = ask_with(&lead, &repo, "ls", &subagent());
+    assert_eq!(read.behavior, "allow");
+    let refused = ask_with(&lead, &repo, "op read op://vault/item", &subagent());
+    assert_names(&refused, "a secrets tool", "op read op://vault/item");
+    assert!(
+        refused.message.ends_with(REPORT_BACK),
+        "{}",
+        refused.message
+    );
+    let main = lead.bash(&repo, "op read op://vault/item");
+    assert!(!main.message.contains("subagent"), "{}", main.message);
 }
 
 #[test]

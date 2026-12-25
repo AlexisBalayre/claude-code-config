@@ -9,12 +9,19 @@ use sha2::{Digest, Sha256};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::exit;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// How long a request waits for its grant, and a grant for the worker's retry.
 const WINDOW: Duration = Duration::from_secs(30 * 60);
 
 const PUSH_SHAPE: &str = "a push is tied to HEAD only as the whole call, git push [-u|--set-upstream] <remote> <checked-out branch>, with no &&, cd, -C, path or env prefix, alias, refspec or other branch";
+
+/// Set for a call made inside a subagent, which every refusal then tells to report back.
+static SUBAGENT: AtomicBool = AtomicBool::new(false);
+
+/// The calls that need no one's go, as the refusals name them.
+const STANDING: &str = "a gh issue call naming the repository with -R, to read any issue there, or to comment on or edit the own with an inline body; a lone push of the own branch; known reads; a status line in the own handoff";
 
 // Exit 2 is no decision on a PermissionRequest hook, and a worker session denies an undecided
 // call without telling the worker why, so every refusal is a printed deny.
@@ -31,7 +38,12 @@ fn allow() -> ! {
 }
 
 fn deny(message: &str) -> ! {
-    decide(json!({"behavior": "deny", "message": format!("worker-permission: {message}")}))
+    let report = if SUBAGENT.load(Ordering::Relaxed) {
+        " This call is a subagent's: do not ask the lead for it. Use an allowed form, or report the refused call back to the session that started you."
+    } else {
+        ""
+    };
+    decide(json!({"behavior": "deny", "message": format!("worker-permission: {message}{report}")}))
 }
 
 /// The head of a refusal: the rule that matched, and the part of the call it matched.
@@ -1120,6 +1132,8 @@ pub fn run() {
         deny("rule: worker name. AGENT_WORKER is not a worker name (<handle>-<issue number>), so the launcher did not start this session");
     };
     let payload = payload().unwrap_or_else(|| deny("rule: request payload. unreadable request"));
+    // The harness sets `agent_id` for a subagent's call only; no word of the call can.
+    SUBAGENT.store(!payload["agent_id"].is_null(), Ordering::Relaxed);
     let tool = payload["tool_name"].as_str().unwrap_or_default();
     let input = &payload["tool_input"];
     let cwd = payload["cwd"].as_str().unwrap_or(".");
@@ -1307,6 +1321,13 @@ pub fn run() {
         allow();
     }
 
+    // A subagent's refusal asks the lead for nothing, and it spends no grant of its worker's.
+    if SUBAGENT.load(Ordering::Relaxed) {
+        deny(&format!(
+            "rule: no standing allow ({STANDING}), and a subagent's call has no grant route."
+        ));
+    }
+
     // A grant is for the HEAD the lead saw: a retry after a commit is a new request. A
     // directory with no commit fails here and hashes an empty HEAD.
     let rev = (tool == "Bash")
@@ -1474,5 +1495,5 @@ pub fn run() {
     if recorded.is_err() {
         deny("rule: request record. could not record the request");
     }
-    deny(&format!("rule: no standing allow (a gh issue call naming the repository with -R, to read any issue there, or to comment on or edit the own with an inline body; a lone push of the own branch; known reads; a status line in the own handoff): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
+    deny(&format!("rule: no standing allow ({STANDING}): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
 }
