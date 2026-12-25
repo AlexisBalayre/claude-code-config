@@ -87,6 +87,15 @@ describe("the retarget workflow", () => {
     expectPending(posts([status(link), status("u?pr=1", "pending")], "synchronize", "fork/r"), PUSHED);
   });
 
+  it("marks a fork head holding a success when the PR is reopened", () => {
+    expectPending(posts([status("u?pr=1")], "reopened", "fork/r"), PUSHED);
+  });
+
+  it("reads claude-review statuses only", () => {
+    const other = { ...status("u?pr=2", "pending", SINCE_RUN), context: "ci" };
+    expectPending(posts([other, status("u?pr=1")], "synchronize", "fork/r"), PUSHED);
+  });
+
   it.each([
     ["no status", []],
     ["a pending one", [status("u?pr=1", "pending"), status("u?pr=1")]],
@@ -99,7 +108,7 @@ describe("the retarget workflow", () => {
 
   // The job holds a write token on fork PRs, so it must run nothing of theirs.
   it("runs on pull_request_target with no action, checkout, extra scope or expression in its script", () => {
-    expect(workflow).toContain("\non:\n  pull_request_target:\n    types: [edited, synchronize]\n");
+    expect(workflow).toContain("\non:\n  pull_request_target:\n    types: [edited, synchronize, reopened]\n");
     expect(workflow).not.toContain("uses:");
     expect(workflow).not.toContain("checkout@");
     expect(script).not.toMatch(/checkout|git /);
@@ -110,11 +119,11 @@ describe("the retarget workflow", () => {
     expect(script).not.toContain("${{");
   });
 
-  it("runs on a change of base and on a fork's push only", () => {
+  it("runs on a change of base and on a fork's push or reopen only", () => {
     expect(workflow).toContain(`    if: >-
       github.actor != 'dependabot[bot]' && (
         (github.event.action == 'edited' && github.event.changes.base != null) ||
-        (github.event.action == 'synchronize' && github.event.pull_request.head.repo.full_name != github.repository))
+        (github.event.action != 'edited' && github.event.pull_request.head.repo.full_name != github.repository))
 `);
   });
 });

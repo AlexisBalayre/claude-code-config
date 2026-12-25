@@ -6,10 +6,11 @@ name: Claude Review Base Change
 # is requested; `@claude review full` reviews it against the new base. A fork PR
 # can also push another commit, change base and push back to the old head, whose
 # success returns with it, so every fork push to a head holding one is marked
-# too. Its own workflow, not an `edited` trigger in claude-code-review.yml:
-# there every title or body edit would add skipped claude-review and
-# persist-metrics runs to the head, and a skipped required check passes. This
-# job is no required check, so a failed write leaves the old verdict.
+# too, and every reopen: a push to a closed PR's branch sends no synchronize.
+# Its own workflow, not an `edited` trigger in claude-code-review.yml: there
+# every title or body edit would add skipped claude-review and persist-metrics
+# runs to the head, and a skipped required check passes. This job is no required
+# check, so a failed write leaves the old verdict.
 #
 # pull_request_target, so that a fork PR's run can write the status and a
 # conflicted PR, which gets no pull_request run, is marked too. The run holds a
@@ -17,7 +18,7 @@ name: Claude Review Base Change
 # and pass PR text to the script through env only.
 on:
   pull_request_target:
-    types: [edited, synchronize]
+    types: [edited, synchronize, reopened]
 
 permissions: {}
 
@@ -30,7 +31,7 @@ jobs:
     if: >-
       github.actor != 'dependabot[bot]' && (
         (github.event.action == 'edited' && github.event.changes.base != null) ||
-        (github.event.action == 'synchronize' && github.event.pull_request.head.repo.full_name != github.repository))
+        (github.event.action != 'edited' && github.event.pull_request.head.repo.full_name != github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -73,7 +74,7 @@ jobs:
             echo "::notice::the head's claude-review status names another PR; leaving it"
             exit 0
           fi
-          if [ "$ACTION" = synchronize ]; then
+          if [ "$ACTION" != edited ]; then
             [ "$state" = success ] || exit 0
             description="head pushed from a fork; comment @claude review full"
           else

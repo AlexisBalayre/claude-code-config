@@ -95,10 +95,10 @@ A push to a ready PR then starts no model review, before the first round too: th
 
 ## After a change of base
 
-A verdict computed against the old base must not let a retargeted PR merge. This template's [base-change workflow](../../.github/workflows/claude-review-base-change.yml) marks the head's `claude-review` status `pending` when a PR changes base, a fork or conflicted PR included; `@claude review full` then reviews it against the new base. A fork push to a head that holds a `success` turns it `pending` too, since that `success` can date from before a change of base. The reusable workflow does not bring this marker: copy that file to your default branch (it checks out nothing and needs no secret), or comment `@claude review full` after each change of base. Not covered:
+A verdict computed against the old base must not let a retargeted PR merge. This template's [base-change workflow](../../.github/workflows/claude-review-base-change.yml) marks the head's `claude-review` status `pending` when a PR changes base, a fork or conflicted PR included; `@claude review full` then reviews it against the new base. A fork push to a head that holds a `success` turns it `pending` too, as does reopening a fork PR, since that `success` can date from before a change of base. The reusable workflow does not bring this marker: copy that file to your default branch (it checks out nothing and needs no secret), or comment `@claude review full` after each change of base. Not covered:
 
 - A fork PR whose head's latest `claude-review` status is another PR's, such as one never reviewed that borrows that PR's commit, keeps it through a change of base: the fork's author picks the head, so the marker leaves another PR's status there.
-- A conflicted PR from the repository itself that pushes back to an old head after a change of base gets that head's old `success` back: GitHub starts no `pull_request` workflow on it.
+- A PR from the repository itself that pushes back to an old head after a change of base gets that head's old `success` back when no review runs on the push: on a conflicted or draft PR, a push by someone [who cannot trigger the review](#who-can-trigger-it), or one made while the PR is closed.
 - A write that fails leaves the old verdict until the next review run.
 
 ## Rule a finding a false positive
