@@ -531,6 +531,7 @@ function main(): void {
     const output = env.REVIEW_POSTED_OUTPUT ?? "posted.json";
     const handOff = postedRecordSchema.parse({
       comments_posted: posted,
+      base_ref: env.REVIEW_BASE_REF || undefined,
       prior_importants: noVerdict ? undefined : summary?.prior_importants,
       findings: dislikes ? summary?.findings : undefined,
       suppressed_findings: suppressed.length > 0 ? suppressed : undefined,

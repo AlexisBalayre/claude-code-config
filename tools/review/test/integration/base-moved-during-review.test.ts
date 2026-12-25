@@ -85,6 +85,7 @@ esac
     },
   );
   return {
+    handOff: JSON.parse(readFileSync(join(dir, "posted.json"), "utf8")) as { base_ref?: string },
     baseReads: calls.filter((call) => call.includes("baseRefName")).length,
     statuses: calls
       .filter((call) => call.includes("statuses/"))
@@ -96,6 +97,10 @@ const PENDING = { state: "pending", description: "base changed from main; commen
 
 // Each case spawns the script, which a loaded machine stretches past vitest's 5 s default.
 describe("a round whose PR changed base while it ran", { timeout: 90_000 }, () => {
+  it("hands the reviewed base to the metrics step", () => {
+    expect(post(["main", "main"]).handOff.base_ref).toBe("main");
+  });
+
   it("writes the verdict when the base has not moved", () => {
     const { statuses } = post(["main", "main"]);
     expect(statuses).toMatchObject([{ state: "success" }]);
@@ -126,7 +131,7 @@ describe("a round whose PR changed base while it ran", { timeout: 90_000 }, () =
   });
 
   it("leaves the status of a partial pass alone", () => {
-    expect(post(["release"], { REVIEW_PARTIAL: "true" })).toEqual({ baseReads: 0, statuses: [] });
+    expect(post(["release"], { REVIEW_PARTIAL: "true" })).toMatchObject({ baseReads: 0, statuses: [] });
   });
 
   it("reads no base when the preflight named none", () => {

@@ -11,6 +11,13 @@ export interface MinorRange {
   to: number;
 }
 
+const KEPT_FROM = /^Verdict kept from ([0-9a-f]{7,40}); /;
+
+/** The head a verdict posted on `sha` was reviewed on: an earlier one when it was itself kept. */
+export function reviewedHead(sha: string, verdict: string): string {
+  return KEPT_FROM.exec(verdict)?.[1] ?? sha;
+}
+
 /**
  * The status description a kept verdict carries: the reviewed head it came
  * from in full, which `ready-check` and `board` match against the newest round
@@ -20,10 +27,9 @@ export interface MinorRange {
  * characters of it would be shared by a commit an author can grind.
  */
 export function keptDescription(before: string, verdict: string): string {
-  const kept = /^Verdict kept from ([0-9a-f]{7,40}); /.exec(verdict);
   const cut = verdict.lastIndexOf("; ");
   const count = cut < 0 ? verdict : verdict.slice(cut + 2);
-  return `Verdict kept from ${kept?.[1] ?? before}; ${count}`;
+  return `Verdict kept from ${reviewedHead(before, verdict)}; ${count}`;
 }
 
 /**
@@ -100,8 +106,9 @@ export function hasOwnVerdict(review: HeadReview | null, carried: string, pr: st
  * Copies `before`'s `success` verdict to `head` and returns true, or returns
  * false having posted nothing: the event must be this push (`before` a full sha
  * other than `head`, `after` the head), `head` must have no verdict of its own,
- * `before` must hold a `success` verdict posted for `pr`, and `samePush` must
- * clear the push.
+ * `before` must hold a `success` verdict posted for `pr`, the head it was
+ * reviewed on must be `reviewedOnBase`, and `samePush` must clear the push. A
+ * base that `movedBase` reports after the write turns the head back to `pending`.
  * Any failure along the way answers false, so the PR reviews as usual.
  */
 export function keepVerdict(args: {
@@ -115,31 +122,37 @@ export function keepVerdict(args: {
   headReview: (sha: string) => HeadReview | null;
   fetchBefore: (before: string) => boolean;
   samePush: (before: string) => boolean;
+  reviewedOnBase: (sha: string) => boolean;
+  movedBase: () => string | null;
 }): boolean {
   const { head, before, after, repository, runId, pr, gh, headReview, fetchBefore, samePush } = args;
-  if (!/^[0-9a-f]{40}$/.test(before) || before === head || after !== head) return false;
-  try {
-    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status?per_page=100`)), pr);
-    if (verdict === null) return false;
-    const carried = keptDescription(before, verdict);
-    // A re-sent run replays its old event: never post over a head that already has a verdict of its own.
-    if (hasOwnVerdict(headReview(head), carried, pr)) return false;
-    if (!fetchBefore(before)) return false;
-    if (!samePush(before)) return false;
+  const post = (state: "success" | "pending", description: string) =>
     gh(
       "api",
       "--method",
       "POST",
       `repos/${repository}/statuses/${head}`,
       "-f",
-      "state=success",
+      `state=${state}`,
       "-f",
       "context=claude-review",
       "-f",
-      `description=${carried}`,
+      `description=${description}`,
       "-f",
       `target_url=${verdictLink(repository, runId, pr)}`,
     );
+  if (!/^[0-9a-f]{40}$/.test(before) || before === head || after !== head) return false;
+  try {
+    const verdict = successVerdict(JSON.parse(gh("api", `repos/${repository}/commits/${before}/status?per_page=100`)), pr);
+    if (verdict === null || !args.reviewedOnBase(reviewedHead(before, verdict))) return false;
+    const carried = keptDescription(before, verdict);
+    // A re-sent run replays its old event: never post over a head that already has a verdict of its own.
+    if (hasOwnVerdict(headReview(head), carried, pr)) return false;
+    if (!fetchBefore(before)) return false;
+    if (!samePush(before)) return false;
+    post("success", carried);
+    const moved = args.movedBase();
+    if (moved !== null) post("pending", moved);
     return true;
   } catch {
     return false;

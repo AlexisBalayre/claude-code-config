@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { keepVerdict, minorOnlyPush, minorRanges } from "./kept-verdict.utils";
+import { movedBaseDescription } from "./base-moved.utils";
+import { keepVerdict, minorOnlyPush, minorRanges, reviewedHead } from "./kept-verdict.utils";
 import { holdReadyPushes, smallPrLines } from "./opt-ins.utils";
 import {
   decideMode,
@@ -13,6 +14,7 @@ import {
   porcelainPaths,
   positiveInt,
   pushDecision,
+  recordedBase,
   reviewableChanges,
   skippedLine,
   workflowPath,
@@ -158,6 +160,29 @@ function dropForeignVerdict(prNumber: string, sha: string): void {
   }
 }
 
+/**
+ * True when the PR's newest round, or the round behind the head's verdict, was
+ * reviewed against another base than `baseRef`. That verdict of this PR then
+ * turns `pending`: the retarget's own workflow may not have run.
+ */
+function dropOldBaseVerdict(prNumber: string, sha: string, records: PriorRecord[], baseRef: string): boolean {
+  const newest = newestCleanRecord(records);
+  if (newest === null) return false;
+  let verdict: HeadReview | null = null;
+  try {
+    const review = headReview(sha);
+    if (review && review.state !== "pending" && postedFor(review.link, prNumber)) verdict = review;
+  } catch {
+    warn("could not read the head's claude-review status");
+  }
+  const behind = verdict ? recordedBase(records, reviewedHead(sha, verdict.description)) : undefined;
+  const moved = newest.base_ref !== baseRef || (behind !== undefined && behind !== baseRef);
+  if (moved && verdict) {
+    postPending(prNumber, sha, `Not reviewed on base ${baseRef.slice(0, 40)}; comment @claude review full`);
+  }
+  return moved;
+}
+
 /** `REVIEW_HOLD_READY_PUSHES` on the default branch; any doubt reviews. */
 function holdSet(): boolean {
   const defaultBranch = process.env.REVIEW_DEFAULT_BRANCH;
@@ -172,6 +197,7 @@ function priorRecords(prNumber: string): PriorRecord[] {
   return storedRecords(prNumber, git, warn).map(({ path, record }) => ({
     path,
     commit_sha: typeof record.commit_sha === "string" ? record.commit_sha : null,
+    base_ref: typeof record.base_ref === "string" ? record.base_ref : null,
     timestamp: typeof record.timestamp === "string" ? record.timestamp : "",
     is_error: record.is_error === true,
     partial: isPartialReview(record.review_depth, record.review_areas),
@@ -188,8 +214,10 @@ function priorRecords(prNumber: string): PriorRecord[] {
  * other case, including any failure along the way, returns false and reviews as
  * usual.
  */
-function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string): boolean {
-  return carry(headSha, (before) => isRebaseOnly({ cwd: process.env.GITHUB_WORKSPACE, baseRef, before, head: headSha, mergeBase }));
+function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string, records: PriorRecord[]): boolean {
+  return carry(headSha, baseRef, records, (before) =>
+    isRebaseOnly({ cwd: process.env.GITHUB_WORKSPACE, baseRef, before, head: headSha, mergeBase }),
+  );
 }
 
 /**
@@ -198,11 +226,13 @@ function carryOverVerdict(headSha: string, baseRef: string, mergeBase: string): 
  * own record is a base, so a kept head never chains into another kept one; a
  * merge in the range, a force-push or any doubt reviews as usual.
  */
-function carryMinorOnlyVerdict(headSha: string, records: PriorRecord[]): boolean {
-  return carry(headSha, (before) => minorOnlyPush({ before, head: headSha, records, git, gitOk }));
+function carryMinorOnlyVerdict(headSha: string, baseRef: string, records: PriorRecord[]): boolean {
+  return carry(headSha, baseRef, records, (before) => minorOnlyPush({ before, head: headSha, records, git, gitOk }));
 }
 
-function carry(headSha: string, samePush: (before: string) => boolean): boolean {
+/** Copies a verdict only when the round that reviewed it was on the PR's base, and checks the base after the write. */
+function carry(headSha: string, baseRef: string, records: PriorRecord[], samePush: (before: string) => boolean): boolean {
+  const pr = process.env.REVIEW_PR_NUMBER ?? "";
   return keepVerdict({
     head: headSha,
     before: process.env.REVIEW_BEFORE_SHA ?? "",
@@ -212,8 +242,10 @@ function carry(headSha: string, samePush: (before: string) => boolean): boolean 
     gh,
     headReview,
     fetchBefore: (before) => gitOk(...GH_CREDENTIAL, "fetch", "origin", before),
-    pr: process.env.REVIEW_PR_NUMBER ?? "",
+    pr,
     samePush,
+    reviewedOnBase: (sha) => recordedBase(records, sha) === baseRef,
+    movedBase: () => movedBaseDescription(baseRef, () => gh("pr", "view", pr, "--json", "baseRefName")),
   });
 }
 
@@ -273,16 +305,18 @@ function main(): void {
   if (!fetched) warn("could not fetch ci/review-metrics; resolving mode as full");
   const records = priorRecords(prNumber);
 
+  const baseChanged = dropOldBaseVerdict(prNumber, headSha, records, baseRef);
+
   // A head with a record of this PR is not carried over: its own round may sit
   // there, hidden under another PR's status.
   const recorded = records.some((record) => record.commit_sha === headSha);
-  if (trigger === "synchronize" && !recorded && carryOverVerdict(headSha, baseRef, mergeBase)) {
+  if (trigger === "synchronize" && !recorded && carryOverVerdict(headSha, baseRef, mergeBase, records)) {
     process.stdout.write(`::notice::${headSha} is the previous head's patch rebased; its claude-review verdict was copied\n`);
     out("skip", "true");
     return;
   }
 
-  if (trigger === "synchronize" && carryMinorOnlyVerdict(headSha, records)) {
+  if (trigger === "synchronize" && carryMinorOnlyVerdict(headSha, baseRef, records)) {
     process.stdout.write(`::notice::${headSha} changes only the lines of the previous head's minors; its claude-review verdict was kept\n`);
     out("skip", "true");
     return;
@@ -310,6 +344,7 @@ function main(): void {
     headSha,
     trigger,
     forceFull: request.full,
+    baseChanged,
     isAncestor: priorSha !== null && gitOk("merge-base", "--is-ancestor", priorSha, "HEAD"),
     hasMerges,
     trunkReplay:
@@ -333,7 +368,7 @@ function main(): void {
   const spend =
     trigger === "comment"
       ? "review"
-      : pushDecision(records, budget, ownHeadState(prNumber, headSha), hold);
+      : pushDecision(records, budget, baseChanged ? null : ownHeadState(prNumber, headSha), hold);
   if (spend === "keep") {
     process.stdout.write(`::notice::head ${headSha} already carries a review verdict; keeping it\n`);
     out("skip", "true");
