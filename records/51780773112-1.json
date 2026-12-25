@@ -1,0 +1,83 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-25T11:55:27.726Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51780773112",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51780773112",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f1475dcfe4e10deb749d41e819cab67055147400",
+  "source": "pr",
+  "pr_number": 576,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The delta is 5 lines of documentation prose recording manual checks; no code or trust boundary changed."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "77246cc87465ecc6e58a2a9d430492fbbd4b3c9d",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/guards/docs/commands/worker-launch.md",
+      "line": "38-39",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "dangling-so-after-inserted-sentence",
+      "description": "The new sentence \"No secret value was read from the user's own keychains.\" now sits right before \"So a worker cannot use a login kept there\", so the \"So\" seems to follow from it rather than from the deny and lookup results; moving or dropping that sentence restores the link.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.3867256,
+  "duration_ms": 56936,
+  "num_turns": 13,
+  "tokens": {
+    "input": 10,
+    "output": 3731,
+    "cache_read": 213895,
+    "cache_creation": 35346,
+    "total": 252982
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 24,
+      "output": 8293,
+      "cache_read": 430236,
+      "cache_creation": 83082,
+      "cost_usd": 0.3867256
+    }
+  ],
+  "permission_denials": []
+}
