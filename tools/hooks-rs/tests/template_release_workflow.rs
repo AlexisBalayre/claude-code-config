@@ -1,20 +1,39 @@
 mod common;
-use common::{git, isolated, run, write, Output, TempDir};
+use common::{
+    executable, git, git_stdout, is_the_template, isolated, path_with, run, write, Output, TempDir,
+    TEMPLATE,
+};
 use std::path::{Path, PathBuf};
 
-/// The script of the `Check` step, as the runner gets it.
-fn script() -> String {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/template-release.yml");
-    let workflow = std::fs::read_to_string(path).expect("read the Template release workflow");
+/// The files a copy gets the skeleton of, in git's order.
+const SKELETONS: [&str; 6] = [
+    "AGENTS.md",
+    "docs/conventions/core.md",
+    "docs/conventions/testing.md",
+    "docs/explanation/security-model.md",
+    "docs/glossary.md",
+    "docs/reference/architecture.md",
+];
+
+fn repository(path: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+/// The script of the step named `step`, as the runner gets it.
+fn script(step: &str) -> String {
+    let workflow = repository(".github/workflows/template-release.yml");
+    let name = format!("- name: {step}");
     let script: Vec<_> = workflow
         .lines()
-        .skip_while(|line| line.trim() != "- name: Check")
+        .skip_while(|line| line.trim() != name)
         .skip_while(|line| line.trim() != "run: |")
         .skip(1)
         .take_while(|line| line.is_empty() || line.starts_with("          "))
         .collect();
-    assert!(!script.is_empty(), "no script in the Check step");
+    assert!(!script.is_empty(), "no script in the {step} step");
     script.join("\n")
 }
 
@@ -44,7 +63,7 @@ fn released(name: &str) -> (TempDir, PathBuf) {
 fn check(repo: &Path, git_ref: &str, version: &str) -> Output {
     run(
         isolated("bash")
-            .args(["-e", "-c", &script()])
+            .args(["-e", "-c", &script("Check")])
             .current_dir(repo)
             .env("GITHUB_REF", git_ref)
             .env("VERSION", version),
@@ -127,5 +146,133 @@ fn another_branch_or_another_tag_shape_is_refused() {
     ] {
         let out = check(&repo, git_ref, version);
         assert_eq!(out.code, 1, "{git_ref} '{version}': {}", out.text());
+    }
+}
+
+/// The API calls of the `Tag` step, answered from the repository the script runs in.
+const FAKE_GH: &str = r#"#!/usr/bin/env bash
+set -euo pipefail
+[ "$1" = api ] || exit 9
+case $2 in
+  */contents/*) path=${2#*/contents/}; git rev-parse --verify -q "${path#*ref=}:${path%\?*}" ;;
+  */git/commits/*) git rev-parse --verify "${2##*/}^{tree}" ;;
+  */git/trees)
+    body=$(cat)
+    export GIT_INDEX_FILE=$PWD/.git/fake-index
+    git read-tree "$(jq -r .base_tree <<<"$body")"
+    jq -r '.tree[] | [.mode, .sha, .path] | join(",")' <<<"$body" |
+      while read -r entry; do git update-index --add --cacheinfo "$entry"; done
+    git write-tree
+    ;;
+  */git/commits)
+    body=$(cat)
+    git commit-tree "$(jq -r .tree <<<"$body")" -p "$(jq -r '.parents[0]' <<<"$body")" \
+      -m "$(jq -r .message <<<"$body")"
+    ;;
+  */git/refs) git update-ref "${4#ref=}" "${6#sha=}" ;;
+  *) exit 9 ;;
+esac
+"#;
+
+/// A trunk commit whose six files hold its own text, with a skeleton for each of `skeletons`.
+fn filled(name: &str, skeletons: &[&str]) -> (TempDir, PathBuf, String) {
+    let tmp = TempDir::new(name);
+    let repo = tmp.path().join("repo");
+    git(tmp.path(), &["init", "-q", "-b", "main", "repo"]);
+    for path in SKELETONS {
+        write(&repo.join(path), &format!("own text of {path}\n"));
+    }
+    for path in skeletons {
+        write(
+            &repo.join("skeleton").join(path),
+            &format!("skeleton of {path}\n"),
+        );
+    }
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "docs: fill"]);
+    executable(&tmp.path().join("bin/gh"), FAKE_GH);
+    let sha = git_stdout(&repo, &["rev-parse", "HEAD"]);
+    (tmp, repo, sha)
+}
+
+fn tag(tmp: &TempDir, repo: &Path, sha: &str) -> Output {
+    run(
+        isolated("bash")
+            .args(["-e", "-c", &script("Tag")])
+            .current_dir(repo)
+            .env("PATH", path_with(&[&tmp.path().join("bin")]))
+            .env("GITHUB_REPOSITORY", "o/r")
+            .env("GITHUB_SHA", sha)
+            .env("VERSION", "template-v1.2.3")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t"),
+        "",
+    )
+}
+
+#[test]
+fn the_tag_holds_each_skeleton_at_its_real_path_and_changes_nothing_else() {
+    let (tmp, repo, sha) = filled("template-release-tag", &SKELETONS);
+
+    let out = tag(&tmp, &repo, &sha);
+
+    assert_eq!(out.code, 0, "{}", out.text());
+    let changed = git_stdout(&repo, &["diff", "--name-only", &sha, "template-v1.2.3"]);
+    assert_eq!(changed.lines().collect::<Vec<_>>(), SKELETONS);
+    for path in SKELETONS {
+        let shown = git_stdout(&repo, &["show", &format!("template-v1.2.3:{path}")]);
+        assert_eq!(shown, format!("skeleton of {path}"));
+    }
+    assert_eq!(
+        git_stdout(&repo, &["rev-parse", "template-v1.2.3^@"]),
+        sha,
+        "the trunk's commit is the only parent"
+    );
+}
+
+#[test]
+fn a_missing_skeleton_creates_no_tag() {
+    let (tmp, repo, sha) = filled("template-release-missing", &SKELETONS[..5]);
+
+    let out = tag(&tmp, &repo, &sha);
+
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert_eq!(git_stdout(&repo, &["tag", "--list"]), "");
+}
+
+// A copy syncs these tests but keeps skeleton/ and scripts/ under vendor/, or stale at its root.
+#[test]
+fn this_repository_fills_the_docs_it_keeps_a_skeleton_of() {
+    if !is_the_template() {
+        return;
+    }
+    // A fork fills, leaves or deletes its own docs as it likes: only the template's CI reads them.
+    let template =
+        std::env::var("GITHUB_REPOSITORY").is_ok_and(|repository| repository == TEMPLATE);
+    let slot = "TODO(adapt)";
+    for path in SKELETONS {
+        if template {
+            assert!(!repository(path).contains(slot), "{path} holds a {slot}");
+        }
+        let skeleton = format!("skeleton/{path}");
+        assert!(
+            repository(&skeleton).contains(slot),
+            "{skeleton} holds no {slot}"
+        );
+    }
+}
+
+#[test]
+fn the_release_and_the_upstream_sync_cover_every_skeleton() {
+    if !is_the_template() {
+        return;
+    }
+    let tag = script("Tag");
+    let sync = repository("scripts/upstream-sync.sh");
+    for path in SKELETONS {
+        assert!(tag.contains(path), "the release leaves out {path}");
+        assert!(sync.contains(path), "upstream-sync.sh leaves out {path}");
     }
 }

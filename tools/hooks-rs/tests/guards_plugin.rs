@@ -1,3 +1,5 @@
+mod common;
+use common::{is_a_copy, is_the_template, origin_is_the_template_or_absent, TEMPLATE};
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
@@ -26,43 +28,6 @@ fn hooks_of(path: &str) -> Vec<(String, Option<String>, Value)> {
         }
     }
     found
-}
-
-const TEMPLATE: &str = "AlexisBalayre/claude-code-config";
-
-/// Three kinds of tree hold these tests:
-/// - a tree with no `plugins/guards/PIN`, such as one that holds the plugins only under
-///   `vendor/claude-code-config/`, has no plugin to check, so both tests skip;
-/// - a "Use this template" copy holds the plugin but is no longer the template: its owner edits
-///   the settings and it has no release tags, so both tests skip there too, which the
-///   `origin` remote tells;
-/// - the template itself, and the lead's verify checkout, run them. That checkout is a worktree
-///   of a bare store made by `git init`, fetched by URL with no `git remote add`, so it has no
-///   `origin` at all and no tags.
-fn is_a_copy() -> bool {
-    !root().join("plugins/guards/PIN").is_file()
-}
-
-/// Whether `origin` names the template, in its https or ssh form, or does not exist.
-fn origin_is_the_template_or_absent() -> bool {
-    let out = Command::new("git")
-        .current_dir(root())
-        .args(["remote", "get-url", "origin"])
-        .output()
-        .expect("run git");
-    if !out.status.success() {
-        return true;
-    }
-    let url = String::from_utf8_lossy(&out.stdout);
-    let url = url.trim().trim_end_matches('/');
-    let url = url.strip_suffix(".git").unwrap_or(url);
-    url.ends_with(&format!("github.com/{TEMPLATE}"))
-        || url.ends_with(&format!("github.com:{TEMPLATE}"))
-}
-
-/// Whether this tree is the template itself. A partial copy may take no `.claude-plugin/`.
-fn is_the_template() -> bool {
-    !is_a_copy() && root().join(".claude-plugin").is_dir() && origin_is_the_template_or_absent()
 }
 
 /// A reader installs what the Quickstart names, so it names what the settings enable.
