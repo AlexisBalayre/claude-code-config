@@ -171,8 +171,14 @@ pub fn trust_path() {
         .chain(trees.flat_map(|tree| checkouts(tree).into_iter().chain([tree.to_path_buf()])))
         .chain(target.map(PathBuf::from).filter(|dir| dir.is_absolute()))
         .collect();
-    let trusted =
-        std::env::split_paths(&path).filter(|entry| entry.is_absolute() && !under(entry, &written));
+    let trusted: Vec<PathBuf> = std::env::split_paths(&path)
+        .filter(|entry| entry.is_absolute() && !under(entry, &written))
+        .collect();
+    // An empty PATH means the current folder, which the branch writes.
+    if trusted.is_empty() {
+        eprintln!("verify: red: no entry of PATH lies outside what a branch writes; look for a planted .git in or above this folder");
+        exit(1);
+    }
     if let Ok(trusted) = std::env::join_paths(trusted) {
         std::env::set_var("PATH", trusted);
     }

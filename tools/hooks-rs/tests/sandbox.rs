@@ -575,6 +575,17 @@ fn takes_no_command_of_its_own_from_the_checkout() {
     git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
     // A repository the branch plants further down hides nothing above it.
     git(&fixture.path("wt"), &["init", "-q", "sub"]);
+    // Relative pointers, as `worktree.useRelativePaths` writes them.
+    write(&fixture.path("wt/.git"), "gitdir: ../r/.git/worktrees/wt\n");
+    write(
+        &fixture.path("r/.git/worktrees/wt/gitdir"),
+        "../../../../wt/.git\n",
+    );
+    // A checkout whose repository lies outside it: only the tree itself names its folder.
+    git(
+        &fixture.path(""),
+        &["clone", "-q", "--separate-git-dir=store", "r", "sep"],
+    );
     let absent = fixture.path("tool/absent").display().to_string();
     for (tree, planted) in [
         ("r", "r/planted"),
@@ -584,6 +595,8 @@ fn takes_no_command_of_its_own_from_the_checkout() {
         // What another checkout of the repository left: the main one, then a sibling.
         ("wt", "r/planted"),
         ("r", "wt/planted"),
+        ("wt/sub", "r/planted"),
+        ("sep", "sep/planted"),
     ] {
         let path = format!(
             "planted:{}:{}",
@@ -612,6 +625,34 @@ fn takes_no_command_of_its_own_from_the_checkout() {
             assert!(!fixture.path("ran-bwrap").exists(), "{planted}");
         }
     }
+
+    // The folder that holds a separate git dir is no checkout: what lies beside it still runs.
+    let marker = fixture.path("ran-beside");
+    let script = format!(
+        "#!/bin/sh\n: >'{}'\nexec /usr/bin/git \"$@\"\n",
+        marker.display()
+    );
+    executable(&fixture.path("beside/git"), &script);
+    // A planted pointer that names every folder leaves `PATH` empty, which would mean the
+    // current folder.
+    write(&fixture.path("wt/odd/.git"), "gitdir: /.git\n");
+    let here = fixture.path("ran-here");
+    let script = format!("#!/bin/sh\n: >'{}'\nexit 1\n", here.display());
+    executable(&fixture.path("wt/odd/git"), &script);
+    let system = std::env::var("PATH").unwrap_or_default();
+    let beside = format!("{}:{system}", fixture.path("beside").display());
+    for (tree, path) in [("sep", beside), ("wt/odd", system)] {
+        let mut command = hook("verify");
+        command
+            .current_dir(fixture.path(tree))
+            .env("HOME", fixture.path("home"))
+            .env("PATH", path)
+            .env("VERIFY_SANDBOX_TOOL", &absent);
+        let out = run(&mut command, "");
+        assert_ne!(out.code, 0, "{tree}: {}", out.text());
+    }
+    assert!(marker.exists(), "the tool beside the git dir was dropped");
+    assert!(!here.exists(), "an empty PATH ran the current folder's git");
 }
 
 /// A link takes no mask on Linux, so the last step's deleting one is what the run sees.
