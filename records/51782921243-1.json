@@ -1,0 +1,225 @@
+{
+  "schema_version": 17,
+  "timestamp": "2026-12-25T12:17:15.865Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51782921243",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51782921243",
+  "actor": "AlexisBalayre",
+  "commit_sha": "348ef08b1e3f6545224e5c4996e7256d215634ef",
+  "source": "pr",
+  "pr_number": 580,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Mixed diff with a rewritten Markdown scanner and a new file rewrite; the floor for correctness."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New write-and-rename of a project file over repository-controlled input; the floor for security."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with testable source changes."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Command docs and code comments changed."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Parsing and test-gap findings that can be settled by tracing the code."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "ec3dfb289512421cc7297f90d2868a67b5b2a037",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "139-147",
+      "description": "`imports` recognises code by a line scan that only sees a fence when the line starts with the fence characters. A fence opened on a list-item line (`- ```sh`) is missed, so its closing fence is read as an opener. Everything after it is dropped, and a valid `CLAUDE.md` that already has `@AGENTS.md` makes `init` and `init --check` exit 1. In the other direction, `@AGENTS.md` in an indented code block now counts as an import, so `init` prints `kept` and adds nothing.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "237-296",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "markdown-import-false-yes",
+      "description": "`imports` still answers \"yes\" for an `@AGENTS.md` that is inside code or an HTML block, because it does not model HTML blocks, indented code inside a list item, or block boundaries between list items and headings. `init` then prints `kept` and `init --check` reports no missing import, while AGENTS.md is not read.",
+      "body": "**`imports` still reports an import as present when it sits in code.**\n\nThe function's doc comment says only plain Markdown is trusted, and that a wrong \"yes\" leaves AGENTS.md unread. The scan stops at fences and comments it cannot follow, but treats other constructs as plain paragraph text. These forms differ from the ones raised in round 1. For each, `init` prints `kept CLAUDE.md`, adds nothing, and `init --check` names no gap.\n\n**Indented code inside a list item.** The indent filter looks only at the start of the line, which is `-` here:\n\n~~~md\n-     cat @AGENTS.md\n~~~\n\n**Backticks paired across blocks.** Headings and list items do not end the paragraph, so a stray backtick pairs with the opener of a later code span and exposes its content:\n\n~~~md\n- Write ` for a tick\n- Run `cat @AGENTS.md now`\n- End with `\n~~~\n\n**Escaped backtick.** `without_spans` ignores the backslash and pairs the wrong runs:\n\n~~~md\n\\`a` @AGENTS.md `b`\n~~~\n\n**A fence inside an HTML block.** The opening fence is raw HTML, so the closing one opens a code block that holds the import:\n\n~~~md\n<details>\n```sh\nls\n\npwd\n```\n</details>\n\n@AGENTS.md\n~~~\n\nAn import directly inside an HTML block (`<div>`, `<pre>`) or in a link reference definition (`[a]: @AGENTS.md`) also gets a \"yes\". The repository does not show whether Claude Code reads an import there.\n\nThe PR body and `plugins/guards/docs/commands/init.md` say a mention inside code does not count.\n\n**Possible fix.** Close the class rather than add forms. The line now goes at the top, so a wrong \"no\" is harmless. `imports` can then accept only an import that comes before any construct that needs block parsing, for example only a line that is exactly `@AGENTS.md` or `@./AGENTS.md` ahead of everything else. That would narrow which written forms count, so check it against the Done item on imports written another way. A CommonMark parser would also cover these.\n\nCode: [`paragraph_imports` and `imports`](https://github.com/AlexisBalayre/claude-code-config/blob/348ef08b1e3f6545224e5c4996e7256d215634ef/tools/hooks-rs/src/init.rs#L237-L296)",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "186-190",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-frontmatter-crlf-bom",
+      "description": "Test adequacy: no test has CRLF frontmatter or a BOM followed by frontmatter, so weakening `dashes` or dropping `mark +` passes while init writes the import above or inside the frontmatter.",
+      "body": "**Test adequacy: CRLF frontmatter, and a BOM followed by frontmatter, are untested.** This is a `fix` PR, so a test gap blocks.\n\nThese changes to [`body_start`](https://github.com/AlexisBalayre/claude-code-config/blob/348ef08b1e3f6545224e5c4996e7256d215634ef/tools/hooks-rs/src/init.rs#L178-L198) pass the suite:\n- `dashes` accepts only an LF ending. A `---\\r\\n` block is no longer seen, so the line goes above it.\n- `let mut at = first.len();`. With a BOM and frontmatter, the offset is 3 bytes short and the line lands inside the closing `---`.\n\nCases for `the_line_goes_after_frontmatter_and_keeps_the_rest_of_the_file` (update the array length):\n\n```rust\n(\n    b\"---\\r\\nk: v\\r\\n---\\r\\n# Mine\\r\\n\",\n    b\"---\\r\\nk: v\\r\\n---\\r\\n@AGENTS.md\\n\\n# Mine\\r\\n\",\n),\n(\n    b\"\\xef\\xbb\\xbf---\\nk: v\\n---\\n# Mine\\n\",\n    b\"\\xef\\xbb\\xbf---\\nk: v\\n---\\n@AGENTS.md\\n\\n# Mine\\n\",\n),\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "95",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-lf-blank-line",
+      "description": "Test adequacy: no CLAUDE.md that lacks the import starts with an LF blank line, so removing `|| tail.starts_with(b\"\\n\")` passes while init adds a doubled blank line.",
+      "body": "**Test adequacy: a body that starts with an LF blank line is untested.** This is a `fix` PR, so a test gap blocks.\n\nRemoving `|| tail.starts_with(b\"\\n\")` from [`add_import`](https://github.com/AlexisBalayre/claude-code-config/blob/348ef08b1e3f6545224e5c4996e7256d215634ef/tools/hooks-rs/src/init.rs#L95) passes the suite, and `init` would then add a doubled blank line. The empty and CRLF clauses are covered.\n\nCase for `the_line_goes_after_frontmatter_and_keeps_the_rest_of_the_file`:\n\n```rust\n(b\"\\n# Mine\\n\", b\"@AGENTS.md\\n\\n# Mine\\n\"),\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "205-212",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-fence-rules",
+      "description": "Test adequacy: the fence rules are partly unpinned: the closer's 3-space limit, longer or indented closers, and a tilde fence with a backtick in its info string can each be reverted with the suite green.",
+      "body": "**Test adequacy: parts of the fence rules are untested.** This is a `fix` PR, so a test gap blocks.\n\nThese changes to [`fence_run` and `closes`](https://github.com/AlexisBalayre/claude-code-config/blob/348ef08b1e3f6545224e5c4996e7256d215634ef/tools/hooks-rs/src/init.rs#L200-L213) pass the suite:\n- Dropping `line.len() - rest.len() <= 3 &&`: a 4-space fence line closes the block, and an import inside it counts.\n- `(run.len() >= 3 && !after.contains('`'))`: a `~~~` fence with a backtick in its info string is missed.\n- Refusing a longer or an indented closer: a working import gets a second line.\n\nAdd to `a_file_with_no_sure_import_gets_the_line_at_the_top`:\n\n```rust\n\"```\\n    ```\\n@AGENTS.md\\n```\\n\",\n\"~~~ `x`\\n@AGENTS.md\\n~~~\\n\",\n```\n\nAdd to `an_import_written_another_way_gets_no_second_line`:\n\n```rust\n\"```\\nls\\n````\\n@AGENTS.md\\n\",\n\"```\\nls\\n  ```\\n@AGENTS.md\\n\",\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "217-278",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-comment-fence-tab-guards",
+      "description": "Test adequacy: a reopened comment, a mid-line closed comment, an indented top-level fence and a tab-indented mention are untested, so reverting each guard passes while an unread import counts as present.",
+      "body": "**Test adequacy: several guards in [`stays_open`, the line filter and `imports`](https://github.com/AlexisBalayre/claude-code-config/blob/348ef08b1e3f6545224e5c4996e7256d215634ef/tools/hooks-rs/src/init.rs#L215-L282) are untested.** This is a `fix` PR, so a test gap blocks.\n\nThese changes pass the suite:\n- `stays_open` reduced to `!line.contains(\"-->\")`: `<!-- a --> <!--` no longer hides the next lines.\n- The filter reduced to `[' ', '>']`: a tab-indented code line counts.\n- `\\s` removed from `markers`: an indented `~~~` fence is not seen.\n- The mid-line comment replacement removed. On its own this only causes a harmless second line. Together with a loosened `contains(\"<!--\")` check, a mention inside a comment counts.\n\nAdd to `a_file_with_no_sure_import_gets_the_line_at_the_top`:\n\n```rust\n\"<!-- a --> <!--\\n@AGENTS.md\\n-->\\n\",\n\"\\t@AGENTS.md\\n\",\n\"  ~~~\\n@AGENTS.md\\n  ~~~\\n\",\n\"see <!-- @AGENTS.md --> here\\n\",\n```\n\nAdd to `an_import_written_another_way_gets_no_second_line`:\n\n```rust\n\"see <!-- a note --> @AGENTS.md\\n\",\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "227-285",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-paragraph-and-span-rules",
+      "description": "Test adequacy: ending a paragraph at a fence or comment block, refusing an unclosed backtick run and keeping a span's line ends can each be reverted with every test still passing.",
+      "body": "**Test adequacy: three rules in [`without_spans` and the paragraph break](https://github.com/AlexisBalayre/claude-code-config/blob/348ef08b1e3f6545224e5c4996e7256d215634ef/tools/hooks-rs/src/init.rs#L222-L295) are untested.** This is a `fix` PR, so a test gap blocks.\n\nThese changes pass the suite:\n- Ending a paragraph only at a blank line: a stray backtick before a fence or comment block spoils the import after it.\n- `break` in place of `?` on an unclosed run: later spans stay unstripped, so a mention inside one can count.\n- Dropping the kept line ends: a span wrapping from an indented line carries the indent onto the import, which gives a harmless second line.\n\nAdd to `an_import_written_another_way_gets_no_second_line`:\n\n```rust\n\"A lone ` tick.\\n```\\nls\\n```\\n@AGENTS.md\\n\",\n\"A lone ` tick.\\n<!-- n -->\\n@AGENTS.md\\n\",\n\"  `a\\nb` @AGENTS.md\\n\",\n```\n\nAdd to `a_file_with_no_sure_import_gets_the_line_at_the_top`:\n\n```rust\n\"A lone ` tick.\\n@AGENTS.md\\n\",\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "108-116",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "untested-replace-failure-paths",
+      "description": "Test adequacy: neither `O_EXCL` on the temp file nor its removal after a failed write is tested, so dropping either one passes the suite.",
+      "body": "**Test adequacy: the failure paths of [`replace`](https://github.com/AlexisBalayre/claude-code-config/blob/348ef08b1e3f6545224e5c4996e7256d215634ef/tools/hooks-rs/src/init.rs#L105-L118) are untested.** This is a `fix` PR, so a test gap blocks.\n\nThese changes pass the suite:\n- Dropping `O_EXCL`: a file or hard link already at the temp name is overwritten and renamed onto `CLAUDE.md`.\n- Deleting the `dir.remove(&temp)` block: a failed write leaves `.CLAUDE.md.init-<pid>` behind.\n\nA possible test (not run in this review). `exec` keeps the shell's pid, so the temp name is predictable:\n\n```rust\n#[test]\nfn a_failed_replace_leaves_claude_md_and_no_file_of_its_own() {\n    let tmp = repository(\"init-replace\");\n    let dir = tmp.path();\n    assert_eq!(init(dir).code, 0);\n    write(dir, \"CLAUDE.md\", \"# Mine\\n\");\n    let bin = env!(\"CARGO_BIN_EXE_claude-hooks\");\n    // No file may grow, and the signal for it is ignored, so the write fails.\n    let full = \"trap '' XFSZ; ulimit -f 0; exec \\\"$0\\\" init\";\n    let out = run(dir, \"sh\", &[\"-c\", full, bin]);\n    assert_eq!(out.code, 1, \"{}\", out.stderr);\n    assert_eq!(read(dir, \"CLAUDE.md\"), \"# Mine\\n\");\n    for entry in fs::read_dir(dir).expect(\"list the folder\") {\n        let name = entry.expect(\"an entry\").file_name();\n        assert!(!name.to_string_lossy().contains(\".init-\"), \"{name:?}\");\n    }\n\n    write(dir, \"victim\", \"kept\\n\");\n    let taken = \"ln victim .CLAUDE.md.init-$$; exec \\\"$0\\\" init\";\n    let out = run(dir, \"sh\", &[\"-c\", taken, bin]);\n    assert_eq!(out.code, 1, \"{}\", out.stderr);\n    assert_eq!(read(dir, \"victim\"), \"kept\\n\");\n    assert_eq!(read(dir, \"CLAUDE.md\"), \"# Mine\\n\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "97-117",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "read-only-file-rewritten",
+      "description": "`init` now modifies a read-only `CLAUDE.md` (mode 0444) without saying so, because `replace` renames a new file over it. The previous append opened the file for writing and stopped with a permission error.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "108-112",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "temp-file-wider-mode",
+      "description": "`replace` creates its temp file through `open_at`, which hardcodes mode 0o666 less the umask, and applies CLAUDE.md's own mode only after writing the content. A CLAUDE.md kept at 0600 is therefore briefly readable by other local users who can enter the folder, as `.CLAUDE.md.init-<pid>`, and stays readable if init is killed before `set_permissions`. Creating the temp file with mode 0600 closes this; moving `set_permissions` before `write_all` only narrows it, since a descriptor opened before the chmod can still read later writes. `add_import` is the only caller of `replace`, and the append it replaced never exposed a copy.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/init.rs",
+      "line": "105-118",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-replace-helper",
+      "description": "`init::replace` near-duplicates `install_drafts::replace` (`tools/hooks-rs/src/install_drafts.rs:140-171`), which also writes a temp file, sets the mode and renames it over the target; reuse is not drop-in, since its `Target` fields are private and `open_target` refuses a file with a second hard link.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 7,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3772431000000007,
+  "duration_ms": 312700,
+  "num_turns": 18,
+  "tokens": {
+    "input": 14,
+    "output": 20761,
+    "cache_read": 416295,
+    "cache_creation": 66636,
+    "total": 503706
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 44,
+      "output": 50157,
+      "cache_read": 746842,
+      "cache_creation": 223305,
+      "cost_usd": 1.2345586999999998
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 22,
+      "output": 19962,
+      "cache_read": 122857,
+      "cache_creation": 143757,
+      "cost_usd": 1.1426843999999998
+    }
+  ],
+  "permission_denials": []
+}
