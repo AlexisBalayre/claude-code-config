@@ -98,7 +98,7 @@ pub fn contain(
     live: bool,
 ) {
     if let Err(reason) = sandbox::enter(config, checkout, git_dirs, main, live) {
-        eprintln!("verify: red: cannot run the branch's code in a sandbox: {reason}. VERIFY_SANDBOX=\"off\" runs it with none: in the environment, or in the main checkout's .claude/project.env when the tree verified is another.");
+        eprintln!("verify: red: cannot run the branch's code in a sandbox: {reason}. VERIFY_SANDBOX=\"off\" in the environment runs it with none.");
         exit(1);
     }
 }
@@ -336,6 +336,8 @@ pub fn run_steps(exe: &Path, steps: &[String]) -> Result<(), i32> {
         eprintln!("verify: red: could not run the gates: {err}");
         1
     })?;
+    // The last step has no next one to look for what it moved, and may have failed.
+    sandbox::check_moved();
     if status.success() {
         // A test that needs a sandbox of its own cannot run inside this one, and passes.
         let skipped = output.lines().filter(|line| line.starts_with("SKIPPED "));
@@ -514,6 +516,7 @@ fn docs_only_since_stamp(stamps: &Path, head: &str, krate: &str) -> bool {
 
 /// Stamp the tree of `head` green in the file `stamps`.
 pub fn record(stamps: &Path, head: &str) -> Result<(), i32> {
+    sandbox::check_moved();
     let tree = git_loud(&["rev-parse", &format!("{head}^{{tree}}")])?;
     let date = Command::new("date")
         .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])

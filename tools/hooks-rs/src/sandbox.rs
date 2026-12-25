@@ -6,8 +6,9 @@
 use crate::common::{agent_work, anchor_here, git, Config};
 use crate::worker_launch::denied_reads;
 use crate::worker_merge::fresh_dir;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
+use std::fs::Metadata;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -83,15 +84,42 @@ fn home() -> Option<PathBuf> {
         .map(real)
 }
 
-/// Whether `path`, as named or where it leads, is in one of `roots`, folders a branch writes.
+/// Whether the absolute `path` goes through one of `roots`, folders a branch writes: as named,
+/// or at any link on the way to where it leads, which may not exist.
 fn under(path: &Path, roots: &[PathBuf]) -> bool {
-    let led = real(path);
-    roots.iter().any(|root| {
-        let root_led = real(root);
-        [path, &led]
-            .iter()
-            .any(|path| path.starts_with(root) || path.starts_with(&root_led))
-    })
+    let roots: Vec<PathBuf> = roots
+        .iter()
+        .flat_map(|root| [root.clone(), real(root)])
+        .collect();
+    let parts = |path: &Path| {
+        let parts = path.components().rev();
+        parts
+            .map(|part| part.as_os_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut rest = parts(path);
+    let mut at = PathBuf::new();
+    let mut links = 0;
+    while let Some(part) = rest.pop() {
+        if part == ".." {
+            at.pop();
+        } else {
+            at.push(part);
+        }
+        if roots.iter().any(|root| at.starts_with(root)) {
+            return true;
+        }
+        if let Ok(target) = std::fs::read_link(&at) {
+            links += 1;
+            // A loop of links is nothing to run or open.
+            if links > 40 {
+                return true;
+            }
+            at.pop();
+            rest.extend(parts(&target));
+        }
+    }
+    false
 }
 
 /// Keep on `PATH` only what a command of this run may come from: no relative entry, and nothing
@@ -187,11 +215,23 @@ fn rustup_home() -> Option<PathBuf> {
 
 /// The toolchain folders of `PATH` that lie in a closed folder. A `bin` brings its `lib`,
 /// `libexec` and `include`, never its parent, which may hold credentials.
-fn toolchain(path: &OsStr, closed: &[PathBuf], branches: &[PathBuf]) -> Vec<PathBuf> {
+fn toolchain(
+    path: &OsStr,
+    closed: &[PathBuf],
+    branches: &[PathBuf],
+    main: Option<&Path>,
+) -> Vec<PathBuf> {
     let mut open = Vec::new();
     for entry in std::env::split_paths(path).filter(|entry| entry.is_absolute()) {
         // A link a branch commits there would name what gets reopened.
         if under(&entry, branches) {
+            continue;
+        }
+        // An earlier run in the main checkout may have left a link there: what goes through it
+        // reopens only what stays there.
+        if main.is_some_and(|main| {
+            under(&entry, &[main.to_path_buf()]) && !real(&entry).starts_with(real(main))
+        }) {
             continue;
         }
         let entry = real(entry);
@@ -213,42 +253,79 @@ fn toolchain(path: &OsStr, closed: &[PathBuf], branches: &[PathBuf]) -> Vec<Path
 
 /// Whether `name` is one a worker's sandbox hides: env and credential files.
 fn secret_name(name: &str) -> bool {
-    // A library's `credentials.py` is code.
-    let code = [
-        ".py", ".pyc", ".rb", ".js", ".ts", ".go", ".rs", ".java", ".class",
-    ];
     name.starts_with(".env")
         || name.starts_with("secrets.env")
-        || (name.starts_with("credentials") && !code.iter().any(|end| name.ends_with(end)))
+        || name.starts_with("credentials")
         || (name.starts_with("secrets.") && name.ends_with(".env"))
 }
 
-/// The ignored secrets of a live checkout, and the other worktrees under a main checkout. A tree
-/// `verify` checked out itself holds none.
+/// The entries of `folder`, none of them followed. A folder of this user's that cannot be read
+/// or searched is an error, since the code could open it up; another user's is shut to it too.
+/// So is what a sandbox around this run denies, which fails with `EPERM`, where a mode the code
+/// could change back fails with `EACCES`.
+fn entries(folder: &Path) -> Result<Vec<(OsString, Metadata)>, String> {
+    let passed = |error: &std::io::Error| {
+        error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::EPERM)
+    };
+    let list = || -> std::io::Result<Vec<(OsString, Metadata)>> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(folder)? {
+            let entry = entry?;
+            match entry.metadata() {
+                Ok(meta) => found.push((entry.file_name(), meta)),
+                Err(error) if passed(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(found)
+    };
+    list().or_else(|error| {
+        // SAFETY: getuid cannot fail.
+        let user = unsafe { libc::getuid() };
+        let others = folder
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.uid() != user);
+        if others || passed(&error) {
+            return Ok(Vec::new());
+        }
+        Err(format!(
+            "{} cannot be searched for secrets: {error}",
+            folder.display()
+        ))
+    })
+}
+
+/// The secrets of a live checkout, which are the files of such a name that git does not track,
+/// and the other worktrees under a main checkout. A tree `verify` checked out itself holds none.
 fn live_secrets(checkout: &Path, deps: &str) -> Result<Vec<PathBuf>, String> {
-    let ignored = [
-        "ls-files",
-        "-z",
-        "--others",
-        "--ignored",
-        "--exclude-standard",
-    ];
-    let listed = git(checkout, &ignored).ok_or("git cannot list this tree's ignored files")?;
-    let mut hidden: Vec<PathBuf> = listed
-        .split('\0')
-        // Packages and build outputs name files `credentials*` that hold no secret.
-        .filter(|path| {
-            !path
-                .split('/')
-                .any(|part| ["node_modules", "target", "site-packages"].contains(&part))
-                && !deps
-                    .split_whitespace()
-                    .any(|dir| Path::new(path).starts_with(dir))
-        })
-        .filter(|path| path.split('/').any(secret_name))
-        .map(|path| checkout.join(path))
-        .collect();
-    hidden.push(checkout.join(".worktrees"));
+    // Not git's list of the rest: it leaves out nested repositories and unreadable folders.
+    let listed = git(checkout, &["ls-files", "-z", "--cached"])
+        .ok_or("git cannot list this tree's tracked files")?;
+    let tracked: HashSet<&Path> = listed.split('\0').map(Path::new).collect();
+    let mut hidden = vec![checkout.join(".worktrees")];
+    // A folder, and whether it lies in one with a secret's name.
+    let mut folders = vec![(PathBuf::new(), false)];
+    while let Some((folder, within)) = folders.pop() {
+        for (name, meta) in entries(&checkout.join(&folder))? {
+            if folder.as_os_str().is_empty() && (name == ".git" || name == ".worktrees") {
+                continue;
+            }
+            let path = folder.join(&name);
+            let secret = within || secret_name(&name.to_string_lossy());
+            if !meta.is_dir() {
+                if secret && !tracked.contains(path.as_path()) {
+                    hidden.push(checkout.join(path));
+                }
+            // Packages and build outputs name files `credentials*` that hold no secret.
+            } else if !["node_modules", "target", "site-packages"]
+                .iter()
+                .any(|skipped| name == *skipped)
+                && !deps.split_whitespace().any(|dir| path == Path::new(dir))
+            {
+                folders.push((path, secret));
+            }
+        }
+    }
     // A link hides its target too, where that is the checkout's own: bwrap mounts over no link.
     let targets: Vec<PathBuf> = hidden
         .iter()
@@ -372,7 +449,7 @@ fn rules(
     // Other branches write the worktrees.
     let mut branches = writable.clone();
     branches.extend(main.map(|main| main.join(".worktrees")));
-    let mut open = toolchain(&gate_path(), &closed, &branches);
+    let mut open = toolchain(&gate_path(), &closed, &branches, main);
     if cfg!(target_os = "linux") {
         open.extend(resolvers(Path::new("/etc/resolv.conf")));
     }
@@ -484,13 +561,7 @@ fn profile(rules: &Rules) -> String {
     });
     text += &format!("(deny file-write-unlink{roots})\n");
     // Moving or cloning a folder above a denied path would give it a name no rule knows.
-    let above: BTreeSet<&Path> = rules
-        .hidden
-        .iter()
-        .chain(&rules.locked)
-        .flat_map(|path| path.ancestors().skip(1))
-        .filter(|dir| rules.writable.iter().any(|root| dir.starts_with(root)))
-        .collect();
+    let above = above(rules);
     if !above.is_empty() {
         let above = above.iter().fold(String::new(), |text, path| {
             text + " (literal " + &quoted(path) + ")"
@@ -508,6 +579,17 @@ fn profile(rules: &Rules) -> String {
         );
     }
     text
+}
+
+/// The folders the code writes that lie above a hidden or locked path.
+fn above(rules: &Rules) -> BTreeSet<&Path> {
+    rules
+        .hidden
+        .iter()
+        .chain(&rules.locked)
+        .flat_map(|path| path.ancestors().skip(1))
+        .filter(|dir| rules.writable.iter().any(|root| dir.starts_with(root)))
+        .collect()
 }
 
 /// The `bwrap` arguments. Each mount covers the ones before it.
@@ -537,12 +619,17 @@ fn bwrap_args(rules: &Rules) -> Vec<String> {
     let mut mount = |flag: &str, paths: &[PathBuf]| {
         let mut paths = paths.to_vec();
         paths.sort();
+        paths.dedup();
         for path in paths.iter().filter(|path| path.exists()) {
             args.extend([flag.into(), text(path), text(path)]);
         }
     };
     mount("--ro-bind", &rules.open);
-    mount("--bind", &rules.writable);
+    // A mount point cannot be renamed, so no folder above a masked file moves it out of its
+    // mask. Before the locked ones, which a later mount would open again.
+    let mut bound = rules.writable.clone();
+    bound.extend(above(rules).into_iter().map(Path::to_path_buf));
+    mount("--bind", &bound);
     mount("--ro-bind", &rules.locked);
     for path in rules.hidden.iter().filter(|path| !path.is_symlink()) {
         if path.is_dir() {
@@ -700,11 +787,12 @@ fn pin_git(checkout: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The values of `KEY`, `VERIFY_ALLOWED_READS` and `DEPS_DIRS`, in that order. Where the profile
-/// is the tree's own, the branch wrote it, so only the caller's environment says them.
+/// The values of `KEY`, `VERIFY_ALLOWED_READS` and `DEPS_DIRS`, in that order. Only the caller's
+/// environment says `KEY`; where the profile is the tree's own, the branch wrote it, so only the
+/// environment says the others too.
 fn keys(config: &Config, own: bool) -> [String; 3] {
     [KEY, "VERIFY_ALLOWED_READS", "DEPS_DIRS"].map(|key| {
-        if !own {
+        if !own && key != KEY {
             return config.get(key);
         }
         let value = std::env::var(key).unwrap_or_default();
@@ -717,9 +805,7 @@ fn keys(config: &Config, own: bool) -> [String; 3] {
                 "DEPS_DIRS" => "unhides no file",
                 _ => "is not read",
             };
-            eprintln!(
-                "verify: {key} of this tree's own project.env {left}: set it in the environment."
-            );
+            eprintln!("verify: {key} of project.env {left}: set it in the environment.");
         }
         value
     })
@@ -821,16 +907,21 @@ pub fn enter(
     }
 }
 
-/// The words that run `program` in this run's sandbox: `program` alone outside one.
-pub fn wrap(program: &str) -> Vec<String> {
+/// Stop red where a step moved or replaced a hidden file, as deleting a linked one does.
+pub fn check_moved() {
     if let Some(path) = PINS.get().and_then(|pins| moved(pins)) {
         eprintln!(
-            "verify: red: a step moved or replaced {}, which the sandbox hides",
+            "verify: red: a step moved or replaced {}, which the sandbox hides: restore it before the next verify",
             path.display()
         );
         leave();
         exit(1);
     }
+}
+
+/// The words that run `program` in this run's sandbox: `program` alone outside one.
+pub fn wrap(program: &str) -> Vec<String> {
+    check_moved();
     let mut words = ACTIVE
         .get()
         .map_or_else(Vec::new, |active| active.prefix.clone());

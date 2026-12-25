@@ -66,6 +66,7 @@ impl Fixture {
             .arg(verb)
             .args(args)
             .current_dir(&self.main)
+            .env("VERIFY_SANDBOX", "off")
             .env(
                 "PATH",
                 format!("{}:{path}", self.root().join("bin").display()),

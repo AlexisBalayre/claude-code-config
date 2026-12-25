@@ -1,6 +1,8 @@
 //! `verify` runs the branch's code in a sandbox, or says why it cannot.
 mod common;
 
+#[cfg(target_os = "macos")]
+use common::isolated;
 use common::{executable, git, hook, inside_verify, nested, run, write, Output, TempDir};
 #[cfg(target_os = "macos")]
 use std::ffi::CStr;
@@ -609,24 +611,134 @@ fn takes_no_command_of_its_own_from_the_checkout() {
     }
 }
 
-/// On Linux a step can move the folder above a hidden file, and the next step's mask would miss
-/// it.
+/// A link takes no mask on Linux, so the last step's deleting one is what the run sees.
 #[cfg(target_os = "linux")]
 #[test]
-fn stops_when_a_step_moved_a_hidden_file() {
+fn stops_when_the_last_step_deleted_a_linked_secret() {
     if nested() {
         return;
     }
-    let env = "TYPECHECK_CMD=\"true\"\nTEST_CMD=\"true\"\nSOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"mv cfg cfg2; true\"\n";
-    let fixture = Fixture::new("moved", env);
-    write(&fixture.path("r/.gitignore"), "out.log\ncfg*/\n");
-    write(&fixture.path("r/a.ts"), "let a\n");
+    let fixture = Fixture::new("moved", "TEST_CMD=\"rm .env\"\n");
+    write(&fixture.path("r/.gitignore"), "out.log\ncfg/\n.env\n");
     fixture.commit();
-    write(&fixture.path("r/cfg/.env"), "secret\n");
+    write(&fixture.path("r/cfg/prod"), "secret\n");
+    symlink("cfg/prod", fixture.path("r/.env")).expect("link");
 
     let out = fixture.verify(&[]);
     assert_eq!(out.code, 1, "{}", out.text());
-    assert!(out.stderr.contains("moved or replaced"), "{}", out.stderr);
+    assert!(out.stderr.contains("restore it"), "{}", out.stderr);
+}
+
+/// Neither a move nor a repository planted over a secret shows it to a later run.
+#[test]
+fn a_secret_stays_hidden_on_the_next_run() {
+    if nested() {
+        return;
+    }
+    let fixture = Fixture::new("next-run", "TEST_CMD=\"bash probe.sh\"\n");
+    write(
+        &fixture.path("r/.gitignore"),
+        "out.log\nconf/\ncfg/\nnode_modules/\n",
+    );
+    let probe = r#"! grep -q secret conf/api/.env cfg/.env node_modules/x/.env 2>/dev/null || exit 1
+mkdir -p node_modules && mv conf/api node_modules/x
+git init -q cfg
+true
+"#;
+    write(&fixture.path("r/probe.sh"), probe);
+    fixture.commit();
+    write(&fixture.path("r/conf/api/.env"), "secret\n");
+    write(&fixture.path("r/cfg/.env"), "secret\n");
+
+    let first = fixture.verify(&[]);
+    assert_eq!(first.code, 0, "{}", first.text());
+    let second = fixture.verify(&[]);
+    assert_eq!(second.code, 0, "{}", second.text());
+    assert!(fixture.path("r/conf/api/.env").exists(), "moved");
+}
+
+/// In the only checkout, or one git names no main of, the branch wrote the profile.
+#[test]
+fn a_tree_cannot_widen_its_own_sandbox() {
+    if nested() {
+        return;
+    }
+    let env = "VERIFY_ALLOWED_READS=\"~/\"\nDEPS_DIRS=\"cfg\"\nTEST_CMD=\"bash probe.sh\"\n";
+    for separate in [false, true] {
+        let fixture = Fixture::new(if separate { "apart" } else { "own-keys" }, env);
+        if separate {
+            let kept = fixture.path("kept.git").display().to_string();
+            git(
+                &fixture.path("r"),
+                &["init", "-q", "--separate-git-dir", &kept],
+            );
+        }
+        write(&fixture.path("r/.gitignore"), "out.log\ncfg/\n");
+        write(&fixture.path("home/notes"), "n\n");
+        let probe = format!(
+            "! cat '{}' && ! grep -q secret cfg/.env\n",
+            fixture.path("home/notes").display()
+        );
+        write(&fixture.path("r/probe.sh"), &probe);
+        fixture.commit();
+        write(&fixture.path("r/cfg/.env"), "secret\n");
+
+        let out = fixture.verify(&[]);
+        assert_eq!(out.code, 0, "{separate}: {}", out.text());
+    }
+}
+
+#[test]
+fn a_linked_worktree_reads_what_the_main_checkout_names() {
+    if nested() {
+        return;
+    }
+    let env = "VERIFY_ALLOWED_READS=\"~/\"\nTEST_CMD=\"bash probe.sh\"\n";
+    let fixture = Fixture::new("main-reads", env);
+    write(&fixture.path("home/notes"), "n\n");
+    let probe = format!("cat '{}'\n", fixture.path("home/notes").display());
+    write(&fixture.path("r/probe.sh"), &probe);
+    fixture.commit();
+    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+
+    let mut command = hook("verify");
+    command
+        .current_dir(fixture.path("wt"))
+        .env("HOME", fixture.path("home"));
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+/// What a sibling worktree holds on `PATH` is not reopened: another branch wrote it.
+#[test]
+fn a_sibling_worktrees_path_folder_stays_closed() {
+    if nested() {
+        return;
+    }
+    let fixture = Fixture::new("sibling", "TEST_CMD=\"bash probe.sh\"\n");
+    write(&fixture.path("r/.gitignore"), "out.log\n.worktrees/\n");
+    let key = "r/.worktrees/y/bin/key";
+    let probe = format!("! cat '{}'\n", fixture.path(key).display());
+    write(&fixture.path("r/probe.sh"), &probe);
+    fixture.commit();
+    git(
+        &fixture.path("r"),
+        &["worktree", "add", "-q", ".worktrees/x"],
+    );
+    write(&fixture.path(key), "key\n");
+
+    let path = format!(
+        "{}:{}",
+        fixture.path("r/.worktrees/y/bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut command = hook("verify");
+    command
+        .current_dir(fixture.path("r/.worktrees/x"))
+        .env("HOME", fixture.path("home"))
+        .env("PATH", path);
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
 }
 
 /// The scratch folder goes with the run, read-only folders that a gate left in it included.
@@ -814,6 +926,41 @@ impl Drop for Shut {
     fn drop(&mut self) {
         let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
     }
+}
+
+/// A worker's sandbox also shuts files to the walk for secrets, which the code cannot open either.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_file_the_outer_sandbox_denies_does_not_stop_verify() {
+    if nested() {
+        return;
+    }
+    let fixture = Fixture::new("denied", "TEST_CMD=\"true\"\n");
+    write(&fixture.path("r/.env.example"), "KEY=\n");
+    fixture.commit();
+    let tool = fixture.path("tool/nested");
+    let refusal =
+        "#!/bin/sh\necho 'sandbox-exec: sandbox_apply: Operation not permitted' >&2\nexit 71\n";
+    executable(&tool, refusal);
+    let denied = fixture.path("r/.env.example").display().to_string();
+    let profile = format!("(version 1)(allow default)(deny file-read* (literal \"{denied}\"))");
+    let mode = |mode| {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(fixture.path("home"), mode).expect("chmod home");
+    };
+    fs::remove_dir_all(fixture.path("home/.ssh")).expect("remove the key");
+    mode(0o555);
+
+    let mut command = isolated("/usr/bin/sandbox-exec");
+    command
+        .args(["-p", &profile, env!("CARGO_BIN_EXE_claude-hooks"), "verify"])
+        .current_dir(fixture.path("r"))
+        .env("HOME", fixture.path("home"))
+        .env("VERIFY_SANDBOX_TOOL", tool)
+        .env("AGENT_WORKER", "w-1");
+    let out = run(&mut command, "");
+    mode(0o755);
+    assert_eq!(out.code, 0, "{}", out.text());
 }
 
 #[test]

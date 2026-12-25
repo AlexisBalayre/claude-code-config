@@ -62,11 +62,17 @@ fn secrets_are_hidden_and_library_files_are_not() {
         ".env*\nsecrets.*\nvenv/\ndeps/\nvendor/\nconf/\n",
     )
     .expect("write .gitignore");
-    let hidden_names = ["secrets.env", "secrets.prod.env", "vendor/.env", "conf/dev"];
+    let hidden_names = [
+        "secrets.env",
+        "secrets.prod.env",
+        "vendor/.env",
+        "conf/dev",
+        "conf/credentials.py",
+        "conf/.env.d/plain",
+    ];
     let shown = [
         "venv/lib/site-packages/botocore/credentials.py",
         "deps/credentials.rb",
-        "conf/dist/credentials.js",
     ];
     for name in hidden_names.iter().chain(&shown) {
         dir.write(name);
@@ -82,6 +88,124 @@ fn secrets_are_hidden_and_library_files_are_not() {
         assert!(!hidden.contains(&dir.0.join(name)), "{name}: {hidden:?}");
     }
     assert!(!hidden.contains(&PathBuf::from("/dev/null")), "{hidden:?}");
+}
+
+fn git_in(dir: &Path, args: &[&str]) {
+    let done = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.email=a@b.invalid", "-c", "user.name=a"])
+        .args(args)
+        .status()
+        .expect("run git");
+    assert!(done.success(), "{args:?}");
+}
+
+/// Git's own list of what it does not track enters none of these.
+#[test]
+fn a_secret_git_does_not_list_is_hidden() {
+    let dir = Dir::new("unlisted");
+    git_in(&dir.0, &["init", "-q"]);
+    for name in ["nested/.env", "link/.env", "sub/.env", "shut/.env"] {
+        dir.write(name);
+    }
+    git_in(&dir.0, &["init", "-q", "nested"]);
+    dir.write("link/.git");
+    dir.write("sub/credentials/tracked");
+    dir.write("sub/credentials/key");
+    git_in(&dir.0, &["add", "-f", "sub/credentials/tracked"]);
+    let commit = "160000,1111111111111111111111111111111111111111,link";
+    git_in(&dir.0, &["update-index", "--add", "--cacheinfo", commit]);
+
+    let hidden = live_secrets(&dir.0, "").expect("list the secrets");
+    for name in [
+        "nested/.env",
+        "link/.env",
+        "sub/.env",
+        "sub/credentials/key",
+    ] {
+        assert!(hidden.contains(&dir.0.join(name)), "{name}: {hidden:?}");
+    }
+    let tracked = dir.0.join("sub/credentials/tracked");
+    assert!(!hidden.contains(&tracked), "{hidden:?}");
+
+    // The code could open either again, so neither passes for a folder with no secret.
+    for mode in [0o000, 0o444] {
+        let set = |mode| {
+            let mode = fs::Permissions::from_mode(mode);
+            fs::set_permissions(dir.0.join("shut"), mode).expect("chmod");
+        };
+        set(mode);
+        let listed = live_secrets(&dir.0, "");
+        set(0o755);
+        assert!(listed.is_err(), "{mode:o}: {listed:?}");
+    }
+}
+
+#[test]
+fn a_folder_above_a_hidden_file_is_mounted_before_the_locked_ones() {
+    let dir = Dir::new("above");
+    dir.write("a/b/.env");
+    dir.write(".claude/.env");
+    let at = |name: &str| dir.0.join(name);
+    let rules = Rules {
+        closed: Vec::new(),
+        open: Vec::new(),
+        writable: vec![dir.0.clone()],
+        locked: vec![at(".claude")],
+        hidden: vec![at("a/b/.env"), at(".claude/.env")],
+    };
+    let args = bwrap_args(&rules);
+    let place = |flag: &str, path: PathBuf| {
+        let path = path.to_string_lossy().into_owned();
+        args.windows(2)
+            .position(|words| words == [flag, path.as_str()])
+            .unwrap_or_else(|| panic!("no {flag} {path}: {args:?}"))
+    };
+    let locked = place("--ro-bind", at(".claude"));
+    for name in ["a", "a/b", ".claude"] {
+        assert!(place("--bind", at(name)) < locked, "{name}");
+    }
+}
+
+/// `alias` leads to the folder that holds the checkout, as a link in a home folder may.
+#[test]
+fn a_path_entry_through_a_link_is_the_branchs() {
+    let dir = Dir::new("hops");
+    dir.write("real/co/file");
+    dir.write("home/tool");
+    let checkout = dir.0.join("real/co");
+    symlink("real", dir.0.join("alias")).expect("link the parent");
+    symlink("build/bin", checkout.join("dangling")).expect("link");
+    symlink(dir.0.join("home"), checkout.join("out")).expect("link");
+    symlink(dir.0.join("alias/co/dangling"), dir.0.join("linked")).expect("link");
+    let roots = [checkout];
+    for entry in [
+        "alias/co/missing",
+        "alias/co/dangling",
+        "alias/co/out",
+        "linked",
+    ] {
+        assert!(under(&dir.0.join(entry), &roots), "{entry}");
+    }
+    assert!(!under(&dir.0.join("home"), &roots));
+    symlink("loop", dir.0.join("loop")).expect("link to itself");
+    assert!(under(&dir.0.join("loop"), &roots), "a loop");
+}
+
+/// An earlier run in the main checkout left the link, which a worktree's run must not follow.
+#[test]
+fn a_link_left_in_the_main_checkout_reopens_nothing() {
+    let dir = Dir::new("main-link");
+    dir.write("other/tool");
+    dir.write("main/tools/bin/tool");
+    let main = dir.0.join("main");
+    symlink(dir.0.join("other"), main.join("bin")).expect("link");
+    let path = std::env::join_paths([main.join("bin"), main.join("tools/bin")]);
+    let closed = [dir.0.clone()];
+    let open = toolchain(&path.expect("join"), &closed, &[], Some(&main));
+    assert!(open.contains(&main.join("tools/bin")), "{open:?}");
+    assert!(!open.contains(&dir.0.join("other")), "{open:?}");
 }
 
 fn rules_of(checkout: &Path, main: &Path) -> Result<Rules, String> {
@@ -117,7 +241,7 @@ fn a_path_entry_a_branch_writes_reopens_nothing() {
     symlink(dir.0.join("other"), dir.0.join("co/bin")).expect("link");
     let path = std::env::join_paths([dir.0.join("co/bin"), dir.0.join("tools/bin")]);
     let closed = [dir.0.clone()];
-    let open = toolchain(&path.expect("join"), &closed, &[dir.0.join("co")]);
+    let open = toolchain(&path.expect("join"), &closed, &[dir.0.join("co")], None);
     assert!(open.contains(&dir.0.join("tools/bin")), "{open:?}");
     assert!(!open.contains(&dir.0.join("other")), "{open:?}");
 }

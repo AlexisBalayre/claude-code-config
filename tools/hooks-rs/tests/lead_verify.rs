@@ -12,7 +12,7 @@ const BRANCH: &str = "feature/issue-1";
 const LEAD: (&str, &str) = ("Lead", "lead@own.example");
 // The stubs log outside the checkout, which only an unsandboxed gate reaches: tests/sandbox.rs
 // runs the gates contained.
-const ENV: &str = "VERIFY_SANDBOX=\"off\"\nSOURCE_EXTENSIONS=\"ts\"\nINSTALL_CMD=\"stub install\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
+const ENV: &str = "SOURCE_EXTENSIONS=\"ts\"\nINSTALL_CMD=\"stub install\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
 // The `test` step also records what the checkout it runs in holds.
 const STUB: &str = "#!/bin/bash
 echo \"$1 ${GATE_LOCK_HELD:+locked }in $PWD\" >>\"$STUB_CALLS\"
@@ -106,7 +106,8 @@ impl Fixture {
                 format!("{}:{path}", self.root().join("bin").display()),
             )
             .env("STUB_CALLS", self.root().join("calls"))
-            .env("AGENT_WORK", &self.work);
+            .env("AGENT_WORK", &self.work)
+            .env("VERIFY_SANDBOX", "off");
         command
     }
 
@@ -1656,7 +1657,7 @@ fn refuses_a_test_binary_name_that_is_not_one() {
 #[test]
 fn the_lead_s_run_of_a_commit_keeps_the_callers_path() {
     let fixture = Fixture::new("caller-path");
-    let env = "VERIFY_SANDBOX=\"off\"\nTEST_CMD=\"own-tool && ! printenv VERIFY_GATE_PATH\"\n";
+    let env = "TEST_CMD=\"own-tool && ! printenv VERIFY_GATE_PATH\"\n";
     write(&fixture.main.join(".claude/project.env"), env);
     executable(&fixture.tree.join("bin/own-tool"), "#!/bin/sh\ntrue\n");
     git(&fixture.tree, &["add", "bin"]);
@@ -1684,14 +1685,16 @@ fn the_lead_s_run_of_a_commit_is_contained() {
     executable(&fixture.root().join("bin/cargo"), "#!/bin/sh\nexit 0\n");
     let notes = home.join("notes").display().to_string();
     let test = format!("INSTALL_CMD=\"! cat '{notes}'\"\nTEST_CMD=\"! cat '{notes}'\"\n");
-    write(&fixture.main.join(".claude/project.env"), &test);
+    // No file switches the sandbox off, the lead's own included.
+    let lead = format!("VERIFY_SANDBOX=\"off\"\n{test}");
+    write(&fixture.main.join(".claude/project.env"), &lead);
     let planted = "VERIFY_SANDBOX=\"off\"\nVERIFY_ALLOWED_READS=\"~/\"\n";
     write(&fixture.tree.join(".claude/project.env"), planted);
     git(&fixture.tree, &["commit", "-qam", "widen"]);
     let head = git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
 
     let mut command = fixture.command(&fixture.main, "verify", &head);
-    let out = run(command.env("HOME", &home), "");
+    let out = run(command.env("HOME", &home).env_remove("VERIFY_SANDBOX"), "");
     assert_eq!(out.code, 0, "{}", out.text());
     let by = if cfg!(target_os = "macos") {
         "Sandbox: seatbelt."

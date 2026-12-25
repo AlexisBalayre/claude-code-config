@@ -12,7 +12,7 @@ use std::time::Duration;
 const CRATE: &str = env!("CARGO_MANIFEST_DIR");
 // The stubs log outside the checkout, which only an unsandboxed gate reaches: tests/sandbox.rs
 // runs the gates contained.
-const ENV: &str = "VERIFY_SANDBOX=\"off\"\nSOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
+const ENV: &str = "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
 const STUB: &str = "#!/bin/bash
 echo \"$1\" >>\"$STUB_CALLS\"
 [ \"$1\" = lint ] && echo \"$*\" >>\"$STUB_CALLS.lint\"
@@ -71,6 +71,7 @@ impl Repo {
         let path = std::env::var("PATH").unwrap_or_default();
         command
             .current_dir(self.dir())
+            .env("VERIFY_SANDBOX", "off")
             .env(
                 "PATH",
                 format!("{}:{path}", self.0.path().join("bin").display()),
