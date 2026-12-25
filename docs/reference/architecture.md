@@ -69,9 +69,9 @@ How `.claude/`, the plugins and the docs load into a session:
 
 1. The lead runs `worker-launch`, which creates the worktree and starts a sandboxed session on the
    issue.
-2. Sandboxed Bash calls run unasked unless a hook objects. `worker-permission` decides a call Claude
-   Code asks permission for: it allows a short list, refuses some outright, and leaves the rest to a
-   grant, which the lead writes with `grant allow` on the user's word
+2. Sandboxed Bash calls run unasked unless a deny rule or a hook stops them. `worker-permission`
+   decides a call Claude Code asks permission for: it allows a short list, refuses some outright, and
+   leaves the rest to a grant, which the lead writes with `grant allow` on the user's word
    ([how-to](../how-to/run-a-lead-and-workers.md)).
 3. Changes to files the sandbox denies go to the state directory as drafts, which the lead installs.
 4. `verify` runs the gates on the committed tree and records it; the git `pre-push` hook refuses a
