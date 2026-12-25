@@ -1,0 +1,188 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T22:06:56.093Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51854629418",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51854629418",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7763be4a2c1db3f9c0be72eac207a6352b07aadc",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 574,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Delta changes PATH trust and exit behaviour in containment code."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Sandbox trust boundary on a mixed diff."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Delta changes integration tests for the containment code."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Delta changes a docs page and code comments."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "1df41877d5d70e5e67e857cea90ac7540b4b1c24",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "357-364, 458-462",
+      "description": "The closed main checkout refuses reads but still answers `stat`. Tools that search parent folders find a file they then cannot open.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "235-254, 463, 486-491",
+      "description": "The new guard on main-checkout links checks only the `PATH` entry itself, and only that it stays inside the main checkout. Three paths still reopen what an earlier run left there: (a) the `lib`/`libexec`/`include` siblings are pushed unresolved and unchecked; (b) an entry linked to another folder of the main checkout is reopened, including that folder's `.env`; (c) `VERIFY_ALLOWED_READS` paths under the main checkout are resolved through such links by `expand`.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "138-150, 454-457",
+      "description": "`let main = anchor_here().ok().flatten().map(|(main, _)| main);` is `None` in a linked worktree kept outside `.worktrees/`. The main checkout is then missing from `written`, and its `PATH` entries stay trusted for `verify`'s own unsandboxed `git` and `bwrap`. Worktrees kept elsewhere are also missing from both this list and the `branches` list in `rules`.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "457",
+      "description": "Test adequacy: no test fails if `rules` passes no main checkout to `toolchain`. The mutant `toolchain(&gate_path(), &closed, &branches, None)` passes. `a_link_left_in_the_main_checkout_reopens_nothing` calls `toolchain` directly. I checked the other `rules` tests in `sandbox_test.rs` and the `PATH` tests in `tests/sandbox.rs` (`a_sibling_worktrees_path_folder_stays_closed`, `a_path_entry_reopens_its_folder_and_never_the_home_folder`, `takes_no_command_of_its_own_from_the_checkout`). None puts a link from the main checkout into a closed folder on a worktree's `PATH`.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "325-327",
+      "description": "Test adequacy: the new walk's skip of `node_modules` and `target` is not pinned. The mutant `![\"site-packages\"].iter().any(|skipped| name == *skipped)` passes. `secrets_are_hidden_and_library_files_are_not` lists only a `site-packages` file and a `DEPS_DIRS` file as shown. `a_secret_stays_hidden_on_the_next_run` never gets a file into `node_modules/`, because the move fails. A search of the integration tests found no secret-named file under either folder that must stay readable. It is tagged `important` because the line is a filter. The behaviour itself predates the delta.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "174-178",
+      "description": "A `.git` file the branch planted in a subfolder can name `/` as a checkout. That empties `PATH`, and an empty `PATH` makes `verify` run `./git` from the current directory, outside any sandbox.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "106-112",
+      "description": "A `verify` ended by a signal (Ctrl-C, or a caller's timeout) never reaches `leave`. A step that deleted a linked secret and then hangs gives no warning, and the next run lets the branch read the secret.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/sandbox.rs",
+      "line": "624-637",
+      "description": "Test adequacy: the `moved-red` case never runs its lint, so it does not exercise the `check_moved` added to `verify::leave` (src/verify.rs:109), and by trace it fails on Linux. `gates` runs `LINT_CMD` only when `sources` is non-empty (verify.rs:171). The fixture sets no `SOURCE_EXTENSIONS` and commits no source file, and `isolated` clears the environment. So `.env` is never removed, there are no locked steps, and `verify` ends green where the test asserts code 1.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "134-147, 141, 171",
+      "description": "Test adequacy: no test has a relative `gitdir`. The suite still passes with `tree.join(text.strip_prefix(\"gitdir: \")?.trim_end())` replaced by `PathBuf::from(..)`, or `entry.path().join(read(..)?.trim_end())` replaced by `PathBuf::from(read(..)?.trim_end())`. Both `git worktree add` calls in tests/sandbox.rs that matter here write absolute pointers. Checked `takes_no_command_of_its_own_from_the_checkout` and the other worktree fixtures in that file.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "34",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "planted-nested-git-config",
+      "description": "A branch's gate can leave a `sub/.git` whose config sets `core.fsmonitor`; a later `verify` run from `sub` pins git to it and `git status` runs that script before the sandbox exists (traced, not run; may fit #607).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "23",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "moved-check-timing-doc",
+      "description": "\"It looks before a step\" reads as before each gate, but the locked gates share one `wrap`, so a later gate still runs after an earlier one moved a hidden file; say it looks before and after the locked gates as a whole.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.5413201999999995,
+  "duration_ms": 125034,
+  "num_turns": 18,
+  "tokens": {
+    "input": 10,
+    "output": 12065,
+    "cache_read": 349465,
+    "cache_creation": 88497,
+    "total": 450037
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 32,
+      "output": 26082,
+      "cache_read": 795267,
+      "cache_creation": 262496,
+      "cost_usd": 1.1293962
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 26,
+      "output": 16285,
+      "cache_read": 482375,
+      "cache_creation": 197929,
+      "cost_usd": 1.4119240000000002
+    }
+  ],
+  "permission_denials": []
+}
