@@ -1040,16 +1040,86 @@ fn a_link_into_another_repository_is_named_and_git_is_not_asked() {
     refused(dir, "AGENTS.md", why);
 }
 
+/// A nested repository at `shared`, added to the one at `dir` as a submodule is: its `.git` is a
+/// file, and the gitlink in the index is what makes `git check-ignore` refuse its paths.
+fn submodule(dir: &Path) {
+    let apart = ["--separate-git-dir", ".git/shared-repo", "shared"];
+    git(dir, &[&["init", "-q"][..], &apart].concat());
+    write(dir, "shared/notes.md", "# Shared\n");
+    git(&dir.join("shared"), &["add", "notes.md"]);
+    git(&dir.join("shared"), &["commit", "-q", "-m", "start"]);
+    git(dir, &["add", "shared"]);
+}
+
+#[test]
+fn a_claude_md_linked_into_a_submodule_is_named_and_git_is_not_asked() {
+    let tmp = repository("init-claude-submodule");
+    let dir = tmp.path();
+    submodule(dir);
+    symlink("shared/notes.md", dir.join("CLAUDE.md")).expect("link CLAUDE.md");
+    refused(dir, "CLAUDE.md", "leads into another repository");
+}
+
+#[test]
+fn a_link_inside_another_repository_is_named() {
+    let tmp = repository("init-link-nested");
+    let dir = tmp.path();
+    write(dir, "real.md", "# Mine\n");
+    write(dir, "docs/conventions/testing.md", "# Mine\n");
+    git(&dir.join("docs/conventions"), &["init", "-q"]);
+    let doc = "docs/conventions/core.md";
+    symlink("../../real.md", dir.join(doc)).expect("link the doc");
+    let out = init_with(dir, "--check");
+    let named = format!("init: {doc} leads into another repository");
+    assert!(out.stderr.contains(&named), "{}", out.stderr);
+}
+
 #[test]
 fn a_claude_md_linked_to_a_linked_agents_md_is_kept() {
-    let tmp = repository("init-chain");
+    for to in ["AGENTS.md", "./AGENTS.md"] {
+        let tmp = repository("init-chain");
+        let dir = tmp.path();
+        write(dir, "shared/AGENTS.md", "# Shared\n");
+        symlink("shared/AGENTS.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
+        symlink(to, dir.join("CLAUDE.md")).expect("link CLAUDE.md");
+        let out = init(dir);
+        assert_eq!(out.code, 0, "{to}: {}", out.stderr);
+        assert!(out.stderr.contains("kept CLAUDE.md"), "{}", out.stderr);
+    }
+}
+
+#[test]
+fn check_names_a_claude_md_linked_to_an_agents_md_that_will_not_work() {
+    // Each case: what CLAUDE.md links to, what AGENTS.md links to, and why CLAUDE.md fails.
+    // For a `/` after a file, macOS and Linux differ on the reason.
+    for (to, agents, why) in [
+        ("AGENTS.md", Some("hop.md"), NOT_STRAIGHT),
+        ("AGENTS.md", None, "is a link to nothing"),
+        ("AGENTS.md/", Some("real.md"), "is "),
+    ] {
+        let tmp = repository("init-bad-chain");
+        let dir = tmp.path();
+        write(dir, "real.md", "# Mine\n");
+        symlink("real.md", dir.join("hop.md")).expect("link the hop");
+        if let Some(agents) = agents {
+            symlink(agents, dir.join("AGENTS.md")).expect("link AGENTS.md");
+        }
+        symlink(to, dir.join("CLAUDE.md")).expect("link CLAUDE.md");
+        let out = init_with(dir, "--check");
+        let named = format!("init: CLAUDE.md {why}");
+        assert!(out.stderr.contains(&named), "{named}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn a_link_that_starts_with_a_dot_is_kept() {
+    let tmp = repository("init-dot-link");
     let dir = tmp.path();
     write(dir, "shared/AGENTS.md", "# Shared\n");
-    symlink("shared/AGENTS.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
-    symlink("./AGENTS.md", dir.join("CLAUDE.md")).expect("link CLAUDE.md");
+    symlink("./shared/AGENTS.md", dir.join("AGENTS.md")).expect("link AGENTS.md");
     let out = init(dir);
     assert_eq!(out.code, 0, "{}", out.stderr);
-    assert!(out.stderr.contains("kept CLAUDE.md"), "{}", out.stderr);
+    assert!(out.stderr.contains("kept AGENTS.md"), "{}", out.stderr);
 }
 
 #[test]

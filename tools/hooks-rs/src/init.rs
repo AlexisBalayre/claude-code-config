@@ -27,8 +27,8 @@ const FILES: [(&str, &str); 4] = [
 const PROFILE: &str = FILES[0].0;
 const AREAS: [&str; 2] = ["core", "testing"];
 
-/// Why what is at `path` will not serve as the file it names; None for a file, a relative link
-/// to one inside the repository, or nothing at all.
+/// Why what is at `path` will not serve as the file it names; None for a file, a link a clone
+/// is sure to follow (see `unreached`; never at `PROFILE`), or nothing at all.
 fn unfit(path: &str) -> Option<String> {
     let found = match std::fs::symlink_metadata(path) {
         Ok(found) => found,
@@ -49,7 +49,8 @@ fn unfit(path: &str) -> Option<String> {
             (Ok(at), Ok(root)) if !at.starts_with(&root) => {
                 "leads out of the repository, so a clone lacks it"
             }
-            (Ok(at), Ok(root)) if at.is_file() => match std::fs::read_link(path) {
+            // Asked of `path`: macOS resolves `file/`, which opens nothing, to the file.
+            (Ok(at), Ok(root)) if Path::new(path).is_file() => match std::fs::read_link(path) {
                 Ok(to) => unreached(Path::new(path), &to, &at, &root)?,
                 Err(_) => return None,
             },
@@ -112,10 +113,11 @@ fn joined(folder: &Path, to: &Path) -> Option<PathBuf> {
 /// leads to AGENTS.md.
 fn unfit_import() -> Option<String> {
     // The one chain that is kept: a link to AGENTS.md, itself a link that serves.
+    // Compared as text: `Path` equality would take `AGENTS.md/`, which opens nothing.
     let chained = std::fs::read_link("CLAUDE.md").is_ok_and(|to| {
         ["AGENTS.md", "./AGENTS.md"]
             .iter()
-            .any(|name| to == Path::new(name))
+            .any(|name| to.as_os_str() == *name)
     });
     if chained && Path::new("AGENTS.md").is_file() && unfit("AGENTS.md").is_none() {
         return None;
@@ -409,17 +411,17 @@ fn committed() -> Vec<String> {
     if unfit_import().is_none() {
         paths.push("CLAUDE.md".to_owned());
     }
+    // A link reaches a clone without its file when git ignores the file. A link kept so far
+    // points straight at it.
+    let targets: Vec<String> = paths
+        .iter()
+        .filter_map(|path| {
+            let to = std::fs::read_link(path).ok()?;
+            Some(joined(Path::new(path).parent()?, &to)?.to_str()?.to_owned())
+        })
+        .collect();
+    paths.extend(targets);
     paths.push(settings::PATH.to_owned());
-    // A link reaches a clone without its file when git ignores the file.
-    if let Ok(root) = Path::new(".").canonicalize() {
-        let targets: Vec<String> = paths
-            .iter()
-            .filter(|path| Path::new(path).is_symlink())
-            .filter_map(|path| Path::new(path).canonicalize().ok())
-            .filter_map(|at| Some(at.strip_prefix(&root).ok()?.to_str()?.to_owned()))
-            .collect();
-        paths.extend(targets);
-    }
     let rules = AREAS.map(rule_of).into_iter();
     paths.extend(rules.filter(|rule| Path::new(rule).is_symlink()));
     paths
