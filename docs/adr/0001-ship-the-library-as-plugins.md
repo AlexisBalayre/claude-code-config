@@ -1,6 +1,6 @@
 # 0001. Ship the library as plugins from this repository
 
-- Status: accepted, superseded in part by [0003](0003-install-matt-pococks-plugin-at-a-tag.md), [0004](0004-a-project-is-a-layer-and-releases-are-tagged.md) and [0006](0006-ship-the-obsidian-vault-skill-in-engineering.md)
+- Status: accepted, superseded in part by [0003](0003-install-matt-pococks-plugin-at-a-tag.md), [0004](0004-a-project-is-a-layer-and-releases-are-tagged.md), [0006](0006-ship-the-obsidian-vault-skill-in-engineering.md) and [0007](0007-set-a-project-up-from-the-installed-plugins.md)
 - Date: 2026-12-04
 
 ## Context

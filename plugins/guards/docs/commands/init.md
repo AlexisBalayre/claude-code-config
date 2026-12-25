@@ -22,7 +22,7 @@ It fails when git ignores one of them, since it would reach no commit.
 Never redirect onto the file itself (`init > .claude/settings.json`): the shell empties it before `init` reads it. Redirect to another file, then move that one only if it is not empty: empty means nothing is missing, or `init` failed.
 
 - The `permissions.deny` rules are always asked for.
-- `--sandbox` also asks for the `sandbox` block. It denies writes to `.git`, so a session in the main checkout can no longer commit, add a worktree or run `verify`: leave it out where a [lead and its workers](lead.md) run there.
+- `--sandbox` also asks for the `sandbox` block. It denies writes to `.git`, so a session in the main checkout can no longer commit, add a worktree or run `verify`: leave it out where a [lead and its workers](lead.md) run there. Without it, the `Edit(/.git)` deny rules still feed the sandbox's write denies, so where the sandbox is on for another reason a sandboxed commit can fail.
 - A value that differs from the one asked for stays, and is named on stderr.
 - A file that is not a JSON object, a list or object of another type, or a repeated key exits 1.
 

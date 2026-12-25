@@ -1,6 +1,6 @@
 # Project
 
-<!-- TODO(adapt): replace the heading with the project name and write 1-2 sentences on what it is, its stack, and its shape (single package, monorepo, services). Run /core:adapt-to-project to fill every TODO(adapt) in this repo. -->
+<!-- TODO(adapt): replace the heading with the project name and write 1-2 sentences on what it is, its stack, and its shape (single package, monorepo, services). /guards:setup-project fills every TODO(adapt). -->
 
 Instructions for AI coding agents, whatever the tool. Tool-specific layers build on this file: Claude Code adds `CLAUDE.md` and `.claude/`, Cursor adds `.cursor/`.
 
