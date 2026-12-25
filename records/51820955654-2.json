@@ -1,0 +1,221 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T17:30:15.918Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51820955654",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51820955654",
+  "actor": "AlexisBalayre",
+  "commit_sha": "d1928921cb1bbd1fd87f75c4f94e905ae9e37a0c",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 585,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New status-writing logic on pull_request_target with jq and shell parsing."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Floor for a mixed diff; a write token is now held on fork PR events."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix whose workflow script has an integration test."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Workflow comments and three docs changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code and tests added, well under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #581 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Two importants on a workflow that guards the merge status."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/claude-review-base-change.yml",
+      "line": "44",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-env-wiring",
+      "description": "Test adequacy: no test fails if `ACTION: ${{ github.event.action }}` (added at line 44) is deleted. The suite passes the mutant where the step's `env:` has no `ACTION`, because the harness supplies `ACTION` itself. In CI the script would then treat every base change as a fork push.",
+      "body": "**No test covers the `ACTION` env line.** The script branches on `[ \"$ACTION\" != edited ]`, and this `env:` entry is the only thing that feeds it. The test harness runs only the `run:` block and sets `ACTION` itself, and the workflow-text assertions read `on:`, `permissions:` and `if:`, not `env:`. So the suite still passes with the line deleted.\n\nWith `ACTION` unset, a change of base takes the push branch. A head holding `success` is still marked `pending`, but with the description \"head pushed from a fork\". A head with no status, or any other state, is left unmarked.\n\nAn assertion like this inside the `describe` closes the gap:\n\n```ts\nit(\"hands the event's action to the script\", () => {\n  expect(workflow).toMatch(/^ {10}ACTION: \\$\\{\\{ github\\.event\\.action \\}\\}$/m);\n});\n```\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/d1928921cb1bbd1fd87f75c4f94e905ae9e37a0c/.github/workflows/claude-review-base-change.yml#L42-L50>",
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/claude-review-base-change.yml",
+      "line": "71-76",
+      "area": "requirements",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "foreign-status-keeps-stale-success",
+      "description": "Ticket #581 item, claimed via `Closes #581`: \"After a change of base on a fork PR, `claude-review` on the head is not `success` until a review of the new diff passes, and a test shows it for the script's side.\" It is not met when the fork head's latest `claude-review` status names another PR. The script then exits without writing, so a `success` stays on the retargeted head with no review of the new diff. The test `leaves a fork head whose latest status is another PR's` asserts this. The PR body and the how-to state the exception, but the ticket item allows none; only its conflicted-PR item allows \"stated as not covered\".",
+      "body": "**A claimed item is only partly met.** #581 says: \"After a change of base on a fork PR, `claude-review` on the head is not `success` until a review of the new diff passes, and a test shows it for the script's side.\"\n\nWhen the fork head's latest `claude-review` status names another PR, the marker exits without writing. If that status is a `success`, it stays on the retargeted head although no review of the new diff has passed. This also applies when this PR's own old-base `success` sits under a newer one from another PR on the same commit.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/d1928921cb1bbd1fd87f75c4f94e905ae9e37a0c/.github/workflows/claude-review-base-change.yml#L71-L76>\n\nThe PR body and the how-to state this exception, and the guard is deliberate: removing it would let a fork turn another PR's `success` into `pending`. The ticket item allows no exception, though. Either find a design that meets both, or have the owner accept the exception, by amending the item on #581 or with a `review-overrule:` or `review-cut:` comment.",
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/claude-review-base-change.yml",
+      "line": "60-65, 77-78",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "status-page-limit",
+      "description": "The marker reads only the newest 100 statuses of all contexts; if more than 100 other statuses are newer than a `claude-review` success, a fork push or reopen back to that head leaves the success in place. The combined status endpoint, which `headReview` in the preflight reads, lists each context once.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/claude-review-base-change.yml",
+      "line": "77-79",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "reopen-description",
+      "description": "A fork PR closed and reopened with no push gets the description \"head pushed from a fork; comment @claude review full\", which names an event that did not happen; wording that covers both push and reopen would fix it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/base-change-workflow.test.ts",
+      "line": "82-84",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "missing-latest-status-case",
+      "description": "No test has this PR's status as the latest over an older one from another PR on a fork head, so a guard that skips on any foreign status would pass; add `expectPending(posts([status(\"u?pr=1\"), status(\"u?pr=2\")], \"synchronize\", \"fork/r\"), PUSHED)`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/pr-state-labels.yml",
+      "line": "277",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-sweep-comment",
+      "description": "The comment on the sweep branch lists a push to main, the schedule and a review requested by comment, but a non-skipped base-change marker run now lands there too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/pr-state-labels.yml",
+      "line": "28-31",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicated-rationale-comment",
+      "description": "The new header sentences repeat why the marker uses `pull_request_target`, which its own header and the security model already say; only the fact that its runs end in a sweep belongs here.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/base-change-workflow.test.ts",
+      "line": "103-104",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test-rows",
+      "description": "The `another PR's success` and `a success this PR posted since the push` rows exercise the same early exits as existing tests and can be deleted (-2 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/base-change-workflow.test.ts",
+      "line": "114",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-assertion",
+      "description": "`expect(workflow).not.toContain(\"checkout@\")` adds nothing, since a `checkout@` reference needs a `uses:` key that the line above already rejects (-1 line).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.7000600999999995,
+  "duration_ms": 238807,
+  "num_turns": 18,
+  "tokens": {
+    "input": 12,
+    "output": 15716,
+    "cache_read": 320991,
+    "cache_creation": 60816,
+    "total": 397535
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 64,
+      "output": 43016,
+      "cache_read": 818208,
+      "cache_creation": 239397,
+      "cost_usd": 1.2018252999999999
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 30,
+      "output": 23819,
+      "cache_read": 353799,
+      "cache_creation": 190195,
+      "cost_usd": 1.4982348
+    }
+  ],
+  "permission_denials": []
+}
