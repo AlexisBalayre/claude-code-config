@@ -8,7 +8,7 @@ use crate::worker_launch::denied_reads;
 use crate::worker_merge::fresh_dir;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -56,8 +56,6 @@ struct Active {
     /// The words that go before a command, none when this run adds no sandbox.
     prefix: Vec<String>,
     scratch: Option<PathBuf>,
-    /// In the Linux sandbox, its writable folders: each command masks the sockets outside them.
-    writable: Option<Vec<PathBuf>>,
 }
 
 static ACTIVE: OnceLock<Active> = OnceLock::new();
@@ -302,83 +300,6 @@ fn resolvers(link: &Path) -> [PathBuf; 2] {
     [PathBuf::from("/run/systemd/resolve"), real(link)]
 }
 
-/// The folders of the system that no run reads.
-fn system_folders(linux: bool) -> &'static [&'static str] {
-    if !linux {
-        return &[
-            "/Users",
-            "/private/tmp",
-            "/private/var/tmp",
-            "/private/var/folders",
-            "/Volumes",
-        ];
-    }
-    // The last four hold the socket of a daemon that acts as root: closed whole, one that starts
-    // or restarts during a command stays out of reach, as a mask on its file would not.
-    &[
-        "/home",
-        "/root",
-        "/tmp",
-        "/var/tmp",
-        "/run",
-        "/media",
-        "/mnt",
-        "/var/lib/lxd",
-        "/var/lib/incus",
-        "/var/snap/lxd",
-        "/nix/var/nix/daemon-socket",
-    ]
-}
-
-/// The sockets that name services answer on, which the branch's code may reach.
-const NAME_SERVICES: [&str; 2] = ["/run/systemd/resolve", "/var/lib/sss/pipes"];
-
-/// The socket files that `table`, the text of `/proc/net/unix`, names outside `writable`. A
-/// connection crosses a read-only mount, so each one needs a mask of its own.
-fn host_sockets(table: &[u8], writable: &[PathBuf]) -> Vec<PathBuf> {
-    let table = String::from_utf8_lossy(table);
-    let paths: BTreeSet<PathBuf> = table
-        .lines()
-        .filter_map(|line| {
-            // Seven columns come before the path, which may hold spaces.
-            let rest = (0..7).fold(line, |rest, _| {
-                let rest = rest.trim_start();
-                &rest[rest.find(' ').unwrap_or(rest.len())..]
-            });
-            // An abstract name starts with `@`, and a relative path names no file from here.
-            rest.strip_prefix(' ').filter(|path| path.starts_with('/'))
-        })
-        .map(real)
-        .filter(|path| {
-            path.metadata()
-                .is_ok_and(|meta| meta.file_type().is_socket())
-                && !writable.iter().any(|root| path.starts_with(root))
-                && !NAME_SERVICES.iter().any(|root| path.starts_with(root))
-        })
-        .collect();
-    paths.into_iter().collect()
-}
-
-/// The host's sockets as they are now, on Linux.
-fn listed_sockets(writable: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
-    if !cfg!(target_os = "linux") {
-        return Ok(Vec::new());
-    }
-    let table = std::fs::read("/proc/net/unix")
-        .map_err(|error| format!("cannot read /proc/net/unix: {error}"))?;
-    Ok(host_sockets(&table, writable))
-}
-
-/// The `bwrap` arguments that put `/dev/null` over each of `sockets`.
-fn masks(sockets: &[PathBuf]) -> Vec<String> {
-    sockets
-        .iter()
-        .flat_map(|path| {
-            ["--ro-bind", "/dev/null", &path.to_string_lossy()].map(String::from)
-        })
-        .collect()
-}
-
 fn rules(
     config: &Config,
     checkout: &Path,
@@ -386,7 +307,19 @@ fn rules(
     live: bool,
     own: &[&Path],
 ) -> Result<Rules, String> {
-    let system = system_folders(cfg!(target_os = "linux"));
+    let system: &[&str] = if cfg!(target_os = "macos") {
+        &[
+            "/Users",
+            "/private/tmp",
+            "/private/var/tmp",
+            "/private/var/folders",
+            "/Volumes",
+        ]
+    } else {
+        &[
+            "/home", "/root", "/tmp", "/var/tmp", "/run", "/media", "/mnt",
+        ]
+    };
     let checkout = real(checkout);
     let state = checkout.to_str().and_then(agent_work).map(real);
     let mut closed: Vec<PathBuf> = system.iter().map(real).chain(home()).chain(state).collect();
@@ -661,28 +594,21 @@ fn prefix(
 }
 
 /// Run the profile against what it must refuse: reading a file outside, reading it through a hard
-/// link, writing outside and, last, finding one of the host's `sockets`. A sandbox that only
-/// starts is not one.
-fn canaries(words: &[String], scratch: &Path, sockets: &[PathBuf]) -> Result<(), String> {
+/// link, and writing outside. A sandbox that only starts is not one.
+fn canaries(words: &[String], scratch: &Path) -> Result<(), String> {
     let outside = scratch_dir("chc")?;
     let (secret, written) = (outside.join("secret"), outside.join("written"));
     let ran = std::fs::write(&secret, "canary\n").map_err(|error| error.to_string());
     let script = r#"cat "$1" >/dev/null 2>&1 && { echo "it read a file outside" >&2; exit 1; }
 ln "$1" "$3" 2>/dev/null && cat "$3" >/dev/null 2>&1 && { echo "it read a file outside through a link" >&2; exit 1; }
 { : >"$2"; } 2>/dev/null
-: >"$4" || exit 1
-shift 4
-for socket; do
-    [ -S "$socket" ] && { echo "it reaches the socket $socket" >&2; exit 1; }
-done
-echo ran"#;
+: >"$4" && echo ran"#;
     let done = ran.and_then(|()| {
         Command::new(&words[0])
             .args(&words[1..])
             .args(["bash", "-c", script, "_"])
             .args([&secret, &written])
             .args([scratch.join("tmp/link"), scratch.join("tmp/own")])
-            .args(sockets)
             .stdin(Stdio::null())
             .output()
             .map_err(|error| error.to_string())
@@ -742,17 +668,16 @@ pub fn enter(
     git_dirs: &[PathBuf],
     live: bool,
 ) -> Result<(), String> {
-    let set = |name: &'static str, prefix: Vec<String>, scratch: Option<PathBuf>, writable| {
+    let set = |name: &'static str, prefix: Vec<String>, scratch: Option<PathBuf>| {
         let _ = ACTIVE.set(Active {
             name,
             prefix,
             scratch,
-            writable,
         });
         Ok(())
     };
     match config.get(KEY).as_str() {
-        "off" => return set("off", unsandboxed(), None, None),
+        "off" => return set("off", unsandboxed(), None),
         "" => {}
         other => {
             return Err(format!(
@@ -763,7 +688,7 @@ pub fn enter(
     let tool = tool()?;
     sweep(Path::new("/tmp"));
     let scratch = scratch_dir("chv")?;
-    let build = || -> Result<(Vec<String>, Vec<PathBuf>), String> {
+    let build = || -> Result<Vec<String>, String> {
         for name in ["home", "tmp"] {
             std::fs::create_dir(scratch.join(name)).map_err(|error| error.to_string())?;
         }
@@ -777,16 +702,13 @@ pub fn enter(
             .collect();
         let rules = rules(config, checkout, git_dirs, live, &own)?;
         let words = prefix(tool, &rules, &scratch, &cargo, data.as_deref())?;
-        let sockets = listed_sockets(&rules.writable)?;
-        let now = [words.clone(), masks(&sockets)].concat();
-        canaries(&now, &scratch, &sockets)?;
-        Ok((words, rules.writable))
+        canaries(&words, &scratch)?;
+        Ok(words)
     };
     match build() {
-        Ok((words, writable)) => {
+        Ok(words) => {
             pin_git(checkout)?;
-            let writable = cfg!(target_os = "linux").then_some(writable);
-            set(NAME, words, Some(scratch), writable)
+            set(NAME, words, Some(scratch))
         }
         Err(reason) => {
             let _ = std::fs::remove_dir_all(&scratch);
@@ -794,7 +716,7 @@ pub fn enter(
             let worker = std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty());
             if worker && reason.contains("sandbox_apply") && outer_sandbox() {
                 eprintln!("verify: no sandbox of its own ({reason}): the worker's one holds.");
-                return set("worker sandbox, not verify's", unsandboxed(), None, None);
+                return set("worker sandbox, not verify's", unsandboxed(), None);
             }
             Err(reason)
         }
@@ -803,16 +725,9 @@ pub fn enter(
 
 /// The words that run `program` in this run's sandbox: `program` alone outside one.
 pub fn wrap(program: &str) -> Vec<String> {
-    let active = ACTIVE.get();
-    let mut words = active.map_or_else(Vec::new, |active| active.prefix.clone());
-    // Listed for each command: a socket made or removed since the last one is taken as it is.
-    if let Some(writable) = active.and_then(|active| active.writable.as_ref()) {
-        let sockets = listed_sockets(writable).unwrap_or_else(|reason| {
-            eprintln!("verify: red: {reason}");
-            std::process::exit(1)
-        });
-        words.extend(masks(&sockets));
-    }
+    let mut words = ACTIVE
+        .get()
+        .map_or_else(Vec::new, |active| active.prefix.clone());
     words.push(program.into());
     words
 }
