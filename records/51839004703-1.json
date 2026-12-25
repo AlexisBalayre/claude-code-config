@@ -1,0 +1,347 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T19:56:04.000Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51839004703",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51839004703",
+  "actor": "AlexisBalayre",
+  "commit_sha": "913ea3eeb16a6a7c9805a25032f3dc3fd7027ddf",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 602,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "20 files: depth-lens instance over id parsing, lifecycle and callers."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "20 files: whole-change instance, mixed-diff floor."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Worker permission and secrets guards changed."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New config-driven pattern and worker-name input handling."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Rust source with tests changed."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Command docs and config comments changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #557 is linked with Part of."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Two importants, each settled by tracing name parsing."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "81-92",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-ticket-key-guard",
+      "description": "Test adequacy: no test fails if the key check in `leading_issue` is dropped. The mutant `(is_number(number)).then(...)` in place of `(key && is_number(number)).then(...)` makes `issue_of` accept `w5-a.b-12` and `w5-a:b-12`, although the name is also a tmux target.",
+      "body": "Test adequacy: [`leading_issue`](https://github.com/AlexisBalayre/claude-code-config/blob/913ea3eeb16a6a7c9805a25032f3dc3fd7027ddf/tools/hooks-rs/src/worker_permission.rs#L81-L92) decides which lettered ids make a valid worker name.\n\nTwo mutants pass the suite:\n\n1. `(is_number(number)).then(..)` with `key &&` removed. `issue_of` then accepts `w5-a.b-12`, `w5-a:b-12` and `w5-01-12`. `.` and `:` are tmux target separators.\n2. `|| c == b'_'` removed. The documented keys with `_` are then refused.\n\nThe existing bad-name lists put their dots and colons in the handle, never in the ticket key, and no test uses a key with `_`.\n\nAdd to the name list in `tests/worker_permission.rs`:\n\n```rust\n\"w5-a.b-12\", \"w5-a:b-12\", \"w5-a b-12\", \"w5-01-12\", \"w5-ENG-012\",\n```\n\nand next to it:\n\n```rust\n#[test]\nfn a_name_with_a_lettered_id_of_digits_and_underscores_is_a_worker_name() {\n    let lead = Lead::new(\"wp-lettered-name\");\n    let verdict = lead.ask_as(\"w5-A_b2-12\", lead.tmp.path(), \"Read\", json!({\"file_path\": \"/x\"}));\n    assert!(!verdict.message.contains(\"AGENT_WORKER\"), \"{}\", verdict.message);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "81-93",
+      "area": "requirements",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "unmet-done-item",
+      "description": "Claimed item not met: \"`worker-launch` accepts a worker for a ticket whose id matches that pattern.\" `issue_of`/`leading_issue` accept only a number or `<key>-<number>`, and `worker-launch` refuses any other name (worker_launch.rs:866-868) before `TRACKER_ID_PATTERN` is consulted. A matching id of another shape, such as `86c1abc` under `[a-z0-9]{7}` or `AB-CD-12`, is refused. `ready-check` accepts the same id, and the ticket's Goal is that a project can use any issue tracker.",
+      "body": "**Claimed item not met:** \"`worker-launch` accepts a worker for a ticket whose id matches that pattern.\"\n\n`leading_issue` fixes the id's shape to a number or `<key>-<number>`, and `worker-launch` refuses any other name before `TRACKER_ID_PATTERN` is read. With a pattern such as `[a-z0-9]{7}`, the matching ticket `86c1abc` (worker `w5-86c1abc`) is refused with \"the worker name must be <handle>-<N>\". `ready-check` accepts that id, and the ticket's Goal is that \"A project can use any issue tracker\". (`AB-CD-12` is refused as `w5-AB-CD-12` too, though `WORKER_TRACKER_ID_PREFIX=AB-CD-` with `w5-12` works around that one.)\n\nEither accept any id the recorded pattern matches (taking care with tmux target and branch names), or keep the narrower shape and say so: on the Done line or in the ticket, in the comments of both `project.env` files, and in the `bad_name` message (for example \"an issue number, or a tracker id such as ENG-12\").\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/913ea3eeb16a6a7c9805a25032f3dc3fd7027ddf/tools/hooks-rs/src/worker_permission.rs#L81-L93",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "65-72",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "lettered-name-without-tracker",
+      "description": "With nothing recorded, the hooks now treat `w5-ENG-12` as a worker where the permission hook denied it, against the ticket's \"behavior is unchanged\"; the PR's Done line declares this, and `worker-launch` still refuses to start such a worker.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/worker-permission.md",
+      "line": "5, 26",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-prose-lettered-ids",
+      "description": "Line 5 still names a worker `<handle>-<issue number>`, and line 26 says an empty prefix means the ticket key holds the bare number, but for `w5-ENG-12` it must hold `ENG-12`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/worker-tmux.md",
+      "line": "5",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-prose-lettered-ids",
+      "description": "The worker name is still described as `<handle>-<issue number>`, although lettered ids such as `w5-ENG-12` are now accepted.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "1120",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-deny-message",
+      "description": "The `worker name` deny message still says `<handle>-<issue number>`, although a tracker id such as `ENG-12` is now a valid form.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "100",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "prefix-exception-undocumented",
+      "description": "The comment says `worker-launch` takes `<handle>-<id>`, but with `WORKER_TRACKER_ID_PREFIX` set it refuses that and takes only `<handle>-<number>`, as `worker-launch.md` states.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/ready-check.md",
+      "line": "21",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "main-checkout-unstated",
+      "description": "The doc says `.claude/project.env` sets `TRACKER_ID_PATTERN` without saying it is the main checkout's copy; a key set only in a worktree's copy is ignored.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/board.rs",
+      "line": "142",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-handoff-key-chars",
+      "description": "Test adequacy: `takes_the_handoff_of_a_worker_named_for_a_lettered_id` uses only `ENG`, so the handoff regex still passes if narrowed to letters, and the handoff of a `w5-A_b2-12` worker would be ignored; add a second fixture with such a name.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "918",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-refusal-before-worktree",
+      "description": "Test adequacy: `a_ticket_id_the_record_does_not_allow_refuses_before_any_tmux_call` does not assert that no worktree was made, so moving `check_ticket` below worktree creation would still pass; assert that `.worktrees` does not exist.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1475",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-tracker-mcp-prompt",
+      "description": "Test adequacy: only the empty arm of the tracker-tool `match` is asserted; add \"read it with the tracker's MCP tools\" to the `filled` list of `a_set_tracker_tool_names_its_ticket_in_place_of_the_github_issue`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "99",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-env-pattern-ignored",
+      "description": "Test adequacy: changing `config.own(\"TRACKER_ID_PATTERN\")` to `config.get(..)` in `tracked` passes the suite; add a permission test that sets the pattern only in the environment and still expects `allow` for the comment.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "117",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-trailing-space",
+      "description": "Test adequacy: dropping `.trim_end()` from the tracker-id arm passes the suite; add `\"Closes ENG-12  \"` to the passing list in `takes_a_closing_line_with_an_id_of_the_recorded_pattern`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "4736-4739",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-lettered-worktree-creation",
+      "description": "The end-to-end lettered-id launch test pre-creates `issue-ENG-12`, so no test creates the worktree and branch for a lettered id on a first launch.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_permission_tracker.rs",
+      "line": "311-325",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test-helper",
+      "description": "The new test rebuilds `Tracker::ask_as` and `Tracker::assert_grant_route` by hand only to add `CLAUDE_PROJECT_DIR`; adding that env line to `ask_as` lets the test use both helpers (about -15 +5).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "81-93",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "hand-rolled-parser",
+      "description": "`leading_issue` hand-parses a fixed shape that the file's `pattern()` helper can match with `^((?:[A-Za-z][A-Za-z0-9_]*-)?[1-9][0-9]*)(?:-|$)` (about -11 +4).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ready_check.rs",
+      "line": "104-123",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-closing-words",
+      "description": "The closing words and their strip loop are written twice, once for `#N` and once for pattern ids; collect the named tickets once and test them both ways (about -6).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "98-101",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-pattern-read",
+      "description": "`tracked` repeats `Config::id_pattern`'s read and emptiness test; `!matches!(config.id_pattern(), Ok(None))` keeps that rule in one place, and a pattern that does not compile still counts as tracked.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "277",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unreachable-fallback",
+      "description": "`ticket_id(config, issue).unwrap_or_else(..)` has an unreachable fallback because a pattern is set on this path; `format!(\"{}{issue}\", prefix.trim())` does the same.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.0387701000000025,
+  "duration_ms": 289115,
+  "num_turns": 25,
+  "tokens": {
+    "input": 22,
+    "output": 25371,
+    "cache_read": 693180,
+    "cache_creation": 70560,
+    "total": 789133
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 96,
+      "output": 66942,
+      "cache_read": 2239785,
+      "cache_creation": 413378,
+      "cost_usd": 2.0328755000000003
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 68,
+      "output": 38800,
+      "cache_read": 1203988,
+      "cache_creation": 597765,
+      "cost_usd": 4.0058946
+    }
+  ],
+  "permission_denials": []
+}
