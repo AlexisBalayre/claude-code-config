@@ -422,6 +422,49 @@ fn a_diff_log_that_cannot_be_written_stops_the_round() {
 }
 
 #[test]
+fn a_linked_diff_log_is_not_written_through() {
+    let fixture = Fixture::new("round-diff-log-link");
+    fixture.commit("long.txt", &"a line\n".repeat(3000), "Agent-Session: w-1");
+    let head = common::git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let logs = fixture.work.join("logs");
+    std::fs::create_dir_all(&logs).expect("create the log directory");
+    let victim = fixture.work.join("victim");
+    write(&victim, "kept\n");
+    let log = logs.join(format!("audit-diff-{}.diff", &head[..7]));
+    std::os::unix::fs::symlink(&victim, log).expect("plant the link");
+    let out = fixture.round(&["--diff"]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "kept\n");
+}
+
+#[test]
+fn a_diff_git_fails_to_print_stops_the_round() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("round-diff-git-fails");
+    let bin = fixture.tmp.path().join("bin");
+    common::writing_executable(|| {
+        let shim = bin.join("git");
+        write(
+            &shim,
+            "#!/bin/sh\nfor a; do [ \"$a\" = -U3 ] && exit 1; done\nPATH=\"$REAL_PATH\" exec git \"$@\"\n",
+        );
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    });
+    let path = std::env::var("PATH").expect("PATH");
+    let mut command = fixture.command(&fixture.main);
+    command
+        .env("REAL_PATH", &path)
+        .env("PATH", format!("{}:{path}", bin.display()));
+    let out = run(command.args(["w-1", "--diff"]), "");
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(
+        out.stderr.contains("could not read the range"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
 fn a_repeated_diff_flag_is_refused() {
     let fixture = Fixture::new("round-diff-twice");
     let out = fixture.round(&["--diff", "--diff"]);
