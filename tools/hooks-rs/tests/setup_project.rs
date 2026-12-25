@@ -1131,6 +1131,101 @@ fn a_link_into_the_git_folder_is_named() {
     }
 }
 
+const RULES: [&str; 2] = [
+    ".claude/rules/core-conventions.md",
+    ".claude/rules/testing-conventions.md",
+];
+
+#[test]
+fn a_submodule_that_is_not_checked_out_is_named_and_nothing_is_written() {
+    // Each case: the gitlink, whether its empty folder is there, and what is named in it.
+    let cases = [
+        ("docs", true, DOCS),
+        (".claude/rules", false, RULES),
+        (".claude", true, RULES),
+    ];
+    for (folder, there, named) in cases {
+        let tmp = repository("init-unchecked-submodule");
+        let dir = tmp.path();
+        let entry = format!("160000,{},{folder}", "1".repeat(40));
+        git(dir, &["update-index", "--add", "--cacheinfo", &entry]);
+        if there {
+            fs::create_dir_all(dir.join(folder)).expect("make the folder");
+        }
+        for path in named {
+            refused(dir, path, "leads into another repository");
+        }
+        for written in ["AGENTS.md", ".gitignore", ".claude/project.env"] {
+            assert!(!dir.join(written).exists(), "{folder}: {written}");
+        }
+    }
+}
+
+#[test]
+fn a_rule_behind_a_linked_folder_is_named_and_nothing_is_written() {
+    // Each case: the linked folder, and whether its target already holds the rules.
+    for (folder, holds) in [
+        (".claude", false),
+        (".claude/rules", false),
+        (".claude/rules", true),
+    ] {
+        let tmp = repository("init-linked-rules");
+        let dir = tmp.path();
+        fs::create_dir(dir.join("other")).expect("make the folder");
+        let link = dir.join(folder);
+        fs::create_dir_all(link.parent().expect("a parent")).expect("make the parent");
+        let up = "../".repeat(folder.matches('/').count());
+        symlink(format!("{up}other"), link).expect("link the folder");
+        if holds {
+            for (rule, doc) in RULES.iter().zip(DOCS) {
+                write(dir, doc, "---\npaths:\n  - \"**\"\n---\n");
+                let name = Path::new(rule).file_name().expect("a name");
+                let at = dir.join("other").join(name);
+                symlink(format!("../../{doc}"), at).expect("link the rule");
+            }
+        }
+        for rule in RULES {
+            refused(dir, rule, "is behind a linked folder");
+        }
+        let asked = init_with(dir, "--check");
+        for rule in RULES {
+            let lines = asked.stderr.matches(&format!("init: {rule} ")).count();
+            assert_eq!(lines, 1, "{}", asked.stderr);
+        }
+        assert!(!dir.join("AGENTS.md").exists(), "{folder}");
+        let made = fs::read_dir(dir.join("other")).expect("read the folder");
+        assert_eq!(made.count(), if holds { 2 } else { 0 }, "{folder}");
+    }
+}
+
+#[test]
+fn a_doc_with_no_paths_has_no_rule_to_name() {
+    let tmp = repository("init-linked-rules-no-paths");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join(".claude")).expect("make .claude");
+    symlink("nowhere", dir.join(".claude/rules")).expect("link the rules");
+    write(dir, DOCS[0], "# Mine\n");
+    let out = init_with(dir, "--check");
+    assert!(!out.stderr.contains(RULES[0]), "{}", out.stderr);
+    assert!(out.stderr.contains(RULES[1]), "{}", out.stderr);
+}
+
+#[test]
+fn check_names_the_other_gaps_beside_settings_it_cannot_read() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        eprintln!("skipped: the sandbox refuses a .claude/settings.json write");
+        return;
+    }
+    let tmp = repository("init-check-bad-settings");
+    let dir = tmp.path();
+    write(dir, SETTINGS, "{");
+    let out = init_with(dir, "--check");
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    for named in ["AGENTS.md is missing", ".claude/settings.json: EOF"] {
+        assert!(out.stderr.contains(named), "{named}: {}", out.stderr);
+    }
+}
+
 /// A nested repository at `folder`, added to the one at `dir` as a submodule is: its `.git` is a
 /// file, and the gitlink in the index is what makes `git check-ignore` refuse its paths.
 fn submodule(dir: &Path, folder: &str) {
