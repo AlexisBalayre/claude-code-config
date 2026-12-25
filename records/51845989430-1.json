@@ -1,0 +1,106 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T20:51:31.249Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51845989430",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51845989430",
+  "actor": "AlexisBalayre",
+  "commit_sha": "bc3d4fa2561f5e41ad0e5599462fac9fd8ce1cc5",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 605,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "Tests-only delta of 43 lines adding two integration tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "Small tests-only delta checked against the written rules."
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "62311d5dd4f6d47825f4a868d824060359fe1e88",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/audit_round.rs",
+      "line": "202",
+      "description": "Test adequacy: replacing `crate::common::write_nofollow(&log, &text)` with `std::fs::write(&log, &text)` (line 202) passes the suite, although it would follow a link planted at the log path and overwrite its target. a_diff_log_that_cannot_be_written_stops_the_round only makes `logs` a file, which fails in ensure_dir before the write; a_long_diff_is_not_shown_and_its_log_holds_all_of_it writes to a fresh path.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "102",
+      "description": "Test adequacy: replacing `out.status.success().then_some(out.stdout)` in read_bytes (line 102) with `Some(out.stdout)` passes the suite. A failed `git diff` would then print an empty or partial diff as the whole one (`diff: 0 lines, 0 bytes`) and the round could still PASS. No test in tests/audit_round.rs makes this call fail; a_diff_log_that_cannot_be_written_stops_the_round covers only the log write.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/audit_round.rs",
+      "line": "442, 445-452, 457",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-helper",
+      "description": "`a_diff_git_fails_to_print_stops_the_round` rebuilds two helpers from tests/common/mod.rs: use `common::executable(&bin.join(\"git\"), ...)` for the shim (dropping the `PermissionsExt` import) and `common::path_with(&[&bin])` for `PATH`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6731402,
+  "duration_ms": 59426,
+  "num_turns": 19,
+  "tokens": {
+    "input": 14,
+    "output": 6080,
+    "cache_read": 305625,
+    "cache_creation": 53682,
+    "total": 365401
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 34,
+      "output": 12091,
+      "cache_read": 544792,
+      "cache_creation": 166864,
+      "cost_usd": 0.6731402
+    }
+  ],
+  "permission_denials": []
+}
