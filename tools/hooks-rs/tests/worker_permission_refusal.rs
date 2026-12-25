@@ -310,6 +310,26 @@ fn a_subagents_call_spends_no_grant_which_the_main_session_then_takes() {
 }
 
 #[test]
+fn a_subagents_mcp_refusal_does_not_say_to_hand_the_request_over() {
+    let lead = Lead::new("wpr-subagent-mcp");
+    let repo = lead.repo("repo", "feature/issue-12");
+    let tool = "mcp__tracker__merge_pull_request";
+    let mut extra = subagent();
+    extra["tool_name"] = tool.into();
+    let refused = ask_with(&lead, &repo, "", &extra);
+    assert_eq!(refused.behavior, "deny");
+    assert!(
+        refused.message.ends_with(REPORT_BACK),
+        "{}",
+        refused.message
+    );
+    let hand_over = "Give the lead the exact request";
+    assert!(!refused.message.contains(hand_over), "{}", refused.message);
+    let main = lead.ask_as(WORKER, &repo, tool, json!({}));
+    assert!(main.message.contains(hand_over), "{}", main.message);
+}
+
+#[test]
 fn a_subagent_keeps_the_standing_allows_and_the_refusals_with_no_grant_route() {
     let lead = Lead::new("wpr-subagent-rules");
     let repo = lead.repo("repo", "feature/issue-12");

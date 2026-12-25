@@ -20,6 +20,15 @@ const PUSH_SHAPE: &str = "a push is tied to HEAD only as the whole call, git pus
 /// Set for a call made inside a subagent, which every refusal then tells to report back.
 static SUBAGENT: AtomicBool = AtomicBool::new(false);
 
+/// The sentence every refusal of a subagent's call ends with, empty for the main session.
+fn report_back() -> &'static str {
+    if SUBAGENT.load(Ordering::Relaxed) {
+        " This call is a subagent's: do not ask the lead for it. Use an allowed form, or report the refused call back to the session that started you."
+    } else {
+        ""
+    }
+}
+
 /// The calls that need no one's go, as the refusals name them.
 const STANDING: &str = "a gh issue call naming the repository with -R, to read any issue there, or to comment on or edit the own with an inline body; a lone push of the own branch; known reads; a status line in the own handoff";
 
@@ -38,11 +47,7 @@ fn allow() -> ! {
 }
 
 fn deny(message: &str) -> ! {
-    let report = if SUBAGENT.load(Ordering::Relaxed) {
-        " This call is a subagent's: do not ask the lead for it. Use an allowed form, or report the refused call back to the session that started you."
-    } else {
-        ""
-    };
+    let report = report_back();
     decide(json!({"behavior": "deny", "message": format!("worker-permission: {message}{report}")}))
 }
 
@@ -709,6 +714,7 @@ fn is_sandboxed(input: &Value) -> bool {
 /// case and a package runner.
 pub fn run_secrets() {
     let Some(payload) = payload() else { return };
+    SUBAGENT.store(!payload["agent_id"].is_null(), Ordering::Relaxed);
     // An MCP call has no shell, so only the user's own words and merges are looked for.
     if let Some(segment) = mcp_users_own(
         payload["tool_name"].as_str().unwrap_or_default(),
@@ -1003,12 +1009,15 @@ fn join_continuations(text: &str) -> String {
 }
 
 fn secrets_deny(shown: &str, own: bool) {
-    let advice = if own {
-        " A secrets tool is the user's own to run: give the lead the exact command for the user."
-    } else {
-        ""
+    let advice = match (own, SUBAGENT.load(Ordering::Relaxed)) {
+        (false, _) => "",
+        (true, false) => {
+            " A secrets tool is the user's own to run: give the lead the exact command for the user."
+        }
+        (true, true) => " A secrets tool is the user's own to run.",
     };
-    pre_tool_use("deny", &format!("{shown}.{advice}"));
+    let report = report_back();
+    pre_tool_use("deny", &format!("{shown}.{advice}{report}"));
 }
 
 fn pre_tool_use(decision: &str, reason: &str) {
