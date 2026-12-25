@@ -239,8 +239,22 @@ fn a_missing_skeleton_creates_no_tag() {
     assert_eq!(git_stdout(&repo, &["tag", "--list"]), "");
 }
 
+/// A copy holds skeleton/ and scripts/ under vendor/, as it does the plugins.
+fn is_a_copy() -> bool {
+    !Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins/guards/PIN")
+        .is_file()
+}
+
 #[test]
 fn this_repository_fills_the_docs_it_keeps_a_skeleton_of() {
+    // A template release's tree holds every skeleton at its real path.
+    let released = || {
+        SKELETONS.map(repository) == SKELETONS.map(|path| repository(&format!("skeleton/{path}")))
+    };
+    if is_a_copy() || released() {
+        return;
+    }
     let slot = "TODO(adapt)";
     for path in SKELETONS {
         assert!(!repository(path).contains(slot), "{path} holds a {slot}");
@@ -254,6 +268,9 @@ fn this_repository_fills_the_docs_it_keeps_a_skeleton_of() {
 
 #[test]
 fn the_release_and_the_upstream_sync_cover_every_skeleton() {
+    if is_a_copy() {
+        return;
+    }
     let tag = script("Tag");
     let sync = repository("scripts/upstream-sync.sh");
     for path in SKELETONS {

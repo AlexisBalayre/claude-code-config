@@ -161,8 +161,9 @@ pub fn gates(
     // tracked under .claude/, the guards plugin, the shipped list, the move-to-the-plugins page,
     // the README's Quickstart, the Hooks, PR size, Quality, Template release and Plugin tag
     // workflows, and compile in files of plugins/guards/worker/ and the review package's
-    // kept-verdict line and summary comment. The Hooks workflow's paths list the same. The
-    // plugin's pages are read by none of them.
+    // kept-verdict line and summary comment. They also read upstream-sync.sh, skeleton/ and the
+    // docs it holds a twin of. The Hooks workflow's paths list the same. The plugin's pages are
+    // read by none of them.
     let read_by_crate = [
         krate,
         "setup.sh",
@@ -179,6 +180,14 @@ pub fn gates(
         ".github/workflows/template-release.yml",
         "tools/review/test/fixtures/kept-verdict.txt",
         "tools/review/test/fixtures/summary-comment.txt",
+        "scripts/upstream-sync.sh",
+        "skeleton",
+        "AGENTS.md",
+        "docs/conventions/core.md",
+        "docs/conventions/testing.md",
+        "docs/explanation/security-model.md",
+        "docs/glossary.md",
+        "docs/reference/architecture.md",
     ];
     let untouched =
         !Path::new(krate).join("Cargo.toml").is_file() || !changed(base, &read_by_crate);

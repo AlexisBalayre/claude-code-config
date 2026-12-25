@@ -4,6 +4,13 @@ use std::path::{Path, PathBuf};
 
 const KEPT: [&str; 3] = ["AGENTS.md", "docs/conventions/core.md", "docs/glossary.md"];
 
+/// A copy holds scripts/ under vendor/, as it does the plugins.
+fn is_a_copy() -> bool {
+    !Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins/guards/PIN")
+        .is_file()
+}
+
 fn commit(repo: &Path, message: &str) {
     git(repo, &["add", "-A"]);
     git(repo, &["commit", "-q", "-m", message]);
@@ -66,6 +73,9 @@ fn assert_kept(copy: &Path) {
 
 #[test]
 fn a_copy_keeps_its_own_docs_and_takes_the_rest() {
+    if is_a_copy() {
+        return;
+    }
     let (tmp, upstream, copy) = copy("upstream-sync-keep");
     diverge(&upstream, &copy);
 
@@ -81,6 +91,9 @@ fn a_copy_keeps_its_own_docs_and_takes_the_rest() {
 
 #[test]
 fn a_conflict_elsewhere_stops_with_the_docs_already_kept() {
+    if is_a_copy() {
+        return;
+    }
     let (tmp, upstream, copy) = copy("upstream-sync-conflict");
     write(&copy.join("other.txt"), "my two\n");
     diverge(&upstream, &copy);

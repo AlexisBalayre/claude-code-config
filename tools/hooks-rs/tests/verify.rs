@@ -372,8 +372,9 @@ fn the_hooks_workflow_leaves_the_guards_pages_out() {
 // The crate's tests run setup.sh, read the settings, the files tracked under .claude/, the shipped
 // list, the move-to-the-plugins page, the README's Quickstart and the Hooks, PR size, Quality,
 // Template release and Plugin tag workflows as they run, and compile in files of
-// plugins/guards/worker/ and the review package's kept-verdict line and summary comment, so a
-// change to one of these alone can turn them red.
+// plugins/guards/worker/ and the review package's kept-verdict line and summary comment, and
+// read upstream-sync.sh, skeleton/ and the docs it holds a twin of, so a change to one of these
+// alone can turn them red.
 #[test]
 fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
     for path in [
@@ -390,6 +391,14 @@ fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
         ".github/workflows/pr-size.yml",
         ".github/workflows/quality.yml",
         ".github/workflows/template-release.yml",
+        "scripts/upstream-sync.sh",
+        "skeleton/AGENTS.md",
+        "AGENTS.md",
+        "docs/conventions/core.md",
+        "docs/conventions/testing.md",
+        "docs/explanation/security-model.md",
+        "docs/glossary.md",
+        "docs/reference/architecture.md",
     ] {
         assert_crate_input("listed", path);
     }
