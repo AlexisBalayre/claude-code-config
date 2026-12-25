@@ -206,7 +206,7 @@ pub fn gates(
         ".github/workflows/claude-code-review.yml",
         ".github/workflows/review-retro.yml",
         "docs/how-to/use-the-ci-review.md",
-        "plugins/review/skills/pr-ci-review/SKILL.md",
+        "plugins/review/skills/pr-ci-review",
         "plugins/review/agents/review-validator.md",
         "plugins/review/agents/review-adjudicator.md",
     ];
