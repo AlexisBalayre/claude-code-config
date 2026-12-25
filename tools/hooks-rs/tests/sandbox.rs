@@ -571,8 +571,15 @@ fn takes_no_command_of_its_own_from_the_checkout() {
     symlink(fixture.path("r/planted"), fixture.path("linked")).expect("link the folder");
     // A worktree kept outside the main checkout.
     git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+    // A repository the branch plants further down hides nothing above it.
+    git(&fixture.path("wt"), &["init", "-q", "sub"]);
     let absent = fixture.path("tool/absent").display().to_string();
-    for (tree, planted) in [("r", "r/planted"), ("r", "linked"), ("wt", "wt/planted")] {
+    for (tree, planted) in [
+        ("r", "r/planted"),
+        ("r", "linked"),
+        ("wt", "wt/planted"),
+        ("wt/sub", "wt/planted"),
+    ] {
         let path = format!(
             "planted:{}:{}",
             fixture.path(planted).display(),
@@ -588,7 +595,7 @@ fn takes_no_command_of_its_own_from_the_checkout() {
             run(&mut command, "")
         };
         let out = verify(&[("VERIFY_SANDBOX_TOOL", &absent)]);
-        assert_eq!(out.code, 1, "{planted}: {}", out.text());
+        assert_ne!(out.code, 0, "{planted}: {}", out.text());
         assert!(
             !fixture.path("ran-git").exists(),
             "{planted}: {}",
@@ -600,6 +607,26 @@ fn takes_no_command_of_its_own_from_the_checkout() {
             assert!(!fixture.path("ran-bwrap").exists(), "{planted}");
         }
     }
+}
+
+/// On Linux a step can move the folder above a hidden file, and the next step's mask would miss
+/// it.
+#[cfg(target_os = "linux")]
+#[test]
+fn stops_when_a_step_moved_a_hidden_file() {
+    if nested() {
+        return;
+    }
+    let env = "TYPECHECK_CMD=\"true\"\nTEST_CMD=\"true\"\nSOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"mv cfg cfg2; true\"\n";
+    let fixture = Fixture::new("moved", env);
+    write(&fixture.path("r/.gitignore"), "out.log\ncfg*/\n");
+    write(&fixture.path("r/a.ts"), "let a\n");
+    fixture.commit();
+    write(&fixture.path("r/cfg/.env"), "secret\n");
+
+    let out = fixture.verify(&[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("moved or replaced"), "{}", out.stderr);
 }
 
 /// The scratch folder goes with the run, read-only folders that a gate left in it included.

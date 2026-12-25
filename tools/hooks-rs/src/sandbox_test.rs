@@ -85,15 +85,7 @@ fn secrets_are_hidden_and_library_files_are_not() {
 }
 
 fn rules_of(checkout: &Path, main: &Path) -> Result<Rules, String> {
-    rules(&Given {
-        checkout,
-        git_dirs: &[],
-        main: Some(main),
-        live: true,
-        own: &[],
-        reads: "",
-        deps: "",
-    })
+    rules(checkout, &[], Some(main), true, &[], "", "")
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use crate::added_lines::git_loud;
 use crate::check_agent_config::spawn_captured;
-use crate::common::{git, git_command, main_checkout, pin_repository, Config};
+use crate::common::{git, git_command, pin_repository, Config};
 use crate::ensure_deps::{self, Mode};
 use crate::lead_store;
 use crate::quality_checks::xargs;
@@ -50,7 +50,7 @@ pub fn run(args: &[String]) {
         .filter_map(|flag| git(".", &["rev-parse", "--path-format=absolute", flag]))
         .map(PathBuf::from)
         .collect();
-    let main = main_checkout(Path::new("."));
+    let main = Config::main_checkout(Path::new("."));
     contain(&config, Path::new(&top), &git_dirs, main.as_deref(), true);
     if let Err(reason) = ensure_deps::ensure(&config, Mode::Gate) {
         eprintln!("verify: red: dependencies: {reason}");

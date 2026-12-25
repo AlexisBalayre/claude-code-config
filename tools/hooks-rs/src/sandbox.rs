@@ -106,10 +106,11 @@ pub fn trust_path() {
     let target = std::env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty());
     // The tree under test, which may be a worktree kept outside the main checkout.
     let cwd = std::env::current_dir().unwrap_or_default();
-    let tree = cwd.ancestors().find(|dir| dir.join(".git").exists());
+    // Every one: the code can plant a `.git` further down.
+    let trees = cwd.ancestors().filter(|dir| dir.join(".git").exists());
     let written: Vec<PathBuf> = main
         .into_iter()
-        .chain(tree.map(Path::to_path_buf))
+        .chain(trees.map(Path::to_path_buf))
         .chain(target.map(PathBuf::from).filter(|dir| dir.is_absolute()))
         .collect();
     let trusted =
@@ -328,28 +329,16 @@ fn resolvers(link: &Path) -> [PathBuf; 2] {
     [PathBuf::from("/run/systemd/resolve"), real(link)]
 }
 
-/// What `rules` are made from.
-struct Given<'a> {
-    checkout: &'a Path,
-    git_dirs: &'a [PathBuf],
-    main: Option<&'a Path>,
+fn rules(
+    checkout: &Path,
+    git_dirs: &[PathBuf],
+    main: Option<&Path>,
     live: bool,
-    /// The run's own folders, which the code writes.
-    own: &'a [&'a Path],
-    reads: &'a str,
-    deps: &'a str,
-}
-
-fn rules(given: &Given) -> Result<Rules, String> {
-    let Given {
-        checkout,
-        git_dirs,
-        main,
-        live,
-        own,
-        reads,
-        deps,
-    } = *given;
+    // The run's own folders, which the code writes.
+    own: &[&Path],
+    reads: &str,
+    deps: &str,
+) -> Result<Rules, String> {
     let system: &[&str] = if cfg!(target_os = "macos") {
         &[
             "/Users",
@@ -723,7 +712,14 @@ fn keys(config: &Config, own: bool) -> [String; 3] {
             .own(key)
             .is_some_and(|set| !set.is_empty() && set != value)
         {
-            eprintln!("verify: {key} of this tree's own project.env is not read: set it in the environment.");
+            // The install still reads DEPS_DIRS.
+            let left = match key {
+                "DEPS_DIRS" => "unhides no file",
+                _ => "is not read",
+            };
+            eprintln!(
+                "verify: {key} of this tree's own project.env {left}: set it in the environment."
+            );
         }
         value
     })
@@ -798,15 +794,7 @@ pub fn enter(
             .chain(&data)
             .map(PathBuf::as_path)
             .collect();
-        let rules = rules(&Given {
-            checkout,
-            git_dirs,
-            main,
-            live,
-            own: &folders,
-            reads: &reads,
-            deps: &deps,
-        })?;
+        let rules = rules(checkout, git_dirs, main, live, &folders, &reads, &deps)?;
         let words = prefix(tool, &rules, &scratch, &cargo, data.as_deref())?;
         canaries(&words, &scratch)?;
         // macOS denies the move itself.

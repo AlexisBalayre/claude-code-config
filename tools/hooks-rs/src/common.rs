@@ -512,7 +512,35 @@ impl Config {
     /// worktree's session can rewrite; `dir`'s own when git names no other checkout.
     pub fn load_main(dir: impl AsRef<Path>) -> Config {
         let dir = dir.as_ref();
-        Config::load(main_checkout(dir).as_deref().unwrap_or(dir))
+        Config::load(Config::main_checkout(dir).as_deref().unwrap_or(dir))
+    }
+
+    /// The main checkout of the repository holding `dir`, where git names one.
+    pub fn main_checkout(dir: &Path) -> Option<PathBuf> {
+        git(
+            dir,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+        .filter(|common| common.starts_with('/') && !common.contains('\n'))
+        .and_then(|common| {
+            let common = Path::new(&common);
+            let parent = (common.file_name()? == ".git").then(|| common.parent())??;
+            // Only git knows whether `<dir>` is the checkout of `<dir>/.git`: a bare clone or
+            // core.worktree says no. A hook's variables would answer for its own checkout.
+            let mut ask = git_command();
+            ask.arg("-C").arg(parent);
+            for var in [
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_COMMON_DIR",
+                "GIT_INDEX_FILE",
+            ] {
+                ask.env_remove(var);
+            }
+            let out = ask.args(["rev-parse", "--show-toplevel"]).output().ok()?;
+            let top = String::from_utf8_lossy(&out.stdout);
+            (Path::new(top.trim_end_matches('\n')) == parent).then(|| parent.to_path_buf())
+        })
     }
 
     /// The profile's own value of `key`, the environment not consulted.
@@ -531,34 +559,6 @@ impl Config {
             .or_else(|| std::env::var(key).ok())
             .unwrap_or_default()
     }
-}
-
-/// The main checkout of the repository holding `dir`, where git names one.
-pub fn main_checkout(dir: &Path) -> Option<PathBuf> {
-    git(
-        dir,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )
-    .filter(|common| common.starts_with('/') && !common.contains('\n'))
-    .and_then(|common| {
-        let common = Path::new(&common);
-        let parent = (common.file_name()? == ".git").then(|| common.parent())??;
-        // Only git knows whether `<dir>` is the checkout of `<dir>/.git`: a bare clone or
-        // core.worktree says no. A hook's variables would answer for its own checkout.
-        let mut ask = git_command();
-        ask.arg("-C").arg(parent);
-        for var in [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_COMMON_DIR",
-            "GIT_INDEX_FILE",
-        ] {
-            ask.env_remove(var);
-        }
-        let out = ask.args(["rev-parse", "--show-toplevel"]).output().ok()?;
-        let top = String::from_utf8_lossy(&out.stdout);
-        (Path::new(top.trim_end_matches('\n')) == parent).then(|| parent.to_path_buf())
-    })
 }
 
 /// The lead's state directory: AGENT_WORK, else one under HOME named for the main checkout of
