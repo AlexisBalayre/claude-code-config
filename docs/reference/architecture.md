@@ -87,13 +87,19 @@ How `.claude/`, the plugins and the docs load into a session:
 
 ### Path D: a change reaching another repository
 
+A new project installs the plugins and runs `/guards:setup-project`, which has `claude-hooks init`
+create its `AGENTS.md`, conventions and `project.env` from the templates in
+`tools/hooks-rs/src/init/`, then fills them
+([ADR 0007](../adr/0007-set-a-project-up-from-the-installed-plugins.md)). Changes then reach it, or
+an existing copy, this way:
+
 1. Plugins: a merge to `main` that raises a plugin's `version` is its release, and
    `plugin-tag.yml` tags it for projects that pin.
 2. Binary: `release.yml` builds `claude-hooks` per platform and publishes a `vX.Y.Z` release.
    `claude-hooks-setup` fetches the plugin's pinned one; `setup.sh` the latest, or the one a copy's
    `.claude/template.lock` names.
 3. Template files: `template-release.yml` tags `template-vX.Y.Z`, which `template-sync` merges into
-   a copy. `scripts/upstream-sync.sh` merges `main` into a private fork or mirror.
+   an existing copy. `scripts/upstream-sync.sh` merges `main` into a private fork or mirror.
 4. CI review: another repository calls the workflow from its own
    ([how-to](../how-to/use-the-ci-review.md)).
 

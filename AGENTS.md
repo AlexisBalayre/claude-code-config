@@ -1,6 +1,6 @@
 # claude-code-config
 
-A Claude Code configuration, shipped two ways: a marketplace of plugins (`plugins/`: skills, agents, hooks) and template files a copy takes (workflows, `tools/`, `setup.sh`, settings, docs). One repository, two programs: `claude-hooks`, the Rust binary behind the hooks and the lead and worker sessions (`tools/hooks-rs/`), and the CI review's TypeScript scripts (`tools/review/`).
+A Claude Code configuration, shipped as a marketplace of plugins (`plugins/`: skills, agents, hooks) that a project installs and sets up with `claude-hooks init`. Copies made from the repository as a template still sync its files. One repository, two programs: `claude-hooks`, the Rust binary behind the hooks and the lead and worker sessions (`tools/hooks-rs/`), and the CI review's TypeScript scripts (`tools/review/`).
 
 Instructions for AI coding agents, whatever the tool. Tool-specific layers build on this file: Claude Code adds `CLAUDE.md` and `.claude/`, Cursor adds `.cursor/`.
 
@@ -70,4 +70,4 @@ Lint, typecheck, test and install commands live in `.claude/project.env` (`LINT_
 
 - A change under `plugins/<name>/`, its `docs/` aside, must raise that plugin's `version`; a new skill or agent also goes in `.claude-plugin/shipped.txt` (`claude-hooks check-plugins`).
 - No added line may hold an em or en dash (`claude-hooks check-dashes`).
-- `AGENTS.md`, the conventions, the architecture, the security model and the glossary have a twin under `skeleton/`, which template releases ship in their place. Edit the twin only to change what a copy receives.
+- `AGENTS.md`, the conventions, the architecture, the security model and the glossary have a twin under `skeleton/`, which template releases ship in their place: edit the twin to change what an existing copy receives. A newly set-up project gets `tools/hooks-rs/src/init/` instead.
