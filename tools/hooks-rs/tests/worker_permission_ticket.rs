@@ -402,17 +402,33 @@ fn a_recorded_pattern_alone_prefixes_the_workers_id_for_any_tool() {
 
 #[test]
 fn a_worker_named_for_a_lettered_id_owns_that_ticket_alone() {
-    let ticket = prefixed("wpt-lettered", "WORKER_TRACKER_OWN_KEYS=\"id body\"\n");
-    let ask = |id: &str| {
-        let input = json!({"id": id});
-        let payload = json!({"cwd": &ticket.repo, "tool_name": TOOL, "tool_input": input});
+    let ticket = prefixed(
+        "wpt-lettered",
+        "TRACKER_ID_PATTERN='ENG-[0-9]+'\nWORKER_TRACKER_OWN_KEYS=\"id body\"\n",
+    );
+    let ask = |tool: &str, input: Value| {
+        let payload = json!({"cwd": &ticket.repo, "tool_name": tool, "tool_input": input});
         let mut hook = ticket.lead.hook("w5-ENG-12");
         hook.env("AGENT_GH_REPO", "o/repo")
+            .env("CLAUDE_PROJECT_DIR", &ticket.repo)
             .current_dir(&ticket.repo);
         verdict(&run(&mut hook, &payload.to_string()))
     };
-    assert_eq!(ask("ENG-12").behavior, "allow");
-    assert!(!ask("12").id().is_empty());
+    let own = ask(TOOL, json!({"id": "ENG-12"}));
+    assert_eq!(own.behavior, "allow", "{}", own.message);
+    for (tool, input) in [
+        (TOOL, json!({"id": "ENG-1"})),
+        (TOOL, json!({"id": "ENG-120"})),
+        (TOOL, json!({"id": "12"})),
+        (TOOL, json!({"id": 12})),
+        (
+            "Bash",
+            json!({"command": "gh issue comment 12 -R o/repo --body x"}),
+        ),
+    ] {
+        let verdict = ask(tool, input.clone());
+        assert!(!verdict.id().is_empty(), "{input}: {}", verdict.message);
+    }
 }
 
 #[test]
