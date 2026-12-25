@@ -1540,6 +1540,7 @@ pub fn run(args: &[String]) {
         .arg(&mcp_file)
         .arg("--settings")
         .arg(&settings_file)
+        .arg("--no-chrome")
         .args(plugins)
         .args(model)
         .args(extra.iter().map(|arg| match arg.strip_suffix(';') {
