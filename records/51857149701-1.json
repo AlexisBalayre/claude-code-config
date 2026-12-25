@@ -1,0 +1,99 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T22:28:00.564Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51857149701",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51857149701",
+  "actor": "AlexisBalayre",
+  "commit_sha": "53f889fd08e9ab2b40a3657b5575c156c8ff8220",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 614,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "A dense agent-instruction bullet was reworded and must keep every instruction."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Six changed lines checked against three Done items."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/guards/worker/worker-prompt.md",
+      "line": "19",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "qa-rerun-omits-fix-flag",
+      "description": "The new sentence spawns `review:review-qa` without saying the change is a fix, which `plugins/review/agents/review-qa.md` expects the brief to state; on a `feat` PR, missing tests could come back tagged as nits. Adding \"as on a fix\" would settle it.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6828151,
+  "duration_ms": 67451,
+  "num_turns": 13,
+  "tokens": {
+    "input": 10,
+    "output": 5180,
+    "cache_read": 219428,
+    "cache_creation": 39253,
+    "total": 263871
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 14,
+      "output": 6794,
+      "cache_read": 237432,
+      "cache_creation": 51572,
+      "cost_usd": 0.2795207
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 8,
+      "output": 4775,
+      "cache_read": 102737,
+      "cache_creation": 57443,
+      "cost_usd": 0.40329439999999994
+    }
+  ],
+  "permission_denials": []
+}
