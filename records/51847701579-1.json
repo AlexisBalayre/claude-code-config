@@ -1,0 +1,72 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-25T21:06:19.027Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51847701579",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51847701579",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b769c4536116f4865c88a882dfd9861a3bcd4b57",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 602,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality"
+  ],
+  "reviewers_returned": [
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The delta is two added comment lines in the project.env files, with no logic changed."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "37645b38f62c99b4cfd89035a395974d6cc9e001",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.3189344,
+  "duration_ms": 40119,
+  "num_turns": 13,
+  "tokens": {
+    "input": 10,
+    "output": 3079,
+    "cache_read": 219336,
+    "cache_creation": 37053,
+    "total": 259478
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 16,
+      "output": 5837,
+      "cache_read": 259579,
+      "cache_creation": 71598,
+      "cost_usd": 0.3189344
+    }
+  ],
+  "permission_denials": []
+}
