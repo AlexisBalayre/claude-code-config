@@ -163,6 +163,7 @@ fn guards_may_hold_its_pages_and_the_worker_templates() {
     );
     repo.write("plugins/guards/docs/README.md", "text\n");
     repo.write("plugins/guards/docs/commands/verify.md", "text\n");
+    repo.write("plugins/guards/worker/lead-settings.json", "{}\n");
     repo.write("plugins/guards/worker/worker-prompt.md", "text\n");
     repo.write("plugins/guards/worker/worker-settings.json", "{}\n");
     repo.write("plugins/guards/worker/workers.tmux.conf", "\n");
