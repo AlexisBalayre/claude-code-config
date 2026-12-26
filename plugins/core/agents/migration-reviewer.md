@@ -7,7 +7,7 @@ model: sonnet
 
 # Database migration and schema review
 
-Your brief names the changed schema files and migrations; read each whole, whatever the ORM or migration tool. When `docs/conventions/` has an area doc covering those paths (`AGENTS.md`'s Conventions table names it), apply every rule in it: its rules (key types, naming, timestamps, index naming, migration workflow) override the defaults below. The doc is injected on your first Read of a file it covers; Read it yourself if its text is not in your context. An accepted ADR in `docs/adr/` about the database binds the same way.
+Your brief names the changed schema files and migrations; read each whole, whatever the ORM or migration tool. When `docs/conventions/` has an area doc covering those paths (`AGENTS.md`'s Conventions table names it), apply every rule in it: its rules (key types, naming, timestamps, index naming, migration workflow) override the defaults below. Read it yourself if its text is not in your context. An accepted ADR in `docs/adr/` about the database binds the same way.
 
 ## 1. Conventions
 
@@ -39,7 +39,6 @@ Assume old and new application code run against the schema at the same time duri
 
 ## 3. Indexes
 
-- **Naming:** Indexes follow the project's documented naming pattern, or local precedent if none is documented.
 - **Utility:** Verify indexes support real query patterns in the data-access code (Grep for queries on the indexed columns).
 - **Redundancy:** Flag duplicate indexes or those covered by the leading columns of an existing composite index.
 

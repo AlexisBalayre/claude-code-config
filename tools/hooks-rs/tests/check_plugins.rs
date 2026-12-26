@@ -657,3 +657,195 @@ fn check_agent_config_runs_it() {
         out.stderr
     );
 }
+
+const AGENT: &str = "plugins/core/agents/reader.md";
+
+/// The shipped list of `Repo::new`, with `limits` below it.
+fn limited(limits: &str) -> String {
+    format!("core/skills/pr-description\ncore/agents/reader\n{limits}")
+}
+
+/// A skill of 80 bytes and an agent of 43, described in 9 and 8, and a page of 6.
+fn sized(name: &str, limits: &str) -> Repo {
+    let repo = Repo::new(name);
+    let front = "---\nname: pr-description\ndescription: Writes it\n---\n";
+    repo.write(SKILL, &format!("{front}{}", "b".repeat(80 - front.len())));
+    repo.write(AGENT, "---\nname: reader\ndescription: Reads it\n---\n");
+    repo.write("AGENTS.md", "rules\n");
+    repo.write(SHIPPED, &limited(limits));
+    repo.commit();
+    repo
+}
+
+#[test]
+fn passes_files_at_their_limits() {
+    let limits = "limit 80 skill\nlimit 43 agent\nlimit 9 description\nlimit 6 AGENTS.md\n";
+    let out = sized("limits-at", limits).check("HEAD");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
+fn names_each_file_over_its_limit_with_its_size_and_the_limit() {
+    let limits = "limit 79 skill\nlimit 42 agent\nlimit 7 description\nlimit 5 AGENTS.md\n";
+    let out = sized("limits-over", limits).check("HEAD");
+    assert_eq!(out.code, 1, "{}", out.text());
+    for problem in [
+        format!("{SKILL} is 80 bytes, over its limit of 79"),
+        format!("{AGENT} is 43 bytes, over its limit of 42"),
+        format!("the description of {SKILL} is 9 bytes, over its limit of 7"),
+        format!("the description of {AGENT} is 8 bytes, over its limit of 7"),
+        "AGENTS.md is 6 bytes, over its limit of 5".to_owned(),
+    ] {
+        assert!(out.stderr.contains(&problem), "{problem}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn a_files_own_limit_replaces_its_kinds() {
+    let repo = sized("limits-own", &format!("limit 10 skill\nlimit 80 {SKILL}\n"));
+    let out = repo.check("HEAD");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    repo.write(
+        SHIPPED,
+        &limited(&format!("limit 90 skill\nlimit 79 {SKILL}\n")),
+    );
+    repo.fails_with(&format!("{SKILL} is 80 bytes, over its limit of 79"));
+}
+
+#[test]
+fn refuses_a_limit_on_no_file_and_a_line_it_cannot_read() {
+    let repo = sized("limits-bad", "");
+    repo.write(SHIPPED, &limited("limit 80 GONE.md\n"));
+    repo.fails_with("a limit names GONE.md, which is no file");
+    repo.write(SHIPPED, &limited("limit many skill\n"));
+    repo.fails_with("`limit many skill`: many is not a number of bytes");
+    repo.write(SHIPPED, &limited("limits 80 skill\n"));
+    repo.fails_with("`limits 80 skill` is neither");
+}
+
+#[test]
+fn a_shown_description_is_one_line() {
+    for (case, front) in [
+        ("none", "name: reader\n"),
+        ("folded", "name: reader\ndescription: >\n  Reads it\n"),
+        (
+            "folded-after-blank",
+            "name: reader\ndescription: >\n\n  Reads it\n",
+        ),
+        ("continued", "name: reader\ndescription: Reads\n  it\n"),
+    ] {
+        let repo = sized(
+            &format!("limits-description-{case}"),
+            "limit 90 description\n",
+        );
+        repo.write(AGENT, &format!("---\n{front}---\n"));
+        repo.commit();
+        let out = repo.check("HEAD");
+        let problem = format!("{AGENT}: needs a description on one line");
+        assert!(out.stderr.contains(&problem), "{case}: {}", out.text());
+    }
+}
+
+#[test]
+fn refuses_a_file_with_no_frontmatter_to_read_a_description_from() {
+    let repo = sized("limits-no-frontmatter", "limit 90 description\n");
+    repo.write(".claude/agents/plain.md", "plain\n");
+    repo.commit();
+    let out = repo.check("HEAD");
+    let problem = ".claude/agents/plain.md: has no frontmatter to read a description from";
+    assert!(out.stderr.contains(problem), "{}", out.text());
+}
+
+#[test]
+fn caps_each_skill_and_agent_of_claude() {
+    let repo = sized("limits-claude", "limit 19 skill\nlimit 20 agent\n");
+    repo.write(".claude/skills/local/SKILL.md", "---\nname: local\n---\n");
+    repo.write(".claude/agents/sub/helper.md", "---\nname: helper\n---\n");
+    repo.commit();
+    let out = repo.check("HEAD");
+    for problem in [
+        ".claude/skills/local/SKILL.md is 20 bytes, over its limit of 19",
+        ".claude/agents/sub/helper.md is 21 bytes, over its limit of 20",
+    ] {
+        assert!(out.stderr.contains(problem), "{problem}: {}", out.text());
+    }
+}
+
+#[test]
+fn refuses_a_second_repository_the_limits_are_held_to() {
+    let limits = "limits-for Owner/name\nlimits-for other/name\nlimit 80 skill\n";
+    let out = sized("limits-for-twice", limits).check("HEAD");
+    assert_eq!(out.code, 1, "{}", out.text());
+    let problem = "there is a second `limits-for` line";
+    assert!(out.stderr.contains(problem), "{}", out.stderr);
+}
+
+#[test]
+fn prints_no_path_that_starts_a_log_command() {
+    let repo = sized("limits-escaped", "limit 90 description\n");
+    repo.write(".claude/agents/a\n::error::b.md", "plain\n");
+    repo.commit();
+    let out = repo.check("HEAD");
+    assert!(out.stderr.contains(r"a\n::error::b.md"), "{}", out.text());
+    let command = out.stderr.lines().any(|line| line.starts_with("::"));
+    assert!(!command, "{}", out.stderr);
+}
+
+#[test]
+fn a_description_only_the_user_invokes_has_no_limit() {
+    let repo = sized("limits-hidden", "limit 9 description\n");
+    repo.write(
+        AGENT,
+        "---\nname: reader\ndisable-model-invocation: true\ndescription: Reads all of it\n---\n",
+    );
+    repo.commit();
+    let out = repo.check("HEAD");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
+fn prints_each_limit_line_that_differs_from_the_base() {
+    let repo = sized("limits-note", "limit 80 skill\nlimit 44 agent\n");
+    repo.write(SHIPPED, &limited("limit 900 skill\n"));
+    repo.commit();
+    let out = repo.check("HEAD^1");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    for note in [
+        "the base's line `limit 80 skill` is gone",
+        "the base's line `limit 44 agent` is gone",
+        "new line `limit 900 skill`",
+    ] {
+        assert!(out.stderr.contains(note), "{note}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn limits_for_a_repository_hold_in_it_alone() {
+    let repo = sized("limits-for", "limits-for Owner/name\nlimit 5 AGENTS.md\n");
+    let skipped = "size limits skipped: origin is not Owner/name";
+    let out = repo.check("HEAD");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stderr.contains(skipped), "no origin: {}", out.stderr);
+    git(&repo.dir(), &["remote", "add", "origin", "none"]);
+    for url in [
+        "https://github.com/other/name",
+        "https://github.com/Owner/other",
+    ] {
+        git(&repo.dir(), &["remote", "set-url", "origin", url]);
+        let out = repo.check("HEAD");
+        assert_eq!(out.code, 0, "{url}: {}", out.stderr);
+        assert!(out.stderr.contains(skipped), "{url}: {}", out.stderr);
+    }
+    for url in [
+        "https://github.com/owner/name",
+        "https://github.com/Owner/name.git",
+        "git@github.com:Owner/name.git",
+        "git@github.com:Owner/name",
+        "ssh://git@github.com/Owner/name.git",
+        "ssh://git@github.com/Owner/name/",
+    ] {
+        git(&repo.dir(), &["remote", "set-url", "origin", url]);
+        let out = repo.check("HEAD");
+        assert_eq!(out.code, 1, "{url}: {}", out.text());
+    }
+}

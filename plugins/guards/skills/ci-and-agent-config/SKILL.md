@@ -1,11 +1,11 @@
 ---
 name: ci-and-agent-config
-description: Checklist for a change to `.github/workflows/`, a hook in `tools/hooks-rs`, `.claude/settings.json` or a shell script: the parser cases, the macOS against ubuntu gotchas and the live-run rule that the shell check cannot see. Use when editing one of them.
+description: Checklist for what the shell check cannot see in a change to `.github/workflows/`, a hook in `tools/hooks-rs`, `.claude/settings.json` or a shell script. Use when editing one of them.
 ---
 
 # CI and agent-config changes
 
-Follow-up fixes on CI, hook and shell PRs fall into three classes: a command shape the parser missed, a macOS against ubuntu difference, and runner state only a live run shows. `.claude/bin/claude-hooks verify` runs `check-agent-config`: `bash -n` on the changed `*.sh` files, the conventions docs against their rule symlinks and the plugin check; the `Quality` workflow runs it again on every PR, on ubuntu. This skill covers the three classes that check cannot see. Work through each section the change touches.
+`.claude/bin/claude-hooks verify` runs `check-agent-config`: `bash -n` on the changed `*.sh` files, the conventions docs against their rule symlinks and the plugin check; the `Quality` workflow runs it again on every PR, on ubuntu. This skill covers what that check cannot see: a command shape the parser missed, a macOS against ubuntu difference, and runner state only a live run shows. Work through each section the change touches.
 
 ## 1. Test case first
 
