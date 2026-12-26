@@ -72,6 +72,15 @@ fn every_pr_gets_the_check_a_retargeted_one_included() {
 }
 
 #[test]
+fn both_required_jobs_test_what_lands() {
+    let merges = hooks_workflow()
+        .lines()
+        .filter(|line| line.trim() == "- name: Merge the head into the base")
+        .count();
+    assert_eq!(merges, 2);
+}
+
+#[test]
 fn only_the_build_steps_wait_on_the_scope() {
     let workflow = hooks_workflow();
     let gated = |name: &str| {
@@ -79,7 +88,13 @@ fn only_the_build_steps_wait_on_the_scope() {
             .iter()
             .any(|line| line.trim() == "if: steps.scope.outputs.untouched != 'true'")
     };
-    for name in ["Format", "Clippy", "Install tmux", "Test"] {
+    for name in [
+        "Format",
+        "Clippy",
+        "Install tmux",
+        "Install bubblewrap",
+        "Test",
+    ] {
         assert!(gated(name), "{name} runs on an untouched PR");
     }
     for name in ["Merge the head into the base", "Scope"] {

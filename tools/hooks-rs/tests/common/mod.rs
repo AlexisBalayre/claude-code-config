@@ -13,7 +13,8 @@ pub const TEMPLATE: &str = "AlexisBalayre/claude-code-config";
 /// - a tree with no `plugins/guards/PIN`, such as one that holds the plugins only under
 ///   `vendor/claude-code-config/`, has no plugin to check;
 /// - a "Use this template" copy holds the plugin but is no longer the template: its owner edits
-///   the settings and it has no release tags, which the `origin` remote tells;
+///   the settings, and a release tag of the same name there is the copy's own, which the
+///   `origin` remote tells;
 /// - the template itself, and the lead's verify checkout. That checkout is a worktree of a bare
 ///   store made by `git init`, fetched by URL with no `git remote add`, so it has no `origin` at
 ///   all and no tags.
