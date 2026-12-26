@@ -378,8 +378,8 @@ pub fn run(args: &[String]) {
 /// Run `args` under one of the `count` slots of the gate lock of the repository `common_dir`,
 /// and exit with its status.
 pub fn hold(common_dir: &str, count: usize, label: String, args: &[String]) -> ! {
-    // In verify's sandbox the lock is neither writable nor its holder visible, so none can be
-    // taken: the install and the lint run there with no lock held.
+    // In verify's sandbox the lock is neither writable nor its holder visible, so no slot can be
+    // taken there: the command runs under whatever slot verify took outside, if any.
     let sandboxed = std::env::var_os("VERIFY_SANDBOXED").is_some_and(|value| !value.is_empty());
     if !args.is_empty() && sandboxed {
         let err = Command::new(&args[0]).args(&args[1..]).exec();

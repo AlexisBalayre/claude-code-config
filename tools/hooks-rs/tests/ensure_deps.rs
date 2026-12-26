@@ -839,7 +839,8 @@ fn a_workers_pre_commit_warns_and_still_lints_where_verify_refuses() {
             .current_dir(&fixture.wt)
             .env("PATH", path_with(&[&root.join("bin")]))
             .env("LOG", root.join("log"))
-            .env("AGENT_WORKER", "w-1");
+            .env("AGENT_WORKER", "w-1")
+            .env("VERIFY_SANDBOX", "off");
         run(&mut command, "")
     };
     refused(&worker("verify"), "ensure-deps --install");

@@ -96,7 +96,6 @@ listed here, with the check that guards it. Anything not on this list is assumed
 
 | Risk | Why accepted | Revisit when |
 | :--- | :----------- | :----------- |
-| `verify` runs the branch's tests and build scripts outside any sandbox | the gates need the real toolchain; the lead reads the diff first | `verify` can run sandboxed |
 | A worker can commit a `.claude/` change through git objects | the lead reads the diff of what merges | a gate compares the commit with the drafts |
 | The third-party plugin's tag can be moved by its owner | [ADR 0003](../adr/0003-install-matt-pococks-plugin-at-a-tag.md) | the plugin adds hooks or MCP servers |
 | An encoded copy of a token passes the literal redaction of the review verdict | the model has no write channel and the job token expires with its job | the model gains a write channel |
