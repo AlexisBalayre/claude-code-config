@@ -24,10 +24,12 @@ describe("the orchestrator's model", () => {
     expect(read("tools/review/src/review-eval.script.ts")).not.toContain("--advisor");
   });
 
-  it("gets the preflight's diff type, as the metrics step does", () => {
+  it("gets the preflight's diff type and size, as the metrics step does", () => {
     expect(workflow).toContain("format('Diff type: {0}', needs.review-gate.outputs.diff_type)");
     expect(workflow).toContain("REVIEW_DIFF_TYPE: ${{ needs.review-gate.outputs.diff_type }}");
     expect(workflow).toContain("diff_type: ${{ steps.preflight.outputs.diff_type }}");
+    expect(workflow).toContain("REVIEW_CHANGED_LINE: ${{ needs.review-gate.outputs.changed_line }}");
+    expect(workflow).toContain("changed_line: ${{ steps.preflight.outputs.changed_line }}");
   });
 });
 

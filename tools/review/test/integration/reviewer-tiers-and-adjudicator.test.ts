@@ -112,6 +112,13 @@ describe("the record of a round's tiers and adjudicator calls", () => {
     ]);
   });
 
+  it("sizes the floor by the preflight's Changed lines line", () => {
+    const written = record([result], { env: { REVIEW_CHANGED_LINE: "Changed lines: 101 across 1 reviewable files" } });
+    expect(descriptions(written.process_issues)).toContain(
+      "correctness ran on sonnet at medium, below the Opus high floor for a mixed diff: small",
+    );
+  });
+
   it("types the round by the preflight's Diff type, not the model's echo", () => {
     const written = record([result], { summary: { diff_type: "docs-only" } });
     expect(written.diff_type).toBe("mixed");
