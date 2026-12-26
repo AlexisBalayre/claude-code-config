@@ -17,7 +17,7 @@ Install with `--scope project` only: `claude plugin install guards --marketplace
 
 The agent is `guards:comment-pruner`.
 
-The worker templates (`worker-prompt.md`, `worker-settings.json`, `workers.tmux.conf`) are in [`worker/`](worker/) and built into the binary, so `worker-launch` works in a project that holds none of them. A project that has its own copy of one in `.claude/worker/` keeps using it. [`docs/`](docs/README.md) describes each hook and subcommand.
+The worker templates (`worker-prompt.md`, `worker-settings.json`, `workers.tmux.conf`) are in [`worker/`](worker/) and built into the binary, so `worker-launch` works in a project that holds none of them. A project that has its own copy of one in `.claude/worker/` keeps using it. The lead's settings, `lead-settings.json`, sit there too and follow the same rule ([`lead`](docs/commands/lead.md)). [`docs/`](docs/README.md) describes each hook and subcommand.
 
 ## What a plugin cannot carry
 
