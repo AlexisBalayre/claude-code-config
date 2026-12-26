@@ -1,0 +1,141 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-26T09:54:42.305Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51930708959",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51930708959",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0e637562d8658b52581d759459990b14a4c62b52",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 574,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "qa"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "qa"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The delta is mostly security and command docs plus a code comment."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One test now runs with the sandbox off; check it still tests its claim."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "4788a4812434d651e2c59c0e7b787a63be01a2d6",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "357-364, 458-462",
+      "description": "The closed main checkout refuses reads but still answers `stat`. Tools that search parent folders find a file they then cannot open. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "235-254, 463, 486-491",
+      "description": "The new guard on main-checkout links checks only the `PATH` entry itself, and only that it stays inside the main checkout. Three paths still reopen what an earlier run left there: (a) the `lib`/`libexec`/`include` siblings are pushed unresolved and unchecked; (b) an entry linked to another folder of the main checkout is reopened, including that folder's `.env`; (c) `VERIFY_ALLOWED_READS` paths under the main checkout are resolved through such links by `expand`. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "138-150, 454-457",
+      "description": "`let main = anchor_here().ok().flatten().map(|(main, _)| main);` is `None` in a linked worktree kept outside `.worktrees/`. The main checkout is then missing from `written`, and its `PATH` entries stay trusted for `verify`'s own unsandboxed `git` and `bwrap`. Worktrees kept elsewhere are also missing from both this list and the `branches` list in `rules`. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "457",
+      "description": "Test adequacy: no test fails if `rules` passes no main checkout to `toolchain`. The mutant `toolchain(&gate_path(), &closed, &branches, None)` passes. `a_link_left_in_the_main_checkout_reopens_nothing` calls `toolchain` directly. I checked the other `rules` tests in `sandbox_test.rs` and the `PATH` tests in `tests/sandbox.rs` (`a_sibling_worktrees_path_folder_stays_closed`, `a_path_entry_reopens_its_folder_and_never_the_home_folder`, `takes_no_command_of_its_own_from_the_checkout`). None puts a link from the main checkout into a closed folder on a worktree's `PATH`. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "325-327",
+      "description": "Test adequacy: the new walk's skip of `node_modules` and `target` is not pinned. The mutant `![\"site-packages\"].iter().any(|skipped| name == *skipped)` passes. `secrets_are_hidden_and_library_files_are_not` lists only a `site-packages` file and a `DEPS_DIRS` file as shown. `a_secret_stays_hidden_on_the_next_run` never gets a file into `node_modules/`, because the move fails. A search of the integration tests found no secret-named file under either folder that must stay readable. It is tagged `important` because the line is a filter. The behaviour itself predates the delta. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "106-112",
+      "description": "A `verify` ended by a signal (Ctrl-C, or a caller's timeout) never reaches `leave`. A step that deleted a linked secret and then hangs gives no warning, and the next run lets the branch read the secret. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "365-371, 850-871, 922-925",
+      "description": "`moved()` compares only the inode of the hidden path itself. A step can change where a linked secret leads without changing that inode, so `verify` ends with no warning. The next run then no longer hides the real secret, and the branch reads it with the network open. Cut by the owner to #607.",
+      "status": "resolved",
+      "resolution": "cut"
+    }
+  ],
+  "findings": [
+    {
+      "file": "skeleton/docs/explanation/security-model.md",
+      "line": "16",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "skeleton-twin-stale",
+      "description": "The skeleton twin still says the branch code `verify` runs \"is not contained\", which this PR makes false; template releases ship this twin, so update its row to say the code runs in verify's sandbox and what stays uncontained.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.8875281999999999,
+  "duration_ms": 78354,
+  "num_turns": 17,
+  "tokens": {
+    "input": 10,
+    "output": 8404,
+    "cache_read": 321047,
+    "cache_creation": 75366,
+    "total": 404827
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 34,
+      "output": 18807,
+      "cache_read": 708112,
+      "cache_creation": 206212,
+      "cost_usd": 0.8875281999999999
+    }
+  ],
+  "permission_denials": []
+}
