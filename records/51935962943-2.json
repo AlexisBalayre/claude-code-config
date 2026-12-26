@@ -1,0 +1,182 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-26T10:49:53.228Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51935962943",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51935962943",
+  "actor": "AlexisBalayre",
+  "commit_sha": "3917a802d3126d4c0781effe8d5c7c43c0a1062a",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 606,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New CI scope gate and merge steps behind checks meant to be required; carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff floor; a merge-gate workflow that handles PR-written branch names."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Workflow and verify source changed, with new and rewritten tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, comments and CI configuration changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with added test code and helpers, well under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #597 read."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "The one important concerns a merge gate."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "39-49, 143-150",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "merge-step-untested",
+      "description": "Test adequacy: neither `Merge the head into the base` script is ever run. `both_required_jobs_test_what_lands` (tools/hooks-rs/tests/hooks_workflow.rs:74-81) only counts two step names. The suite still passes if either body is replaced by `true`, or if line 45 becomes `head=$(git rev-parse HEAD^1)`. With the latter in the hooks job, HEAD_SHA is the old base, so Scope can list nothing and `Hooks` goes green without a build.",
+      "body": "**Test adequacy: neither `Merge the head into the base` script is ever run.**\n\n`both_required_jobs_test_what_lands` only counts the step names. `hooks_scope` sets `BASE` and `HEAD_SHA` itself, so the `printf` that exports them is not covered either.\n\nThe test suite still passes with either of these:\n- either job's `run:` body replaced by `true`, so the job no longer merges the head into the current base;\n- `head=$(git rev-parse HEAD^1)` in the hooks job. `HEAD_SHA` and `BASE` then both become the old base, `Scope` finds nothing changed, and `Hooks` is green with no build.\n\n`docs/conventions/testing.md`: \"Test a workflow's script by extracting it from the YAML and running it.\"\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/3917a802d3126d4c0781effe8d5c7c43c0a1062a/.github/workflows/hooks-rs.yml#L39-L49\nhttps://github.com/AlexisBalayre/claude-code-config/blob/3917a802d3126d4c0781effe8d5c7c43c0a1062a/.github/workflows/hooks-rs.yml#L143-L150\n\nA test for `tools/hooks-rs/tests/hooks_workflow.rs`. It was checked by reading only, not compiled or run. Add `isolated`, `run` and `step_script` to the `common` import, then run `rustfmt`.\n\n```rust\n#[test]\nfn each_required_job_merges_the_head_into_the_moved_base() {\n    let workflow = hooks_workflow();\n    let (_, macos) = workflow\n        .split_once(\"\\n  sandbox-macos:\")\n        .expect(\"the macOS job\");\n    for (test, job) in [(\"hooks-merge\", workflow.as_str()), (\"sandbox-merge\", macos)] {\n        let tmp = TempDir::new(test);\n        let repo = repo(&tmp);\n        let sha = |name: &str| {\n            let out = run(isolated(\"git\").current_dir(&repo).args([\"rev-parse\", name]), \"\");\n            out.stdout.trim().to_owned()\n        };\n        git(&repo, &[\"checkout\", \"-qb\", \"pr\", \"base\"]);\n        commit(&repo, \"setup.sh\", \"pr\\n\");\n        // The event's merge commit, made before the base moved.\n        git(&repo, &[\"checkout\", \"-qb\", \"event\", \"base\"]);\n        git(&repo, &[\"merge\", \"-q\", \"--no-ff\", \"-m\", \"event\", \"pr\"]);\n        git(&repo, &[\"checkout\", \"-qb\", \"moved\", \"base\"]);\n        commit(&repo, \"docs/b.md\", \"moved\\n\");\n        git(&repo, &[\"update-ref\", \"refs/remotes/origin/main\", \"HEAD\"]);\n        git(&repo, &[\"checkout\", \"-q\", \"event\"]);\n\n        let env = tmp.path().join(\"env\");\n        let script = step_script(job, \"Merge the head into the base\");\n        let out = run(\n            isolated(\"bash\")\n                .args([\"-e\", \"-c\", &script])\n                .current_dir(&repo)\n                .env(\"BASE_REF\", \"main\")\n                .env(\"GITHUB_ENV\", &env),\n            \"\",\n        );\n        assert_eq!(out.code, 0, \"{}\", out.text());\n        assert_eq!(sha(\"HEAD^1\"), sha(\"refs/remotes/origin/main\"), \"{test}\");\n        assert_eq!(sha(\"HEAD^2\"), sha(\"pr\"), \"{test}\");\n        // Only the hooks job has a Scope step to hand the range to.\n        if test == \"hooks-merge\" {\n            let exported = std::fs::read_to_string(&env).expect(\"read the exported range\");\n            assert_eq!(\n                exported,\n                format!(\"BASE={}\\nHEAD_SHA={}\\n\", sha(\"base\"), sha(\"pr\"))\n            );\n        }\n    }\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "53-91",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "scope-list-misses-test-inputs",
+      "description": "The `Scope` list, and its twin `read_by_crate` in tools/hooks-rs/src/verify.rs, omit `plugins/` outside `plugins/guards`, although `this_repository_passes` (tests/check_plugins.rs:82-91) checks all of it. A PR that breaks a plugin rule only in another plugin gets a green `Hooks` with no build; the required `Quality` job still catches it, and the old `paths` filter had the same gap. Either list `plugins` (excluding `plugins/guards/docs`) in both places, or say in the comments that `Quality` covers the other plugins.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/guards_plugin.rs",
+      "line": "166",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The added call-site comment, \"A copy's own tag of the same name would be read in place of the pinned release.\", repeats the doc comment of `is_a_copy` (tests/common/mod.rs:15-17); core.md §Comments says to delete the call-site copy.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/hooks_workflow.rs",
+      "line": "49-54",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-guards-pages",
+      "description": "Delete `the_guards_pages_alone_are_untouched` (`-7 +0`, including the blank line). `runs_no_crate_gate_when_the_range_leaves_the_crate_alone` in `tests/verify.rs:484-506` commits `plugins/guards/docs/commands/verify.md` among other unlisted neighbours. This PR adds `assert!(!hooks_workflow_takes(&repo))` there, which runs the same Scope step, so a lost `:(top,exclude)plugins/guards/docs` entry already fails that test. Coverage is unchanged. This is duplicate coverage of one path, against `core.md` §Altitude / YAGNI (\"Build the smallest thing that meets the requirement\").",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/hooks_workflow.rs",
+      "line": "28-33",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test-deleted-file",
+      "description": "Delete `a_deleted_listed_file_counts_as_touched` (`-7 +0`, including the blank line). `a_listed_file_moved_away_counts_as_touched` (lines 35-40) already covers it. The Scope step's pathspec limits the diff to listed paths, and `docs/b.md` is not listed, so the move reaches the step as a deletion of `setup.sh`, the same input as the delete test. The rename test is the one to keep, because it would also catch a later change that filtered rename-detected output instead of using a pathspec. This is duplicate coverage of one path, against `core.md` §Altitude / YAGNI.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.3985743999999998,
+  "duration_ms": 249746,
+  "num_turns": 25,
+  "tokens": {
+    "input": 20,
+    "output": 22121,
+    "cache_read": 716387,
+    "cache_creation": 77193,
+    "total": 815721
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 64,
+      "output": 45833,
+      "cache_read": 1435047,
+      "cache_creation": 294074,
+      "cost_usd": 1.4529372000000003
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 38,
+      "output": 24561,
+      "cache_read": 523001,
+      "cache_creation": 269933,
+      "cost_usd": 1.9456372000000006
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git diff --no-index /dev/null /home/runner/work/_temp/plugins/review/agents/review-qa.md"
+    }
+  ]
+}
