@@ -66,6 +66,33 @@ function expectPending(posted: string[], description: string): void {
 const RETARGETED = "base changed from feature/parent; comment @claude review full";
 const PUSHED = "head pushed from a fork; comment @claude review full";
 
+interface Event {
+  name: "pull_request" | "pull_request_target";
+  action?: "edited" | "synchronize" | "reopened";
+  /** The edit changed the base. */
+  base?: boolean;
+  /** The repository the PR's head lives in. */
+  head?: string;
+  actor?: string;
+}
+
+/** The job's `if:`, evaluated as the expression GitHub reads. */
+function runs({ name, action = "edited", base = true, head = "o/r", actor = "writer" }: Event): boolean {
+  const condition = /\n {4}if: >-\n((?: {6}.*\n)+)/.exec(workflow)?.[1];
+  if (!condition) throw new Error("no if:");
+  const evaluate = new Function("github", `return Boolean(${condition.replace(/\.(?=[a-z_])/g, "?.")})`);
+  return evaluate({
+    actor,
+    repository: "o/r",
+    event_name: name,
+    event: {
+      action,
+      changes: action === "edited" ? (base ? { base: {} } : { title: {} }) : undefined,
+      pull_request: { head: { repo: { full_name: head } } },
+    },
+  }) as boolean;
+}
+
 describe("the retarget workflow", () => {
   it("leaves a status this PR posted since the retarget", () => {
     expect(posts([status("u?pr=1", "success", SINCE_RUN)])).toEqual([]);
@@ -107,7 +134,7 @@ describe("the retarget workflow", () => {
   });
 
   // The job holds a write token on fork PRs, so it must run nothing of theirs.
-  it("runs on pull_request_target with no action, checkout, extra scope or expression in its script", () => {
+  it("runs on both events with no action, checkout, extra scope or expression in its script", () => {
     expect(workflow).toContain(
       "\non:\n  pull_request:\n    types: [edited]\n  pull_request_target:\n    types: [edited, synchronize, reopened]\n",
     );
@@ -126,14 +153,35 @@ describe("the retarget workflow", () => {
     expect(workflow).toMatch(/^ {10}ACTION: \$\{\{ github\.event\.action \}\}$/m);
   });
 
-  it("runs on a change of base and on a fork's push or reopen only", () => {
-    expect(workflow).toContain(`    if: >-
-      github.actor != 'dependabot[bot]' && (
-        (github.event_name == 'pull_request' && github.event.changes.base != null &&
-          github.event.pull_request.head.repo.full_name == github.repository) ||
-        (github.event_name == 'pull_request_target' && (
-          (github.event.action == 'edited' && github.event.changes.base != null) ||
-          (github.event.action != 'edited' && github.event.pull_request.head.repo.full_name != github.repository))))
+  // pull_request needs no Actions policy; GitHub blocks pull_request_target on a public repository by default.
+  it.each<[string, Event]>([
+    ["a same-repo change of base on pull_request", { name: "pull_request" }],
+    ["a same-repo change of base on pull_request_target, for a conflicted PR", { name: "pull_request_target" }],
+    ["a fork's change of base", { name: "pull_request_target", head: "fork/r" }],
+    ["a fork's push", { name: "pull_request_target", action: "synchronize", head: "fork/r" }],
+    ["a fork's reopen", { name: "pull_request_target", action: "reopened", head: "fork/r" }],
+  ])("marks on %s", (_, event) => {
+    expect(runs(event)).toBe(true);
+  });
+
+  it.each<[string, Event]>([
+    ["a fork's change of base on pull_request, whose token cannot write", { name: "pull_request", head: "fork/r" }],
+    ["a title edit on pull_request", { name: "pull_request", base: false }],
+    ["a title edit on pull_request_target", { name: "pull_request_target", base: false }],
+    ["a fork's title edit", { name: "pull_request_target", base: false, head: "fork/r" }],
+    ["a same-repo push", { name: "pull_request_target", action: "synchronize" }],
+    ["a same-repo reopen", { name: "pull_request_target", action: "reopened" }],
+    ["a Dependabot change of base", { name: "pull_request", actor: "dependabot[bot]" }],
+  ])("skips %s", (_, event) => {
+    expect(runs(event)).toBe(false);
+  });
+
+  it("lets the two runs of one event through one at a time", () => {
+    expect(workflow).toContain(`    concurrency:
+      group: >-
+        base-change-\${{ github.event.pull_request.number }}-\${{ github.event.pull_request.head.sha }}-\${{
+        github.event.action }}-\${{ github.event.changes.base.ref.from }}
+      cancel-in-progress: false
 `);
   });
 });

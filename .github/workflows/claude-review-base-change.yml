@@ -12,8 +12,15 @@ name: Claude Review Base Change
 # runs to the head, and a skipped required check passes. This job is no required
 # check, so a failed write leaves the old verdict.
 #
+# pull_request marks a change of base on a PR of the repository's own, with no
+# setting. It takes this file from the PR's merge commit, so such a PR can change
+# or remove the marker for itself; where pull_request_target is allowed, a
+# changed copy that posts a status also makes that run stand down.
+#
 # pull_request_target, so that a fork PR's run can write the status and a
-# conflicted PR, which gets no pull_request run, is marked too. The run holds a
+# conflicted PR, which gets no pull_request run, is marked too. GitHub blocks it
+# on a public repository unless an Actions policy allows it
+# (docs/how-to/use-the-ci-review.md, "After a change of base"). Its run holds a
 # write token on a fork's PR: never check out or run anything of the PR here,
 # and pass PR text to the script through env only.
 on:
@@ -37,6 +44,13 @@ jobs:
         (github.event_name == 'pull_request_target' && (
           (github.event.action == 'edited' && github.event.changes.base != null) ||
           (github.event.action != 'edited' && github.event.pull_request.head.repo.full_name != github.repository))))
+    # Both events fire for one change of base: the second run waits, then finds
+    # the first's status. The action and old base keep other events out.
+    concurrency:
+      group: >-
+        base-change-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{
+        github.event.action }}-${{ github.event.changes.base.ref.from }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
