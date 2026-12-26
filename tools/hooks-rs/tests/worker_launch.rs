@@ -3178,6 +3178,45 @@ fn an_unreadable_template_refuses_and_names_the_file() {
 }
 
 #[test]
+fn a_template_key_the_launcher_does_not_expect_refuses_and_creates_nothing() {
+    let fixture = Fixture::new("template-key");
+    let path = fixture.repo.join(".claude/worker/worker-settings.json");
+    let created = |fixture: &Fixture| {
+        fixture.repo.join(".worktrees/issue-1").exists() || fixture.work.join("launch").exists()
+    };
+    for key in ["hooks", "apiKeyHelper", "statusLine", "permisions"] {
+        let mut settings: Value = serde_json::from_str(SETTINGS).expect("the template is JSON");
+        settings[key] = json!({});
+        write(&path, &settings.to_string());
+        let out = fixture.launch(&["w5-1"]);
+        refused(&fixture, &out);
+        let named = format!("worker-settings.json: `{key}`");
+        assert!(out.stderr.contains(&named), "{}", out.stderr);
+        assert!(!created(&fixture), "{key}");
+    }
+
+    write(&path, "[]");
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(
+        out.stderr.contains("worker-settings.json: invalid type"),
+        "{}",
+        out.stderr
+    );
+    assert!(!created(&fixture));
+
+    // At the cap, the one place a queue line is written.
+    write(&path, r#"{"hooks": {}}"#);
+    fixture.capped(1, 1);
+    let out = fixture.launch(&["--queue", "w5-1"]);
+    refused(&fixture, &out);
+    let named = "worker-settings.json: `hooks`";
+    assert!(out.stderr.contains(named), "{}", out.stderr);
+    assert_eq!(fixture.queue(), "");
+    assert!(!created(&fixture));
+}
+
+#[test]
 fn the_templates_come_from_the_main_checkout_when_launched_from_a_worktree() {
     let fixture = Fixture::new("from-worktree");
     fixture.worktree("issue-1");
