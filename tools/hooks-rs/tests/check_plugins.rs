@@ -698,6 +698,8 @@ fn names_each_file_over_its_limit_with_its_size_and_the_limit() {
     ] {
         assert!(out.stderr.contains(&problem), "{problem}: {}", out.stderr);
     }
+    let advice = "shorten it, or raise the limit and say why in the PR";
+    assert!(out.stderr.contains(advice), "{}", out.stderr);
 }
 
 #[test]

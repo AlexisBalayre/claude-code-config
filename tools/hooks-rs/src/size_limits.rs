@@ -119,7 +119,10 @@ fn lines(list: &str) -> BTreeSet<&str> {
 }
 
 fn too_long(what: &str, size: u64, limit: u64) -> String {
-    format!("{what} is {size} bytes, over its limit of {limit}")
+    format!(
+        "{what} is {size} bytes, over its limit of {limit}: shorten it, or raise the limit and say \
+         why in the PR"
+    )
 }
 
 fn kind(path: &str) -> Option<&'static str> {
