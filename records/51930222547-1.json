@@ -1,0 +1,186 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-26T09:51:34.971Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51930222547",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51930222547",
+  "actor": "AlexisBalayre",
+  "commit_sha": "17ade650c47a21e3cdb287b1c28906c0f6ec5433",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 616,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff changing guard logic in two hooks; this instance also carried the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Loosens a prompt and changes a refusal trust boundary."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Manifest default; a fix with new branches and tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Manifest default; guard docs, worker prompt and refusal text changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review that adds code, well under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #592 read."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "1005-1012, 713-725, 739-745, 790-793, 936-939, 943-946, 1146",
+      "description": "`SUBAGENT` is set only in `run()`, the `PermissionRequest` hook. `run_secrets()`, the `PreToolUse` hook `worker-secrets`, lives in the same module, and its settings run it on every worker Bash and `mcp__` call. It denies first and never reads `agent_id`. A subagent that runs `op read op://vault/item` is therefore told \"A secrets tool is the user's own to run: give the lead the exact command for the user.\" The new report-back text never shows for that call. Subagent MCP merges and review markers are denied there with neither an allowed form nor a report-back. The call stays denied and no request is recorded, so only the reason is wrong. That reason is what issue #592's second Done item asks for.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "1177",
+      "description": "Test adequacy: the MCP refusal's `hand_over(\"request\")` has no test. Mutant: replace `{}\", hand_over(\"request\")` with the old literal `Give the lead the exact request for the user.\"`. The suite still passes, and a subagent's MCP refusal then says both to give the lead the request and not to ask the lead.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "494-503",
+      "area": "requirements",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "inert-rejects-cd",
+      "description": "Claimed item: \"`gh` inside an argument of a read-only command or a commit message is not taken for a `gh` call\". This is not met when the read-only command follows a `cd`. `inert` judges each command with `worker_reads::read_only`, which has no `cd` entry. So `cd ./tools && grep -rn \"gh api\" src` is not inert, `gh_listed` returns false, and worker-permission refuses it as \"gh in a shape the push gate does not list\". The same hook's `known_reads` does accept that chain as a known read (tools/hooks-rs/src/worker_reads.rs:239), and the worker prompt tells workers to write `cd ./src`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "1242-1243",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "merge-words-still-refused-in-text",
+      "description": "Done item 1 is ticked without naming its exception, which the PR's Goal does declare: `worker-permission` still refuses merge, token read and waiver words anywhere in a call that reaches it, so `git commit -m 'gh pr merge 5'` stays refused there. A clause in the Done item would say so.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/worker-secrets.md",
+      "line": "27, 44",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-ask-becomes-request",
+      "description": "Both sentences say a `PreToolUse` `ask` from `worker-secrets` is something `worker-permission` turns into a request for the lead's grant. Line 27: 'gets `ask`, which `worker-permission` turns into a request for the lead's grant'. Line 44 says the same for GitHub issue writes under another tracker. This PR makes that false for a subagent's call: `worker_permission.rs` lines 1385-1388 deny it with 'a subagent's call has no grant route' and record no request. The PR's new line 7 covers only denies, not these asks. The same unqualified claim is in the untouched comment at `tools/hooks-rs/src/worker_permission.rs:953` ('The ask reaches `run`, which records it for the lead's grant'). Qualify it, for example 'for the main session; a subagent's call is denied'. Rule: docs/conventions/core.md §Comments (prose a change makes stale), as applied by the reviewer manifest.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "1011-1021",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicated-hand-over-sentence",
+      "description": "The three-arm `match (own, SUBAGENT.load(..))` repeats the subagent branch that `hand_over` owns, including its \"Give the lead the exact command for the user.\" text. A shorter form is `let advice = if own { format!(\" A secrets tool is the user's own to run.{}\", hand_over(\"command\")) } else { String::new() };`, with `report_back()` passed straight into the final `format!`. Subagent output is unchanged and the decision stays `deny`. The only main-session difference is that `run: give the lead` becomes `run. Give the lead`. `tools/hooks-rs/tests/worker_secrets.rs` needs its expected string at line 71 updated. The negative assertion at line 60 also has to check `Give the lead`, or it passes vacuously.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "64-77",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-secrets-test",
+      "description": "`every_refusal_of_a_subagents_call_says_to_report_back_and_not_to_ask_the_lead` already runs `op read op://vault/item` both ways. It checks the report-back ending, the missing hand-over, and that the main session's text has no \"subagent\". The second test adds only two things: the main session is told to give the lead the command, and `agent_type` alone counts as the main session. Fold both into the first test by putting `\"agent_type\": \"general-purpose\"` in its base payload. Then add one assertion for the `op read` case that the main-session text contains the hand-over sentence. Both behaviors stay covered.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.5289425000000003,
+  "duration_ms": 182714,
+  "num_turns": 23,
+  "tokens": {
+    "input": 16,
+    "output": 16206,
+    "cache_read": 538904,
+    "cache_creation": 85891,
+    "total": 641017
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 74,
+      "output": 40588,
+      "cache_read": 1422339,
+      "cache_creation": 365857,
+      "cost_usd": 1.5917408999999996
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 30,
+      "output": 19976,
+      "cache_read": 474158,
+      "cache_creation": 288546,
+      "cost_usd": 1.9372016000000003
+    }
+  ],
+  "permission_denials": []
+}
