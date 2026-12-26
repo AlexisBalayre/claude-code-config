@@ -903,6 +903,115 @@ fn a_live_checkout_keeps_its_tools_data() {
     assert!(fixture.path("r/out.log").exists(), "the data was lost");
 }
 
+/// What `probe` reads in a run from a linked worktree, with `PATH` led by `entry` of the main
+/// checkout, after `plant` left there what an earlier run in it could. `$R` is the main checkout.
+fn from_a_worktree(name: &str, reads: &str, entry: &str, plant: impl Fn(&Fixture), probe: &str) {
+    let fixture = Fixture::new(name, "");
+    let main = fixture.path("r").display().to_string();
+    let reads = reads.replace("$R", &main);
+    let env = format!("VERIFY_ALLOWED_READS=\"{reads}\"\nTEST_CMD=\"bash probe.sh\"\n");
+    write(&fixture.path("r/.claude/project.env"), &env);
+    write(
+        &fixture.path("r/.gitignore"),
+        "out.log\nsecret/\n.venv/\nbin\nnotes\n",
+    );
+    write(&fixture.path("r/probe.sh"), &probe.replace("$R", &main));
+    fixture.commit();
+    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+    write(&fixture.path("r/secret/key"), "key\n");
+    plant(&fixture);
+
+    let path = format!(
+        "{}:{}",
+        fixture.path("r").join(entry).display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut command = hook("verify");
+    command
+        .current_dir(fixture.path("wt"))
+        .env("HOME", fixture.path("home"))
+        .env("PATH", path);
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+/// `bwrap` binds what a linked `lib`, `libexec` or `include` leads to.
+#[test]
+fn a_link_beside_a_path_entry_reopens_nothing() {
+    if nested() {
+        return;
+    }
+    let plant = |fixture: &Fixture| {
+        executable(&fixture.path("r/.venv/bin/own-tool"), "#!/bin/sh\ntrue\n");
+        symlink("../secret", fixture.path("r/.venv/libexec")).expect("link");
+    };
+    let probe = "own-tool || exit 1\ncat '$R/.venv/libexec/key' && exit 1\ntrue\n";
+    from_a_worktree("beside", "", ".venv/bin", plant, probe);
+}
+
+#[test]
+fn a_linked_path_entry_reopens_nothing() {
+    if nested() {
+        return;
+    }
+    let plant = |fixture: &Fixture| symlink("secret", fixture.path("r/bin")).expect("link");
+    from_a_worktree("linked-entry", "", "bin", plant, "! cat '$R/secret/key'\n");
+}
+
+#[test]
+fn a_linked_allowed_read_reopens_nothing() {
+    if nested() {
+        return;
+    }
+    let plant = |fixture: &Fixture| symlink("secret", fixture.path("r/notes")).expect("link");
+    let probe = "! cat '$R/secret/key'\n";
+    from_a_worktree("linked-read", "$R/notes", "none", plant, probe);
+}
+
+/// `.env -> conf/prod`, where `conf` is a link too: neither inode changes when it is repointed.
+#[test]
+fn stops_when_a_step_repoints_a_middle_link_of_a_secret() {
+    if nested() {
+        return;
+    }
+    let fixture = Fixture::new("repointed", "TEST_CMD=\"ln -sfn other conf\"\n");
+    write(
+        &fixture.path("r/.gitignore"),
+        "out.log\n.env\nconf\nfirst/\nother/\n",
+    );
+    fixture.commit();
+    write(&fixture.path("r/first/prod"), "secret\n");
+    write(&fixture.path("r/other/prod"), "secret\n");
+    symlink("first", fixture.path("r/conf")).expect("link");
+    symlink("conf/prod", fixture.path("r/.env")).expect("link");
+
+    let out = fixture.verify(&[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("restore it"), "{}", out.stderr);
+}
+
+#[test]
+fn a_path_entry_of_a_worktree_kept_elsewhere_stays_closed() {
+    if nested() {
+        return;
+    }
+    let fixture = Fixture::new("elsewhere", "TEST_CMD=\"bash probe.sh\"\n");
+    let key = "wt/bin/key";
+    let probe = format!("! cat '{}'\n", fixture.path(key).display());
+    write(&fixture.path("r/probe.sh"), &probe);
+    fixture.commit();
+    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+    write(&fixture.path(key), "key\n");
+
+    let path = format!(
+        "{}:{}",
+        fixture.path("wt/bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = fixture.verify(&[("PATH", &path)]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
 /// Each canary refuses a tool that contains all but what that canary tries.
 #[test]
 fn every_canary_decides() {
