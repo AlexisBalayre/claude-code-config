@@ -192,6 +192,7 @@ export const metricsRecordSchema = z.object({
   run_url: z.string().nullable(),
   actor: z.string().nullable(),
   commit_sha: z.string().nullable(),
+  base_ref: z.string().nullable().describe("The base branch the round's diff was computed against; null when the poster recorded none."),
   source: z.literal("pr"),
   pr_number: z.number().int().nullable(),
   action: z.literal("review"),
@@ -279,10 +280,11 @@ export const dislikeRecordSchema = z.object({
   comment_url: z.string(),
   file: z.string(),
   finding_id: z.string(),
-  // The reviewer that raised it, from the PR's run records; null when they name none.
+  // The reviewer that raised it, from the PR's run records; null when they name none or more than one.
   area: reviewerAreaSchema.nullable(),
   fingerprint: z.string().nullable(),
-  // The comment as posted, marker line aside, cut to 2000 characters. Untrusted: it quotes the PR.
+  // The comment as posted, marker line aside, cut to 2000 characters.
+  // `text` and `file` are untrusted: the text quotes the PR, and its author chose the path.
   text: z.string(),
   disliked_by: z.array(z.object({ login: z.string(), at: z.string() })),
 });
@@ -290,6 +292,7 @@ export const dislikeRecordSchema = z.object({
 /** The poster's hand-off to the metrics step, written as `posted.json`. */
 export const postedRecordSchema = z.object({
   comments_posted: z.number().int(),
+  base_ref: z.string().optional(),
   // With the owner's cuts carried: the record takes it over the model's list.
   prior_importants: z.array(priorImportantSchema).optional(),
   // Only with REVIEW_DISLIKE_LOGINS set: the findings as posted, duplicates merged, so a

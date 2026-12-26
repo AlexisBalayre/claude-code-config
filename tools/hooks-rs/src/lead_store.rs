@@ -96,6 +96,16 @@ impl Lead {
         self.pinned.read(args)
     }
 
+    /// As `read`, but the bytes as git printed them.
+    pub(crate) fn read_bytes(&self, args: &[&str]) -> Option<Vec<u8>> {
+        let out = self.pinned.command().args(args).output().ok()?;
+        out.status.success().then_some(out.stdout)
+    }
+
+    pub(crate) fn store(&self) -> &Path {
+        self.pinned.store()
+    }
+
     /// The branch of the issue `issue` in the main checkout's repository, as `worker-launch`
     /// names it: `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `issue-<N>-<slug>`. It is the one such
     /// branch, or the end of the run.

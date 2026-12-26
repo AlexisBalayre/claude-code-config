@@ -15,6 +15,7 @@ mod frozen_paths;
 mod gate_lock;
 mod git_safety;
 mod grant;
+mod init;
 mod install_drafts;
 mod install_left;
 mod installed_plugins;
@@ -115,6 +116,7 @@ fn main() {
         "worktree-create" => worktree_create::run(rest),
         "worktree-remove" => worktree_remove::run(rest),
         "grant" => grant::run(rest),
+        "init" => init::run(rest),
         "lead" => lead::lead(rest),
         "workers" => lead::workers(rest),
         "memory-lint" => memory_lint::run(rest),

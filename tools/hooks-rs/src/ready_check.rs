@@ -62,7 +62,8 @@ pub(crate) fn visible_body(body: &str) -> String {
 
 /// What is wrong with a PR body's layout, empty when it is right. The rule is written here and
 /// in the `pr-description` template: the four headings; after `## Merge danger`, one of `Closes #N`,
-/// `Part of #N`, `Refs #N` or `No issue` alone on its line with no period; a
+/// `Part of #N`, `Refs #N` or `No issue` alone on its line with no period (with
+/// `TRACKER_ID_PATTERN` recorded, an id it matches may replace `#N`); a
 /// `Proof: <test|check|removal>: <evidence>` line after a blank line, as the last line of the
 /// body; no `Generated with` footer.
 pub(crate) fn body_layout(body: &str) -> Vec<String> {
@@ -96,7 +97,8 @@ pub(crate) fn body_layout(body: &str) -> Vec<String> {
     let danger = lines
         .iter()
         .position(|line| line.trim_end() == "## Merge danger");
-    let issue_line = |line: &str| {
+    let after = danger.map_or(&[][..], |danger| &lines[danger + 1..]);
+    let github = |line: &&str| {
         let line = line.trim_end();
         line == "No issue"
             || ["Closes #", "Part of #", "Refs #"].iter().any(|word| {
@@ -104,13 +106,27 @@ pub(crate) fn body_layout(body: &str) -> Vec<String> {
                     .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
             })
     };
-    let closed =
-        danger.and_then(|danger| (danger + 1..lines.len()).find(|&at| issue_line(lines[at])));
-    if danger.is_some() && closed.is_none() {
-        wrong.push(
-            "no \"Closes #N\", \"Part of #N\", \"Refs #N\" or \"No issue\" line of its own, with no period, after the Merge danger heading"
-                .to_owned(),
-        );
+    if danger.is_some() && !after.iter().any(github) {
+        // Read only now, and from the main checkout: a worktree's copy is its branch's own.
+        let (tracked, note) = match Config::load_main(crate::common::project_dir()).id_pattern() {
+            Ok(None) => (false, String::new()),
+            Ok(Some(id)) => (
+                after.iter().any(|line| {
+                    ["Closes ", "Part of ", "Refs "].iter().any(|word| {
+                        line.trim_end()
+                            .strip_prefix(word)
+                            .is_some_and(|ticket| id.is_match(ticket))
+                    })
+                }),
+                " (an id that matches TRACKER_ID_PATTERN may replace #N)".to_owned(),
+            ),
+            Err(error) => (false, format!(" ({error})")),
+        };
+        if !tracked {
+            wrong.push(format!(
+                "no \"Closes #N\", \"Part of #N\", \"Refs #N\" or \"No issue\" line of its own, with no period, after the Merge danger heading{note}"
+            ));
+        }
     }
     // The footer opens a line, after an emoji at most: the words inside a sentence are prose,
     // and the footer's last line is often a session link, so the last line is no test.
@@ -500,13 +516,16 @@ pub(crate) fn evaluate(
 
     let status = &state["object"]["status"]["context"];
     let description = text(&status["description"]);
-    let reviewed = status["state"] == "SUCCESS";
+    // A status belongs to the commit, which two PRs can share; its link names the PR.
+    let own = text(&status["targetUrl"]).ends_with(&format!("?pr={}", pr["number"]));
+    let reviewed = own && status["state"] == "SUCCESS";
+    let foreign = !own && status["state"] == "SUCCESS";
     let kept_from = description
         .strip_prefix("Verdict kept from ")
         .filter(|_| reviewed)
         .and_then(|rest| rest.split_once("; "))
         .map(|(named, _)| named);
-    // A green status is the bot's verdict, which no comment overrides.
+    // A success posted for this PR is the bot's verdict, which no comment overrides.
     let human = if reviewed {
         Err(Vec::new())
     } else {
@@ -541,15 +560,14 @@ pub(crate) fn evaluate(
     let round_count = rounds.len() + recorded as usize;
     rounds.extend(records.into_iter().map(|(_, at, sha)| (at, sha)));
     rounds.sort_by(|a, b| a.0.cmp(&b.0));
-    // What lets the review's three lines pass without a green status.
+    // What lets the review's three lines pass without a success posted for this PR.
     let stand_in = by_human.or_else(|| {
         // A round's importants outlive its record on ci/review-metrics, which can fail to
-        // persist, so a posted round rules the skip out. Two PRs can share a head, so only
-        // the status posted for this one counts.
+        // persist, so a posted round rules the skip out.
         let small = rounds.is_empty()
             && status["state"] == "PENDING"
             && description.starts_with("Not reviewed (small): ")
-            && text(&status["targetUrl"]).ends_with(&format!("?pr={}", pr["number"]))
+            && own
             && small_skip();
         small.then(|| {
             "; passed as a small PR, which REVIEW_SMALL_PR_LINES leaves unreviewed".to_owned()
@@ -645,6 +663,9 @@ pub(crate) fn evaluate(
         Some(state) => format!("{state} ({description})"),
         None => "no status on the head".to_owned(),
     };
+    if foreign {
+        detail += "; not posted for this PR";
+    }
     for reason in human.as_ref().err().into_iter().flatten() {
         detail += &format!("; {reason}");
     }
@@ -712,6 +733,7 @@ pub(crate) fn evaluate(
         Some(0) => "no blocking important in the head's verdict".to_owned(),
         Some(count) => format!("{count} blocking important finding(s) in the head's verdict"),
         None if reviewed => format!("the status counts no importants: {description}"),
+        None if foreign => "no verdict on the head: not posted for this PR".to_owned(),
         None if description.is_empty() => "no verdict on the head".to_owned(),
         None => format!("no verdict on the head: {description}"),
     };

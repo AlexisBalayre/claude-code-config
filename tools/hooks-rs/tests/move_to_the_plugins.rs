@@ -13,9 +13,9 @@ fn read(path: &str) -> String {
         .unwrap_or_else(|error| panic!("read {path}: {error}"))
 }
 
-/// The README Quickstart's `cp -R` copy takes `plugins/guards` and `plugins/lead-board` but not
-/// the other plugins or `.claude-plugin/shipped.txt`: with no shipped list there is nothing to
-/// compare, so the tests skip.
+/// A copy of the template may hold `plugins/guards` but not the other plugins or
+/// `.claude-plugin/shipped.txt`: with no shipped list there is nothing to compare, so the tests
+/// skip.
 fn is_a_copy() -> bool {
     !root().join("plugins/guards/PIN").is_file()
         || !root().join(".claude-plugin/shipped.txt").is_file()
@@ -38,6 +38,7 @@ fn local_path(line: &str) -> String {
     match (kind, name.expect("a name")) {
         // Renamed when it moved: Matt Pocock's plugin has a skill of the old name.
         (Some("skills"), "house-writing-rules") => ".claude/skills/writing-for-agents/".to_owned(),
+        (Some("skills"), "setup-project") => ".claude/skills/adapt-to-project/".to_owned(),
         (Some("skills"), name) => format!(".claude/skills/{name}/"),
         (Some("agents"), name) => format!(".claude/agents/{name}.md"),
         _ => panic!("{line} is neither a skill nor an agent"),

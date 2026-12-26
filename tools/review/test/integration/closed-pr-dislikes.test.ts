@@ -52,7 +52,8 @@ function workspace(records: (object[] | null)[]): string {
  * Runs the script with `gh` stubbed: `profile` is the default branch's project.env, null when it
  * has none, and `stored` the comment ids already recorded. Calls are logged as `<arguments>`, a
  * PUT's body goes to `puts`, and calls matching `refuse` fail with `refusal`. With `lost`, a
- * PUT is committed and then fails. `records` are PR 10's on the metrics branch.
+ * PUT is committed and then fails. With `blind`, no file can be looked up once a PUT was sent.
+ * With `twice`, the listing holds each comment twice. `records` are PR 10's on the metrics branch.
  */
 function record({
   comments = [] as Comment[],
@@ -62,6 +63,8 @@ function record({
   refusal = "gh: Server Error (HTTP 500)",
   refusals = 99,
   lost = false,
+  blind = false,
+  twice = false,
   records = [] as (object[] | null)[],
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "closed-pr-dislikes-"));
@@ -89,7 +92,7 @@ function record({
     ]),
   );
   if (profile !== null) writeFileSync(join(dir, "profile"), `${profile}\n`);
-  writeFileSync(join(dir, "comments"), JSON.stringify(listed));
+  writeFileSync(join(dir, "comments"), JSON.stringify(twice ? [...listed, ...listed] : listed));
   writeFileSync(join(dir, "nodes"), JSON.stringify(nodes));
   for (const id of stored) writeFileSync(join(dir, `stored-${id}`), "");
   writeFileSync(
@@ -111,6 +114,7 @@ case "$*" in
     [ -z "$LOST" ] || { id=\${4##*dislikes/}; : > "$dir/stored-\${id%.json}"; echo "$REFUSAL" >&2; exit 1; } ;;
   *contents/dislikes/*)
     id=\${2##*dislikes/}; id=\${id%%.json*}
+    if [ -n "$BLIND" ] && grep -q -- '-X PUT' "$dir/gh.log"; then echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; fi
     [ -f "$dir/stored-$id" ] || { echo "${NOT_FOUND}" >&2; exit 1; }
     echo sha ;;
   *pulls/comments\\?*)
@@ -137,6 +141,7 @@ esac
         REFUSAL: refusal,
         REFUSALS: String(refusals),
         LOST: lost ? "1" : "",
+        BLIND: blind ? "1" : "",
       },
     },
   );
@@ -147,7 +152,7 @@ esac
     const { branch, content } = JSON.parse(line);
     return { branch, record: dislikeRecordSchema.parse(JSON.parse(Buffer.from(content, "base64").toString("utf8"))) };
   });
-  return { status: result.status, stdout: result.stdout, calls, puts, queries: lines("queries") };
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr, calls, puts, queries: lines("queries") };
 }
 
 describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
@@ -215,6 +220,7 @@ describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
     ["no record of the PR", []],
     ["no finding worded as the comment's", [[finding("quality", "important", "Another defect.")]]],
     ["records that disagree", [[finding()], [finding("perf")]]],
+    ["the description on another file", [[{ ...finding(), file: "b.ts" }]]],
   ])("records no area, and warns, with %s", (_case, records) => {
     const run = record({ comments: [{}], records });
     expect(run.status).toBe(0);
@@ -240,10 +246,25 @@ describe("the 👎 on closed pull requests", { timeout: 30_000 }, () => {
     expect(run.puts).toHaveLength(1);
   });
 
-  it("fails when the write is refused every time", () => {
-    const run = record({ comments: [{}], refuse: "-X PUT" });
+  it("fails with the write's error when it is refused every time, the lookups after it failing too", () => {
+    const run = record({ comments: [{}], refuse: "-X PUT", refusal: "gh: Conflict (HTTP 409)", blind: true });
     expect(run.status).not.toBe(0);
     expect(run.calls.filter((call) => call.includes("-X PUT"))).toHaveLength(5);
+    expect(run.stderr).toContain("HTTP 409");
+    expect(run.stderr).not.toContain("HTTP 502");
+  });
+
+  it("records a comment the listing holds twice once", () => {
+    const run = record({ comments: [{}], twice: true });
+    expect(run.status).toBe(0);
+    expect(run.puts).toHaveLength(1);
+  });
+
+  it("says so when it read only the newest comments", () => {
+    // The stub serves the whole listing as every page, so one full page is a history past the bound.
+    const run = record({ comments: Array.from({ length: 100 }, () => ({ body: "LGTM", by: [] })) });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain("::warning::only the newest 3000 review comments were read");
   });
 
   it("takes a write whose response was lost as done", () => {

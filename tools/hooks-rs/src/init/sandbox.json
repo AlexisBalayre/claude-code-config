@@ -1,0 +1,10 @@
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "denyWrite": ["./.claude/bin", "./.claude/project.env", "./.git"]
+    }
+  }
+}

@@ -70,7 +70,7 @@ The comment opens with a confidence score out of 5, an impact tag, a merge verdi
 
 ## How many pushes it reviews
 
-A push is reviewed only while the PR has had fewer than 5 review rounds; after that a push leaves `claude-review` pending until a `@claude review` comment. A comment is always reviewed, and its round counts toward the 5, a partial one included. A round that errored does not count. To change the number, set a repository variable in your repository:
+A push is reviewed only while the PR has had fewer than 5 review rounds; after that a push leaves `claude-review` pending until a `@claude review` comment, unless the head already holds a verdict posted for this PR; another PR's verdict on a shared commit turns `pending`. A comment is always reviewed, and its round counts toward the 5, a partial one included. A round that errored does not count. To change the number, set a repository variable in your repository:
 
 ```bash
 gh variable set REVIEW_MAX_ROUNDS --body 1
@@ -88,10 +88,18 @@ Off by default. Set the key in `.claude/project.env` on your default branch:
 REVIEW_HOLD_READY_PUSHES="true"
 ```
 
-A push to a ready PR then starts no model review, before the first round too: the new head gets a pending `claude-review` status that says to comment `@claude review`. Opening a PR and marking it ready are reviewed as before, so a PR put back to draft is reviewed when it is marked ready again. A push that only rebases, or only fixes the minors of a clean round, still keeps its verdict, as does a head already reviewed for this PR; another PR's `success` on a shared commit turns `pending`. A small PR under `REVIEW_SMALL_PR_LINES` with no round keeps its `Not reviewed (small)` status. Two limits:
+A push to a ready PR then starts no model review, before the first round too: the new head gets a pending `claude-review` status that says to comment `@claude review`. Opening a PR and marking it ready are reviewed as before, so a PR put back to draft is reviewed when it is marked ready again. A push that only rebases, or only fixes the minors of a clean round, still keeps its verdict when that round was reviewed against the PR's current base, as does a head whose `success` for this PR already stands (a reviewed head left `failure` is held); another PR's `success` on a shared commit turns `pending`. A small PR under `REVIEW_SMALL_PR_LINES` with no round keeps its `Not reviewed (small)` status. Two limits:
 
 - A push still cancels an `@claude review` run that is waiting, and nothing then reviews the new head until you post the comment again.
 - A push that lands while a review is starting can stop that run, and the new head is held: comment again.
+
+## After a change of base
+
+A verdict computed against the old base must not let a retargeted PR merge. This template's [base-change workflow](../../.github/workflows/claude-review-base-change.yml) marks the head's `claude-review` status `pending` when a PR changes base, a fork or conflicted PR included; `@claude review full` then reviews it against the new base. A fork push to a head that holds a `success` turns it `pending` too, as does reopening a fork PR, since that `success` can date from before a change of base. The reusable workflow does not bring this marker: copy that file to your default branch (it checks out nothing and needs no secret), or comment `@claude review full` after each change of base. Not covered:
+
+- A fork PR whose head's latest `claude-review` status is another PR's, such as one never reviewed that borrows that PR's commit, keeps it through a change of base: the fork's author picks the head, so the marker leaves another PR's status there.
+- A PR from the repository itself that pushes back to an old head after a change of base gets that head's old `success` back when no review runs on the push: on a conflicted or draft PR, a push by someone [who cannot trigger the review](#who-can-trigger-it), or one made while the PR is closed.
+- A write that fails leaves the old verdict until the next review run.
 
 ## Rule a finding a false positive
 

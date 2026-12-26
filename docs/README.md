@@ -15,8 +15,9 @@ Documentation for this project, organised with [Diátaxis](https://diataxis.fr/)
 obligations only, while system description lives in `reference/`. Unfamiliar term? See the
 [Glossary](glossary.md).
 
-Pages still carrying `TODO(adapt)` markers are skeletons; `/core:adapt-to-project` fills them from the
-codebase.
+A template release ships the files under `skeleton/` in place of this repository's own docs. In a
+copy, a page still carrying `TODO(adapt)` markers is a skeleton; `/guards:setup-project` fills it from
+the codebase.
 
 ## Conventions index
 
@@ -24,12 +25,12 @@ Per-area rules. Read the one for the area you are changing.
 
 - [core](conventions/core.md) — language-agnostic obligations: altitude/YAGNI, comments, errors, logging, naming and structure
 - [testing](conventions/testing.md) — testing obligations
-- Area docs (`conventions/<area>.md`, each with a `.claude/rules/<area>-conventions.md` symlink to it) are added per project by `/core:adapt-to-project`
+- Area docs (`conventions/<area>.md`, each with a `.claude/rules/<area>-conventions.md` symlink to it) are added per project by `/guards:setup-project`
 
 ## Reference and explanation
 
 - [explanation/claude-directory.md](explanation/claude-directory.md): what loads when, what `.claude/` holds and what the plugins carry, and how to extend each layer
-- [how-to/adopt-the-plugins.md](how-to/adopt-the-plugins.md): wire the `review` and `guards` plugins into your repository, and pin a release
+- [how-to/adopt-the-plugins.md](how-to/adopt-the-plugins.md): set your repository up from the installed plugins, and pin a release
 - [how-to/move-to-the-plugins.md](how-to/move-to-the-plugins.md): move a project that copied the template's skills, agents and hooks to the plugins
 - [how-to/run-a-lead-and-workers.md](how-to/run-a-lead-and-workers.md): run several issues at once with a lead and worker sessions, from your side: who decides what, the day, one issue from filing to merge
 - [how-to/sync-template-releases.md](how-to/sync-template-releases.md): bring a copy of the template's workflows, tools and setup files to a `template-vX.Y.Z` release with `claude-hooks template-sync`
@@ -40,4 +41,5 @@ Per-area rules. Read the one for the area you are changing.
 - [explanation/security-model.md](explanation/security-model.md): trust boundaries, authn/authz, secrets, input validation (the `core:security-reviewer` spec)
 - [explanation/claude-code-practices.md](explanation/claude-code-practices.md): the Claude Code practices this setup is built on, each with its why and where it is applied
 - [adr/](adr/README.md) — how to record a decision, plus the template
+- [agents/](agents/issue-tracker.md): the issue tracker, triage labels and domain docs, as the engineering skills read them
 - [glossary.md](glossary.md) — shared vocabulary

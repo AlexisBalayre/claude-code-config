@@ -2,7 +2,7 @@ use crate::common::{git, project_dir};
 use crate::session::cwd;
 use std::process::{Command, Stdio};
 
-const PR_LINE: &str = r#".[] | "    #\(.number) \(.headRefName | gsub("[^A-Za-z0-9._/-]"; "?") | .[:60]) @\(.headRefOid[:7]) review: \(([.statusCheckRollup[] | select(.context == "claude-review") | .state][0]) // "none")""#;
+const PR_LINE: &str = r#".[] | "    #\(.number) \(.headRefName | gsub("[^A-Za-z0-9._/-]"; "?") | .[:60]) @\(.headRefOid[:7]) review: \(("?pr=\(.number)" as $own | [.statusCheckRollup[] | select(.context == "claude-review" and ((.targetUrl // "") | endswith($own))) | .state][0]) // "none")""#;
 
 // Paths and branch names are chosen by whoever made the worktree and land in Claude's
 // context: keeping them to path-safe bytes stops one faking a line or a tag of this output.
@@ -81,6 +81,10 @@ pub fn run() {
         .stderr(Stdio::null())
         .output();
     if let Ok(prs) = prs {
+        if !prs.status.success() {
+            println!("- open PRs: not read, `gh pr list` failed");
+            return;
+        }
         let lines = String::from_utf8_lossy(&prs.stdout);
         if !lines.trim_end_matches('\n').is_empty() {
             println!("- open PRs:\n{}", lines.trim_end_matches('\n'));

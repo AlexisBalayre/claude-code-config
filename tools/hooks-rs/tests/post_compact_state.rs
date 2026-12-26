@@ -9,6 +9,7 @@ use std::process::Command;
 const GH_STUB: &str = r#"#!/bin/sh
 echo "$*" >"$GH_LOG"
 printf '%s' "$GH_OUT"
+exit "${GH_EXIT:-0}"
 "#;
 
 const HEADING: &str = "Live state after compaction (read now; trust it over the summary):\n";
@@ -149,6 +150,42 @@ fn gh_lines_follow_an_open_prs_heading() {
     assert!(call.starts_with(want), "gh was called with {call:?}");
 }
 
+/// The `--jq` program the hook hands `gh`, run by `jq` on what `gh pr list` would answer.
+#[test]
+fn the_pr_line_reads_no_review_status_posted_for_another_pr() {
+    let fixture = Fixture::new("gh-jq");
+    run(&mut fixture.hook_with_gh(""), "{}");
+    let call = std::fs::read_to_string(fixture.root.join("gh.log")).expect("the gh call");
+    let (_, program) = call.split_once("--jq ").expect("a --jq program");
+    let pr = |number: u64, link: serde_json::Value| {
+        json!({"number": number, "headRefName": "feature/x", "headRefOid": "abc1234def",
+               "statusCheckRollup": [{"context": "claude-review", "state": "SUCCESS", "targetUrl": link}]})
+    };
+    let prs = json!([
+        pr(1, json!("u?pr=1")),
+        pr(2, json!("u?pr=1")),
+        pr(1, json!("u?pr=11")),
+        pr(1, json!(null)),
+    ]);
+    let listed = fixture.root.join("prs.json");
+    std::fs::write(&listed, prs.to_string()).expect("write the PR list");
+    let mut jq = Command::new("jq");
+    jq.args(["-r", program.trim_end()]).arg(&listed);
+    let out = run(&mut jq, "");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let states: Vec<_> = out
+        .stdout
+        .lines()
+        .filter_map(|line| line.rsplit_once("review: ").map(|(_, state)| state))
+        .collect();
+    assert_eq!(
+        states,
+        ["SUCCESS", "none", "none", "none"],
+        "{}",
+        out.stdout
+    );
+}
+
 #[test]
 fn gh_printing_nothing_leaves_out_the_open_prs_heading() {
     let fixture = Fixture::new("gh-empty");
@@ -156,6 +193,19 @@ fn gh_printing_nothing_leaves_out_the_open_prs_heading() {
     assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     assert!(out.stdout.starts_with(HEADING), "{}", out.stdout);
     assert!(!out.stdout.contains("open PRs"), "{}", out.stdout);
+}
+
+#[test]
+fn a_failing_gh_is_said_rather_than_read_as_no_open_pr() {
+    let fixture = Fixture::new("gh-fails");
+    let out = run(fixture.hook_with_gh("").env("GH_EXIT", "1"), "{}");
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(
+        out.stdout
+            .ends_with("\n- open PRs: not read, `gh pr list` failed\n"),
+        "{}",
+        out.stdout
+    );
 }
 
 #[test]

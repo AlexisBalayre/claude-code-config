@@ -1,6 +1,6 @@
 # 0004. A project is a layer on this source, and plugin releases are tagged
 
-- Status: accepted
+- Status: accepted, superseded in part by [0006](0006-ship-the-obsidian-vault-skill-in-engineering.md)
 - Date: 2026-12-21
 - Supersedes in part: [0001](0001-ship-the-library-as-plugins.md), its rule that a release has no tag
 

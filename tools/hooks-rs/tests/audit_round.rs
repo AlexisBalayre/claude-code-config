@@ -305,3 +305,168 @@ fn the_title_is_audited_and_checked_for_dashes() {
     let out = fixture.round(&["--title"]);
     assert_eq!(out.code, 2, "{}", out.text());
 }
+
+#[test]
+fn a_short_diff_is_printed_before_the_verdict() {
+    let fixture = Fixture::new("round-diff");
+    let body = fixture.body(BODY);
+    let out = fixture.round(&["--diff", "--body", body.to_str().unwrap()]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(last(&out), "PASS");
+    assert!(out.stdout.contains("\nstore: "), "{}", out.stdout);
+    assert!(out.stdout.contains("\ndiff: 7 lines, "), "{}", out.stdout);
+    assert!(out.stdout.contains("\n+++ b/b.txt\n"), "{}", out.stdout);
+    assert!(out.stdout.contains("\n+fine\n"), "{}", out.stdout);
+    assert!(!fixture.work.join("logs").exists());
+}
+
+#[test]
+fn a_long_diff_is_not_shown_and_its_log_holds_all_of_it() {
+    let fixture = Fixture::new("round-diff-long");
+    let long = format!("{}the last line\n", "a line of the file\n".repeat(900));
+    fixture.commit("long.txt", &long, "Agent-Session: w-1");
+    let out = fixture.round(&["--diff"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let header = out
+        .stdout
+        .lines()
+        .find(|line| line.starts_with("diff: "))
+        .expect("a diff line");
+    assert!(header.contains("NOT SHOWN"), "{header}");
+    assert!(
+        !out.stdout.contains("+a line of the file"),
+        "{}",
+        out.stdout
+    );
+    let head = common::git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let name = format!("audit-diff-{}.diff", &head[..7]);
+    let log = fixture.work.join("logs").join(name);
+    assert!(header.contains(log.to_str().unwrap()), "{header}");
+    let text = std::fs::read_to_string(&log).expect("read the log");
+    assert!(text.ends_with("+the last line\n"), "{text}");
+    let lines = text.lines().count();
+    let size = format!("diff: {lines} lines, {} bytes,", text.len());
+    assert!(header.starts_with(&size), "{header}");
+}
+
+#[test]
+fn a_diff_hides_no_character_no_deletion_and_no_file_an_attribute_names() {
+    let fixture = Fixture::new("round-diff-hidden");
+    git(&fixture.tree, &["rm", "-q", "a.txt"]);
+    write(&fixture.tree.join(".gitattributes"), "* -diff\n");
+    fixture.commit("c.txt", "x\u{202e}y\u{200b}z\0\r\n", "Agent-Session: w-1");
+    let out = fixture.round(&["--diff"]);
+    assert!(out.stdout.contains("\n-a\n"), "{}", out.stdout);
+    let shown = r"+x\u202ey\u200bz\u0000\u000d";
+    assert!(out.stdout.contains(shown), "{}", out.stdout);
+}
+
+#[test]
+fn a_diff_is_shown_up_to_14_000_bytes_as_escaped_and_not_one_past() {
+    let fixture = Fixture::new("round-diff-limit");
+    let round = |line: String| {
+        fixture.commit("c.txt", &format!("{line}\n"), "Agent-Session: w-1");
+        fixture.round(&["--diff"])
+    };
+    let size = |out: &Output| -> usize {
+        let header = out.stdout.lines().find(|line| line.starts_with("diff: "));
+        let bytes = header.and_then(|line| line.split(", ").nth(1));
+        let number = bytes.and_then(|text| text.split(' ').next());
+        number.and_then(|n| n.parse().ok()).expect("a size")
+    };
+    let overhead = size(&round("x".into())) - 1;
+    let at = round("x".repeat(14_000 - overhead));
+    assert_eq!(size(&at), 14_000);
+    assert!(!at.stdout.contains("NOT SHOWN"), "{}", at.stdout);
+    let past = round("x".repeat(14_001 - overhead));
+    assert!(past.stdout.contains("NOT SHOWN"), "{}", past.stdout);
+    // About 3,000 bytes as git prints them, 18,000 as shown.
+    let tabs = round("\t".repeat(3_000));
+    assert!(tabs.stdout.contains("NOT SHOWN"), "{}", tabs.stdout);
+}
+
+#[test]
+fn a_diff_shows_a_gitlink_whatever_the_git_config_says() {
+    let fixture = Fixture::new("round-diff-gitlink");
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let link = format!("160000,{sha},sub");
+    git(
+        &fixture.tree,
+        &["update-index", "--add", "--cacheinfo", &link],
+    );
+    git(
+        &fixture.tree,
+        &["commit", "-qm", "gitlink", "-m", "Agent-Session: w-1"],
+    );
+    let config = fixture.tmp.path().join("gitconfig");
+    write(
+        &config,
+        "[diff]\n\tsubmodule = log\n\tignoreSubmodules = all\n",
+    );
+    let mut command = fixture.command(&fixture.main);
+    command.env("GIT_CONFIG_GLOBAL", &config);
+    let out = run(command.args(["w-1", "--diff"]), "");
+    let shown = format!("\n+Subproject commit {sha}\n");
+    assert!(out.stdout.contains(&shown), "{}", out.text());
+}
+
+#[test]
+fn a_diff_log_that_cannot_be_written_stops_the_round() {
+    let fixture = Fixture::new("round-diff-log");
+    fixture.commit("long.txt", &"a line\n".repeat(3000), "Agent-Session: w-1");
+    std::fs::create_dir_all(&fixture.work).expect("create the state directory");
+    write(&fixture.work.join("logs"), "a file\n");
+    let out = fixture.round(&["--diff"]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(!out.stdout.contains("PASS"), "{}", out.stdout);
+}
+
+#[test]
+fn a_linked_diff_log_is_not_written_through() {
+    let fixture = Fixture::new("round-diff-log-link");
+    fixture.commit("long.txt", &"a line\n".repeat(3000), "Agent-Session: w-1");
+    let head = common::git_stdout(&fixture.tree, &["rev-parse", "HEAD"]);
+    let logs = fixture.work.join("logs");
+    std::fs::create_dir_all(&logs).expect("create the log directory");
+    let victim = fixture.work.join("victim");
+    write(&victim, "kept\n");
+    let log = logs.join(format!("audit-diff-{}.diff", &head[..7]));
+    std::os::unix::fs::symlink(&victim, log).expect("plant the link");
+    let out = fixture.round(&["--diff"]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "kept\n");
+}
+
+#[test]
+fn a_diff_git_fails_to_print_stops_the_round() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("round-diff-git-fails");
+    let bin = fixture.tmp.path().join("bin");
+    common::writing_executable(|| {
+        let shim = bin.join("git");
+        write(
+            &shim,
+            "#!/bin/sh\nfor a; do [ \"$a\" = -U3 ] && exit 1; done\nPATH=\"$REAL_PATH\" exec git \"$@\"\n",
+        );
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    });
+    let path = std::env::var("PATH").expect("PATH");
+    let mut command = fixture.command(&fixture.main);
+    command
+        .env("REAL_PATH", &path)
+        .env("PATH", format!("{}:{path}", bin.display()));
+    let out = run(command.args(["w-1", "--diff"]), "");
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(
+        out.stderr.contains("could not read the range"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_repeated_diff_flag_is_refused() {
+    let fixture = Fixture::new("round-diff-twice");
+    let out = fixture.round(&["--diff", "--diff"]);
+    assert_eq!(out.code, 2, "{}", out.text());
+}

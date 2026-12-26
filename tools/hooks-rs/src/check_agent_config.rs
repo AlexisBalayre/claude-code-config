@@ -52,7 +52,7 @@ fn names_in(dir: &str, suffix: &str) -> Vec<String> {
 
 /// Whether the frontmatter lists a path: a `- ` item between an opening `---` on line 1 and the
 /// closing one.
-fn lists_paths(doc: &str) -> bool {
+pub fn lists_paths(doc: &str) -> bool {
     let mut lines = doc.lines();
     lines.next() == Some("---")
         && lines
@@ -61,24 +61,29 @@ fn lists_paths(doc: &str) -> bool {
             .any(|item| !item.trim_matches('"').is_empty())
 }
 
-/// How the conventions docs and their rules have drifted apart. A doc with `paths:` needs
-/// `.claude/rules/<area>-conventions.md` as a symlink to it: without one, Claude Code never
-/// injects the doc.
-fn rules_drift() -> Vec<String> {
-    let mut drift = Vec::new();
-    for name in names_in("docs/conventions", ".md") {
-        let area = name.trim_end_matches(".md");
-        let doc = format!("docs/conventions/{name}");
-        let rule = format!(".claude/rules/{area}-conventions.md");
-        let target = format!("../../{doc}");
-        if !fs::read(&doc).is_ok_and(|text| lists_paths(&String::from_utf8_lossy(&text))) {
-            if fs::symlink_metadata(&rule).is_ok() {
-                drift.push(format!("{doc} has no paths:, so {rule} must not exist"));
-            }
-        } else if !fs::read_link(&rule).is_ok_and(|link| link == Path::new(&target)) {
-            drift.push(format!("{rule} must be a symlink to {target}"));
-        }
+/// What is wrong with the rule of the conventions doc for `area`, when something is. A doc with
+/// `paths:` needs `.claude/rules/<area>-conventions.md` as a symlink to it: without one, Claude
+/// Code never injects the doc.
+pub fn rule_drift(area: &str) -> Option<String> {
+    let doc = format!("docs/conventions/{area}.md");
+    let rule = format!(".claude/rules/{area}-conventions.md");
+    let target = format!("../../{doc}");
+    if !fs::read(&doc).is_ok_and(|text| lists_paths(&String::from_utf8_lossy(&text))) {
+        fs::symlink_metadata(&rule)
+            .is_ok()
+            .then(|| format!("{doc} has no paths:, so {rule} must not exist"))
+    } else {
+        (!fs::read_link(&rule).is_ok_and(|link| link == Path::new(&target)))
+            .then(|| format!("{rule} must be a symlink to {target}"))
     }
+}
+
+/// How the conventions docs and their rules have drifted apart.
+pub fn rules_drift() -> Vec<String> {
+    let mut drift: Vec<String> = names_in("docs/conventions", ".md")
+        .iter()
+        .filter_map(|name| rule_drift(name.strip_suffix(".md")?))
+        .collect();
     for name in names_in(".claude/rules", "-conventions.md") {
         let area = name.trim_end_matches("-conventions.md");
         let doc = format!("docs/conventions/{area}.md");

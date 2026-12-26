@@ -33,13 +33,39 @@ fn an_empty_agent_worker_gets_no_decision() {
 fn a_name_that_is_no_worker_name_is_denied_with_no_request() {
     let lead = Lead::new("wp-bad-name");
     for name in [
-        "lead", "W5-12", "w5-", "-12", "5w-12", "w5-12a", "w5-12-3", "w5 -12", "w5-012", "w5-0",
+        "lead",
+        "W5-12",
+        "w5-",
+        "-12",
+        "5w-12",
+        "w5-12a",
+        "w5-12-3",
+        "w5 -12",
+        "w5-012",
+        "w5-0",
+        "w5-a.b-12",
+        "w5-a:b-12",
+        "w5-a b-12",
+        "w5-01-12",
+        "w5-ENG-012",
     ] {
         let verdict = lead.ask_as(name, lead.tmp.path(), "Read", json!({"file_path": "/x"}));
         assert_eq!(verdict.behavior, "deny", "name: {name:?}");
         assert!(verdict.message.contains("AGENT_WORKER"), "name: {name:?}");
     }
     assert_eq!(lead.requests(), 0);
+}
+
+#[test]
+fn a_name_with_a_lettered_id_of_digits_and_underscores_is_a_worker_name() {
+    let lead = Lead::new("wp-lettered-name");
+    let input = json!({"file_path": "/x"});
+    let verdict = lead.ask_as("w5-A_b2-12", lead.tmp.path(), "Read", input);
+    assert!(
+        !verdict.message.contains("AGENT_WORKER"),
+        "{}",
+        verdict.message
+    );
 }
 
 #[test]

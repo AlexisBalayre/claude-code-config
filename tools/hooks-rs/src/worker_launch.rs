@@ -3,12 +3,12 @@ use crate::common::{agent_work, git, lock_within, main_pin, Config};
 use crate::installed_plugins::{enabled, install_path, installed};
 use crate::plugin_dirs::{plugin_dir, PLUGINS};
 use crate::ready_check::gh_json_within;
-use crate::worker_permission::issue_of;
+use crate::worker_permission::{is_number, issue_of, ticket_id};
 use crate::worker_sign;
 use crate::worker_tmux::Tmux;
 use crate::worktree_create::{create, refuse_links, valid_name};
 use regex_lite::Regex;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::fs::{File, Permissions};
 use std::io::{ErrorKind, Read, Write};
@@ -36,6 +36,22 @@ const PROMPT_PLACEHOLDERS: [&str; 9] = [
     "@REPO@",
 ];
 
+/// The top-level keys `worker-settings.json` may hold: the built-in template's, and `env`, which
+/// a project sets to give its workers a variable (`CARGO_HOME`).
+const SETTINGS_KEYS: [&str; 11] = [
+    "autoCompactWindow",
+    "disableClaudeAiConnectors",
+    "disableWorkflows",
+    "enableArtifact",
+    "enabledPlugins",
+    "env",
+    "includeGitInstructions",
+    "permissions",
+    "promptSuggestionEnabled",
+    "sandbox",
+    "skillOverrides",
+];
+
 // A settings.json is a few kilobytes.
 const SETTINGS_LIMIT: u64 = 1 << 20;
 // Claude Code reads local files for it; far past that, it is hung. It runs under the queue's
@@ -43,6 +59,13 @@ const SETTINGS_LIMIT: u64 = 1 << 20;
 const PLUGIN_LIST_LIMIT: Duration = Duration::from_secs(10);
 
 const TITLE_WAIT: Duration = Duration::from_secs(5);
+
+// A token is a few hundred bytes.
+const TOKEN_LIMIT: u64 = 1 << 12;
+
+// Run in the worker's window with the token file as $1, then the claude command: the token goes
+// from the file to the environment, so no process argument holds it.
+const WITH_TOKEN: &str = r#"GH_TOKEN=$(tr -d '[:space:]' < "$1") && [ -n "$GH_TOKEN" ] || { echo 'worker-launch: the GitHub token file is empty or unreadable' >&2; exit 1; }; export GH_TOKEN; shift; exec "$@""#;
 
 // In the state directory: one launch a line, oldest first, as a JSON array of the worker's name
 // and its claude arguments.
@@ -132,7 +155,7 @@ fn reserved(arg: &str) -> bool {
 
 // The user's credentials, which a worker could read and post in a comment on its own issue.
 // WORKER_ALLOWED_READS reopens to the sandbox what a worker needs of them.
-const DENIED_READS: [&str; 25] = [
+const DENIED_READS: [&str; 26] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -158,6 +181,8 @@ const DENIED_READS: [&str; 25] = [
     "~/.pypirc",
     "~/.config/gcloud",
     "~/.azure",
+    // macOS opens a keychain file in the reading process, so this deny covers its items.
+    "~/Library/Keychains",
 ];
 
 /// The paths a worker's sandbox hides from reads, as `Read` deny patterns: a deny added to
@@ -297,6 +322,28 @@ pub(crate) fn belongs_to(dir: &str, key: &str) -> bool {
     !dir.contains('/') && (dir == key || dir.starts_with(&format!("{key}-")))
 }
 
+fn bad_name(name: &str) -> String {
+    format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number, or with TRACKER_ID_PATTERN a tracker id such as ENG-12 (got '{name}')")
+}
+
+/// Refuse a worker whose ticket id the recorded `TRACKER_ID_PATTERN` does not match, and, with
+/// none recorded, an issue that is no number.
+fn check_ticket(config: &Config, name: &str, issue: &str) -> Result<(), String> {
+    let Some(pattern) = config.id_pattern()? else {
+        return is_number(issue).then_some(()).ok_or_else(|| bad_name(name));
+    };
+    let prefix = config.get("WORKER_TRACKER_ID_PREFIX");
+    if !prefix.trim().is_empty() && !is_number(issue) {
+        return Err(format!(
+            "with WORKER_TRACKER_ID_PREFIX set, the worker name is <handle>-<N>, N a number (got '{name}')"
+        ));
+    }
+    let ticket = ticket_id(config, issue).unwrap_or_else(|| issue.to_owned());
+    pattern.is_match(&ticket).then_some(()).ok_or_else(|| {
+        format!("ticket id '{ticket}' of worker '{name}' does not match TRACKER_ID_PATTERN")
+    })
+}
+
 /// `WORKER_SSH_AGENT_SOCK`, the one Unix socket the sandbox opens to a worker, links resolved
 /// so that the rule names the socket itself; None when unset.
 fn agent_socket(config: &Config) -> Result<Option<String>, String> {
@@ -325,6 +372,40 @@ fn agent_socket(config: &Config) -> Result<Option<String>, String> {
         .ok_or_else(|| {
             format!("WORKER_SSH_AGENT_SOCK must name an existing socket by an absolute or ~/ path (got '{value}')")
         })
+}
+
+/// The paths of `WORKER_GH_TOKEN_FILE`, the file holding the token a worker's `gh` uses: as
+/// written and with links resolved; None when the key is empty. The file is read here only to
+/// stop a launch that would give the worker no token.
+fn token_file(config: &Config) -> Result<Option<[String; 2]>, String> {
+    let value = config.get("WORKER_GH_TOKEN_FILE");
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let path = match value.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME").map(|home| Path::new(&home).join(rest)),
+        None => Some(PathBuf::from(value)),
+    };
+    // The value is not echoed: it could be the token itself, pasted in place of a path.
+    let Some(path) = path.filter(|path| path.is_absolute()) else {
+        return Err("WORKER_GH_TOKEN_FILE must name a file by an absolute or ~/ path".into());
+    };
+    let failed = |reason: String| format!("WORKER_GH_TOKEN_FILE names {value}: {reason}");
+    let real = path
+        .canonicalize()
+        .map_err(|error| failed(error.to_string()))?;
+    let (Some(path), Some(real)) = (path.to_str(), real.to_str()) else {
+        return Err(failed("its path is not UTF-8".into()));
+    };
+    let bytes = read_regular(real, TOKEN_LIMIT).map_err(|error| failed(error.to_string()))?;
+    match bytes.trim_ascii() {
+        [] => Err(failed("it is empty".into())),
+        word if word.iter().all(u8::is_ascii_graphic) => {
+            Ok(Some([path.to_owned(), real.to_owned()]))
+        }
+        _ => Err(failed("it holds more than one word".into())),
+    }
 }
 
 /// `key`'s value in `config`, or `default` when it is unset or empty.
@@ -446,10 +527,10 @@ fn refresh(tree: &Path, exe: &str) -> Result<(), String> {
         })
 }
 
-/// The worker template `file`: the main checkout's own copy, else the one of its `guards` plugin,
+/// The session template `file`: the main checkout's own copy, else the one of its `guards` plugin,
 /// which may be newer than the binary, else `built_in`, the binary's. A file that is absent falls
 /// back, one that cannot be read is an error, so a broken copy never hides.
-fn template(main: &Path, file: &str, built_in: &str) -> Result<String, String> {
+pub(crate) fn template(main: &Path, file: &str, built_in: &str) -> Result<String, String> {
     let plugins = PLUGINS.map(|plugins| format!("{plugins}/guards/worker"));
     for dir in std::iter::once(".claude/worker".to_owned()).chain(plugins) {
         let path = main.join(dir).join(file);
@@ -799,7 +880,7 @@ pub fn run(args: &[String]) {
         exit(2)
     };
     let Some(issue) = issue_of(name) else {
-        refuse(&format!("the worker name must be <handle>-<N>, a lowercase handle and an issue number (got '{name}')"))
+        refuse(&bad_name(name))
     };
     // The title is the launcher's own option, taken out before claude's arguments are checked.
     let mut extra = extra.to_vec();
@@ -849,6 +930,8 @@ pub fn run(args: &[String]) {
         refuse("extensions.worktreeConfig is on, so a worker could write config the hooks run; turn it off with `git config --unset extensions.worktreeConfig`")
     }
     let config = Config::load(&main);
+    // Before anything is created too.
+    check_ticket(&config, name, issue).unwrap_or_else(|error| refuse(&error));
     // Before anything is created, and only for --queue: a direct launch has no cap.
     let cap = if queue {
         cap(&config).unwrap_or_else(|error| refuse(&error))
@@ -857,6 +940,7 @@ pub fn run(args: &[String]) {
     };
     // Before anything is created too.
     let agent = agent_socket(&config).unwrap_or_else(|error| refuse(&error));
+    let token = token_file(&config).unwrap_or_else(|error| refuse(&error));
     let read = |file: &str, built_in: &str| {
         template(&main, file, built_in).unwrap_or_else(|error| refuse(&error))
     };
@@ -864,8 +948,19 @@ pub fn run(args: &[String]) {
         "worker-settings.json",
         include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json")),
     );
-    let mut settings: Value = serde_json::from_str(&settings)
+    let settings: Map<String, Value> = serde_json::from_str(&settings)
         .unwrap_or_else(|error| refuse(&format!("worker-settings.json: {error}")));
+    // They go above the user's own settings, so a key the launcher does not expect, mistyped or
+    // one that runs a command (`hooks`, `apiKeyHelper`), stops the launch. Values are not checked.
+    if let Some(key) = settings
+        .keys()
+        .find(|key| !SETTINGS_KEYS.contains(&key.as_str()))
+    {
+        refuse(&format!(
+            "worker-settings.json: `{key}` is not an accepted key; remove or fix it, or, when the template gained it, run `bash setup.sh`, or the guards plugin's `claude-hooks-setup`, to update the binary"
+        ))
+    }
+    let mut settings = Value::Object(settings);
     let signing = worker_sign::check(&main, &config, &settings, agent.is_some(), &denied_reads);
     if let Some(warning) = signing.unwrap_or_else(|error| refuse(&error)) {
         eprintln!("worker-launch: {warning}");
@@ -1187,6 +1282,9 @@ pub fn run(args: &[String]) {
         // The main one is normally absent. Linux binds /dev/null over a missing denied path,
         // and git dies on an empty commondir.
         .chain(cfg!(target_os = "macos").then(|| format!("{git_dir}/commondir")));
+    // The `gh` configuration of a worker with a token: its own, since the user's folder is denied
+    // and `gh` stops on a config it cannot read.
+    let gh_config = token.as_ref().map(|_| format!("{work}/gh-config"));
     // All of .git/info, not only its attributes file: the sandbox follows links, so a worker
     // denied the file alone could swap in an info directory of its own. All of the worktree's
     // .claude: its hooks and status line run outside the sandbox from there, sessions load their
@@ -1207,6 +1305,10 @@ pub fn run(args: &[String]) {
             format!("{start}/.claude"),
             exe_path.clone(),
         ])
+        // Hooks run `gh` outside the sandbox with this config, and the next launch reads the
+        // token file outside it.
+        .chain(gh_config.clone())
+        .chain(token.iter().flatten().cloned())
         .collect();
 
     // The handoffs directory is outside the worktree, where acceptEdits stops: the worker's
@@ -1277,7 +1379,9 @@ pub fn run(args: &[String]) {
                 || name.starts_with("XDG_")
                 || name.starts_with("AGENT_")
                 // The agent's socket is opened to these commands.
-                || (agent.is_some() && name.as_str() == "SSH_AUTH_SOCK"))
+                || (agent.is_some() && name.as_str() == "SSH_AUTH_SOCK")
+                // The worker's own `gh` needs these.
+                || (token.is_some() && ["GH_TOKEN", "GH_CONFIG_DIR"].contains(&name.as_str())))
         })
         .map(|name| json!({"name": name, "mode": "deny"}))
         .collect();
@@ -1379,16 +1483,36 @@ pub fn run(args: &[String]) {
     let mcp_file = launch.join(format!("{name}.mcp.json"));
     write_private(&mcp_file, &mcp_config)
         .unwrap_or_else(|error| refuse(&format!("{}: {error}", mcp_file.display())));
-    // A set tracker tool means the ticket lives in that tracker: the GitHub issue of the same
-    // number is another's, and the prompt must not send the worker to it.
+    if let Some(dir) = &gh_config {
+        if let Err(error) = std::fs::create_dir_all(dir) {
+            refuse(&format!("{dir}: {error}"))
+        }
+        // Without a version, `gh` rewrites the config on start, which the sandbox refuses.
+        write_or_refuse(&Path::new(dir).join("config.yml"), "version: \"1\"\n");
+    }
+    // With a tracker recorded, the GitHub issue of the same number is another's, and the prompt
+    // must not send the worker to it.
     let tool = config.get("WORKER_TRACKER_TOOL");
-    let ticket = (!tool.trim().is_empty())
-        .then(|| format!("{}{issue}", config.get("WORKER_TRACKER_ID_PREFIX").trim()));
+    let ticket = ticket_id(&config, issue);
     let (reference, short, comment) = match &ticket {
         Some(ticket) => (
-            format!("the tracker ticket `{ticket}`: read it with the tracker's MCP tools. It is not GitHub issue #{issue}: run no `gh issue` call on that number and write no `#{issue}`, since a closing keyword would close an unrelated issue. Wherever this prompt says the issue, it means that ticket"),
+            {
+                let read = match tool.trim() {
+                    "" => "as `docs/agents/issue-tracker.md` says",
+                    _ => "with the tracker's MCP tools",
+                };
+                let not_github = if is_number(issue) {
+                    format!("It is not GitHub issue #{issue}: run no `gh issue` call on that number and write no `#{issue}`, since a closing keyword would close an unrelated issue")
+                } else {
+                    "It is not a GitHub issue: run no `gh issue` call for it".to_owned()
+                };
+                format!("the tracker ticket `{ticket}`: read it {read}. {not_github}. Wherever this prompt says the issue, it means that ticket")
+            },
             format!("ticket {ticket}"),
-            format!("write to your ticket only with `{}`, naming it `{ticket}`; any other write to it takes the grant route", tool.trim()),
+            match tool.trim() {
+                "" => format!("write to your ticket `{ticket}` as `docs/agents/issue-tracker.md` says; a call that is refused takes the grant route"),
+                tool => format!("write to your ticket only with `{tool}`, naming it `{ticket}`; any other write to it takes the grant route"),
+            },
         ),
         None => (
             format!("#{issue} (`gh issue view {issue} -R {repo}`)"),
@@ -1427,6 +1551,12 @@ pub fn run(args: &[String]) {
         .arg(format!("AGENT_APPROVED_PLANS={work}/approved-plans"))
         .arg(format!("AGENT_GIT_COMMON_DIR={git_dir}"))
         .args(agent.iter().map(|socket| format!("SSH_AUTH_SOCK={socket}")))
+        .args(gh_config.iter().map(|dir| format!("GH_CONFIG_DIR={dir}")))
+        .args(
+            token
+                .iter()
+                .flat_map(|[_, file]| ["sh", "-c", WITH_TOKEN, "sh", file]),
+        )
         .args(["claude", "--name", name])
         // A system prompt alone starts no turn. The first message sits between two single-value
         // options: after a variadic one such as --mcp-config, claude would read it as a value.
@@ -1437,6 +1567,7 @@ pub fn run(args: &[String]) {
         .arg(&mcp_file)
         .arg("--settings")
         .arg(&settings_file)
+        .arg("--no-chrome")
         .args(plugins)
         .args(model)
         .args(extra.iter().map(|arg| match arg.strip_suffix(';') {

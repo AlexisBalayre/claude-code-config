@@ -50,17 +50,14 @@ import {
  * mid-flight cannot leave an untouched PR that reads as a clean review (a
  * failure mode this design exists to prevent). Every round writes
  * one summary comment, edited in place: what it found, a clean bill, or the
- * reason there is neither. A review is posted only to carry the inline comments
- * of the important findings, or the whole verdict when the comment cannot be
- * written. It also pins a `claude-review` commit status to the
+ * reason there is neither. Each important finding is its own inline comment; a
+ * review with a body is posted only to carry the whole verdict when the summary
+ * comment cannot be written. It also pins a `claude-review` commit status to the
  * head SHA, so an unreviewed diff is visible on the PR's check list
  * rather than only in the Actions tab.
  */
 
 const REVIEW_HEADING = "## Claude code review";
-// GitHub requires a body on a `COMMENT` review. It must not open with the
-// heading, by which `ready-check` counts a review as a round.
-const INLINE_REVIEW_BODY = "Important findings of this round, on the diff.";
 
 function warn(message: string): void {
   process.stdout.write(`::warning::${message}\n`);
@@ -295,28 +292,10 @@ function prepare(summary: ReviewSummary, mergeBase: string) {
  * Posts a review on the reviewed commit: with no `commit_id` GitHub takes the pull request's newest,
  * which no reviewer read when a push landed during the run. A local run has no sha to send.
  */
-function postReview(
-  repository: string,
-  prNumber: number,
-  commitSha: string,
-  body: string,
-  comments: AnchoredComment[],
-): void {
+function postReview(repository: string, prNumber: number, commitSha: string, body: string): void {
   gh(
     ["api", "--method", "POST", `repos/${repository}/pulls/${prNumber}/reviews`, "--input", "-"],
-    JSON.stringify({
-      event: "COMMENT",
-      body,
-      ...(commitSha ? { commit_id: commitSha } : {}),
-      // Omitted rather than sent empty: a clean review is the commonest round, and
-      // if the endpoint ever objected to a bare `comments: []` it would redden
-      // every one of them.
-      ...(comments.length > 0
-        ? {
-            comments: comments.map(({ path, line, side, body: text }) => ({ path, line, side, body: text })),
-          }
-        : {}),
-    }),
+    JSON.stringify({ event: "COMMENT", body, ...(commitSha ? { commit_id: commitSha } : {}) }),
   );
 }
 
@@ -378,8 +357,8 @@ function setCommitStatus(
 
 /**
  * A partial pass is no review of the head, so one with no `claude-review` status
- * is marked pending. A status already there keeps its reason, and one that cannot
- * be read is left alone.
+ * is marked pending, and so is one whose status was posted for another PR. Any
+ * other status keeps its reason, and one that cannot be read is left alone.
  */
 function markUnreviewed(repository: string, prNumber: number, sha: string): void {
   let found = "";
@@ -388,7 +367,9 @@ function markUnreviewed(repository: string, prNumber: number, sha: string): void
       "api",
       `repos/${repository}/commits/${sha}/status?per_page=100`,
       "--jq",
-      '[.statuses[] | select(.context == "claude-review")] | length',
+      // A link that names no PR is not known to be another's (an older copy of the tooling posts such).
+      '[.statuses[] | select(.context == "claude-review") | .target_url // ""' +
+        ` | select((test("[?]pr=[0-9]+$") | not) or endswith("?pr=${prNumber}"))] | length`,
     ]).trim();
   } catch {
     // Unreadable, like any other answer that is not a count.
@@ -400,6 +381,10 @@ function markUnreviewed(repository: string, prNumber: number, sha: string): void
   }
 }
 
+/**
+ * One request a comment, so that no review body appears beside the summary and one anchor GitHub
+ * refuses costs that comment alone.
+ */
 function postEach(repository: string, prNumber: number, commitSha: string, comments: AnchoredComment[]) {
   const rejected: Finding[] = [];
   let accepted = 0;
@@ -417,6 +402,8 @@ function postEach(repository: string, prNumber: number, commitSha: string, comme
       );
       accepted++;
     } catch {
+      // Quoted: a newline in the model's path would start a workflow command of its own.
+      warn(`GitHub refused the comment on ${JSON.stringify(comment.path)}:${comment.line}; the finding goes in the summary`);
       rejected.push(comment.finding);
     }
   }
@@ -473,26 +460,14 @@ function main(): void {
           refuted: summary.refuted_findings.length,
         }
       : null;
-  // A partial pass shows no score of its own, so its record holds none.
-  const scored = partial ? null : tally;
+  // Set once a summary comment shows the score: a partial pass or a fallback review shows none.
+  let scored: Tally | null = null;
 
   let posted = 0;
   let reviewPosted = false;
   try {
-    let accepted = anchored.length;
-    let rejected: Finding[] = [];
-    if (anchored.length > 0) {
-      try {
-        postReview(repository, prNumber, sha, INLINE_REVIEW_BODY, anchored);
-      } catch {
-        // The reviews endpoint is all-or-nothing on positions, so one anchor GitHub
-        // disagrees with (a force-push that drops the reviewed commit) would cost
-        // every comment. Individually, only the bad one is lost, and it lands in the body.
-        warn("batch review post failed; falling back to individual comments");
-        ({ accepted, rejected } = postEach(repository, prNumber, sha, anchored));
-      }
-      posted = accepted;
-    }
+    const { accepted, rejected } = postEach(repository, prNumber, sha, anchored);
+    posted = accepted;
     const lines = [
       ...bodyLines(
         summary,
@@ -527,10 +502,11 @@ function main(): void {
         tally,
         counted: counted.length > 0 ? countedLine(sha, counted, at) : undefined,
       });
+      scored = partial ? null : tally;
     } catch {
       warn("could not write the summary comment; posting the verdict as a review");
       const body = [REVIEW_HEADING, "", ...lines, "", `<sub>[review run](${runUrl})</sub>`].join("\n");
-      postReview(repository, prNumber, sha, body, []);
+      postReview(repository, prNumber, sha, body);
     }
     reviewPosted = true;
     process.stdout.write(`posted the review of #${prNumber} with ${posted} inline comment(s)\n`);
@@ -555,6 +531,7 @@ function main(): void {
     const output = env.REVIEW_POSTED_OUTPUT ?? "posted.json";
     const handOff = postedRecordSchema.parse({
       comments_posted: posted,
+      base_ref: env.REVIEW_BASE_REF || undefined,
       prior_importants: noVerdict ? undefined : summary?.prior_importants,
       findings: dislikes ? summary?.findings : undefined,
       suppressed_findings: suppressed.length > 0 ? suppressed : undefined,

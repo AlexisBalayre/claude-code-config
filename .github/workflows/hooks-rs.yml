@@ -5,11 +5,12 @@ name: Hooks
 # for capacity, but for verify's sandbox tests, which also run on macOS, where
 # another tool contains the branch's code. The paths outside the crate are what
 # the tests read: they run setup.sh, read the settings and the files tracked
-# under .claude/, the guards plugin, this workflow, the review, PR size, Quality,
-# Template release and Plugin tag workflows, the adopter guide and the README's
-# Quickstart, and compile in files of plugins/guards/worker/ and the review
-# package's kept-verdict line and summary comment. claude-hooks verify lists the
-# same.
+# under .claude/, the guards plugin, this workflow, the PR size, Quality,
+# Template release and Plugin tag workflows and the README's Quickstart, and
+# compile in files of plugins/guards/worker/ and the review package's
+# kept-verdict line and summary comment. They also read upstream-sync.sh and
+# skeleton/; claude-hooks verify lists the same. Only here do they read the docs
+# skeleton/ holds a twin of.
 on:
   pull_request:
     paths:
@@ -22,14 +23,20 @@ on:
       - docs/how-to/move-to-the-plugins.md
       - .claude/**
       - .github/workflows/hooks-rs.yml
-      - .github/workflows/claude-code-review.yml
       - .github/workflows/plugin-tag.yml
       - .github/workflows/pr-size.yml
       - .github/workflows/quality.yml
       - .github/workflows/template-release.yml
-      - docs/how-to/adopt-the-plugins.md
       - tools/review/test/fixtures/kept-verdict.txt
       - tools/review/test/fixtures/summary-comment.txt
+      - scripts/upstream-sync.sh
+      - skeleton/**
+      - AGENTS.md
+      - docs/conventions/core.md
+      - docs/conventions/testing.md
+      - docs/explanation/security-model.md
+      - docs/glossary.md
+      - docs/reference/architecture.md
 
 permissions:
   contents: read

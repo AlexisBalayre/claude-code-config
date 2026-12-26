@@ -22,22 +22,36 @@ export interface Run {
   /** Files of the PR's base, when it is not the default branch. */
   base?: Record<string, string>;
   change?: (git: (...args: string[]) => void, write: (files: Record<string, string>) => void, work: string) => void;
-  /** A record of an earlier round of the PR: one that errored, or one that completed. */
-  reviewed?: "errored" | "completed";
+  /** A record of an earlier round of the PR: one that errored, one that completed, or one of the head itself. */
+  reviewed?: "errored" | "completed" | "head";
   headState?: string;
-  /** The PR the head's `success` was posted for. */
-  headPr?: number;
+  /** The PR the head's status was posted for; null for a status whose link names none. */
+  headPr?: number | null;
+  /** What gh answers for the head's status, in place of the one built from `headState`. */
+  statusBody?: string;
   /** Origin has no `ci/review-metrics` yet. */
   noMetrics?: boolean;
   /**
-   * A second push after `change`, whose old head has a success verdict: one that
-   * only rebases, or one that only rewrites the line of its round's nit.
+   * A second push after `change`, whose old head has a success verdict and a
+   * round: one that only rebases, one that only rewrites the line of that
+   * round's nit, or one more commit.
    */
-  push?: "rebase" | "minor";
+  push?: "rebase" | "minor" | "commit";
+  /** The base every stored round was reviewed against, when not the PR's own; null for a record that names none. */
+  recordBase?: string | null;
+  /** The old head's verdict was itself kept from an earlier head, which holds the round. */
+  chained?: boolean;
+  /** A newer round, of another head, against the PR's own base. */
+  newerRound?: boolean;
+  /** `ci/review-metrics` holds no round of the PR, whatever `push` would store. */
+  noRounds?: boolean;
+  /** What the second read of the PR's base answers: a retarget during the run. */
+  movedTo?: string;
+  env?: Record<string, string>;
 }
 
 /** What the preflight does with PR 1: whether it skips, and the statuses it posts. */
-export function preflight({ trigger = "opened", main = {}, base, change, reviewed, headState, headPr = 1, noMetrics, push }: Run) {
+export function preflight({ trigger = "opened", main = {}, base, change, reviewed, headState, headPr = 1, statusBody, noMetrics, push, recordBase, chained, newerRound, noRounds, movedTo, env }: Run) {
   const dir = mkdtempSync(join(tmpdir(), "preflight-"));
   const work = join(dir, "work");
   const git = (...args: string[]) => {
@@ -54,12 +68,20 @@ export function preflight({ trigger = "opened", main = {}, base, change, reviewe
     git("add", "-A");
     git("commit", "-q", "--allow-empty", "-m", "c");
   };
-  const storeRecord = (round: Record<string, unknown>) => {
+  const baseRef = base ? "stack" : "main";
+  const rounds: Record<string, unknown>[] = [];
+  const addRound = (round: Record<string, unknown>) => {
+    const base_ref = recordBase === undefined ? baseRef : (recordBase ?? undefined);
+    rounds.push({ pr_number: 1, timestamp: "1", base_ref, ...round });
+  };
+  const storeRounds = () => {
+    if (noRounds || rounds.length === 0) return;
     git("checkout", "-q", "--orphan", "metrics");
     git("rm", "-rqf", ".");
-    write({ "records/1.json": JSON.stringify({ pr_number: 1, timestamp: "1", ...round }, null, 2) });
+    write(Object.fromEntries(rounds.map((round, i) => [`records/${i + 1}.json`, JSON.stringify(round, null, 2)])));
     commit();
     git("push", "-q", "-f", "origin", "metrics:ci/review-metrics");
+    git("checkout", "-q", "pr");
   };
   const init = (...args: string[]) => {
     execFileSync("git", ["init", "-q", "-b", "main", ...args], { env: { ...process.env, ...GIT_ENV } });
@@ -70,11 +92,7 @@ export function preflight({ trigger = "opened", main = {}, base, change, reviewe
   write({ "src/a.ts": "a\n", ".claude/skills/s.md": "s\n", ...main });
   commit();
   git("push", "-q", "origin", "main", ...(noMetrics ? [] : ["main:ci/review-metrics"]));
-  if (reviewed) {
-    storeRecord({ commit_sha: "0".repeat(40), is_error: reviewed === "errored" });
-    git("checkout", "-q", "main");
-  }
-  const baseRef = base ? "stack" : "main";
+  if (reviewed && reviewed !== "head") addRound({ commit_sha: "0".repeat(40), is_error: reviewed === "errored" });
   if (base) {
     git("checkout", "-q", "-b", "stack");
     write(base);
@@ -97,30 +115,38 @@ export function preflight({ trigger = "opened", main = {}, base, change, reviewe
     git("checkout", "-q", "pr");
     git("rebase", "-q", "main");
   }
-  if (push === "minor") {
-    const findings = [{ tag: "nit", file: "src/a.ts", line: "2" }];
-    storeRecord({ commit_sha: before, is_error: false, findings, prior_importants: [] });
-    git("checkout", "-q", "pr");
+  const keptFrom = "c".repeat(40);
+  if (push) {
+    const findings = push === "minor" ? [{ tag: "nit", file: "src/a.ts", line: "2" }] : [];
+    addRound({ commit_sha: chained ? keptFrom : before, is_error: false, findings, prior_importants: [] });
+  }
+  if (push === "minor" || push === "commit") {
     write({ "src/a.ts": "a\nB\nc\n" });
     commit();
   }
-  git("fetch", "-q", "origin");
   const head = revParse();
+  // Later than the old head's round: a tie would leave that one the newest.
+  if (reviewed === "head") addRound({ commit_sha: head, is_error: false, timestamp: "2" });
+  if (newerRound) addRound({ commit_sha: "d".repeat(40), is_error: false, timestamp: "3", base_ref: baseRef });
+  storeRounds();
+  git("fetch", "-q", "origin");
   const log = join(dir, "gh.log");
-  const status = headState ? `${headState}\\tno blocking issues` : "";
   const verdict = { context: "claude-review", state: "success", description: "no blocking issues", target_url: "u?pr=1" };
-  const headStatus = { statuses: headState ? [{ ...verdict, state: headState, target_url: `u?pr=${headPr}` }] : [] };
+  const beforeVerdict = chained ? { ...verdict, description: `Verdict kept from ${keptFrom}; no blocking issues` } : verdict;
+  const headLink = headPr === null ? "u" : `u?pr=${headPr}`;
+  const headStatus = { statuses: headState ? [{ ...verdict, state: headState, target_url: headLink }] : [] };
   writeFileSync(
     join(dir, "gh"),
     `#!/bin/sh
 echo "$*" >> "${log}"
 case "$*" in
   *headRefOid*) echo '{"headRefOid":"${head}"}' ;;
-  *baseRefName*) echo '{"baseRefName":"${baseRef}"}' ;;
-  *commits/${before || "none"}/status"?per_page=100") echo '${JSON.stringify({ statuses: [verdict] })}' ;;
-  *commits/${head}/status"?per_page=100") echo '${JSON.stringify(headStatus)}' ;;
+  *baseRefName*)
+    if [ -f "${dir}/base-read" ]; then echo '{"baseRefName":"${movedTo ?? baseRef}"}'
+    else touch "${dir}/base-read"; echo '{"baseRefName":"${baseRef}"}'; fi ;;
+  *commits/${before || "none"}/status"?per_page=100") echo '${JSON.stringify({ statuses: [beforeVerdict] })}' ;;
   # One full page: the default 30 statuses could leave claude-review out.
-  */commits/*/status"?per_page=100"*) printf '${status}\\n' ;;
+  *commits/${head}/status"?per_page=100") echo '${statusBody ?? JSON.stringify(headStatus)}' ;;
 esac
 `,
   );
@@ -145,6 +171,7 @@ esac
       REVIEW_COMMENT: "",
       REVIEW_BEFORE_SHA: before,
       REVIEW_AFTER_SHA: before && head,
+      ...env,
     },
   });
   const output = readFileSync(join(dir, "output"), "utf8");

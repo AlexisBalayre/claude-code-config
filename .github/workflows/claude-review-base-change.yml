@@ -3,26 +3,35 @@ name: Claude Review Base Change
 # Changing a PR's base, as when a stacked PR is retargeted to the trunk after
 # its parent merges, leaves the head where it was, so its claude-review verdict
 # was computed against the old base. This marks that head pending until a review
-# is requested; `@claude review full` reviews it against the new base. Its own
-# workflow, not an `edited` trigger in claude-code-review.yml: there every title
-# or body edit would add skipped claude-review and persist-metrics runs to the
-# head, and a skipped required check passes. This job is no required check, so a
-# failed write leaves the old verdict, as before the workflow existed. A fork
-# PR's run gets a read-only token, so on one the job fails instead and the old
-# verdict stays until the next full review.
+# is requested; `@claude review full` reviews it against the new base. A fork PR
+# can also push another commit, change base and push back to the old head, whose
+# success returns with it, so every fork push to a head holding one is marked
+# too, and every reopen: a push to a closed PR's branch sends no synchronize.
+# Its own workflow, not an `edited` trigger in claude-code-review.yml: there
+# every title or body edit would add skipped claude-review and persist-metrics
+# runs to the head, and a skipped required check passes. This job is no required
+# check, so a failed write leaves the old verdict.
+#
+# pull_request_target, so that a fork PR's run can write the status and a
+# conflicted PR, which gets no pull_request run, is marked too. The run holds a
+# write token on a fork's PR: never check out or run anything of the PR here,
+# and pass PR text to the script through env only.
 on:
-  pull_request:
-    types: [edited]
+  pull_request_target:
+    types: [edited, synchronize, reopened]
 
 permissions: {}
 
 jobs:
   mark-pending:
-    name: Mark a retargeted head pending
+    name: Mark a head with an outdated verdict pending
     # A Dependabot PR gets no model review to wait for. A draft is marked too:
     # until a full round's verdict lands, the old base's success would let it
-    # merge.
-    if: github.event.changes.base != null && github.actor != 'dependabot[bot]'
+    # merge. A same-repo push is the review's own to judge.
+    if: >-
+      github.actor != 'dependabot[bot]' && (
+        (github.event.action == 'edited' && github.event.changes.base != null) ||
+        (github.event.action != 'edited' && github.event.pull_request.head.repo.full_name != github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -32,30 +41,48 @@ jobs:
       - name: Mark the head pending
         env:
           GH_TOKEN: ${{ github.token }}
+          ACTION: ${{ github.event.action }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
           # Through env, never inline in the script: a branch name is PR text.
           BASE_FROM: ${{ github.event.changes.base.ref.from }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
-            echo "::error::a fork PR's token cannot set the claude-review status; its old verdict stays until its next full review"
-            exit 1
-          fi
-          # A verdict written after the retarget stands. The run is created when
-          # the edit lands, before it queues; statuses carry whole seconds, so
-          # one from the retarget's own second counts as older.
-          RETARGETED_AT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .created_at)
-          export RETARGETED_AT
-          existing=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/statuses?per_page=100" \
-            --jq '[.[] | select(.context == "claude-review" and .created_at > env.RETARGETED_AT)][0].state // empty')
-          if [ -n "$existing" ]; then
-            echo "::notice::the head has a claude-review status since the retarget ($existing); leaving it"
+          # A verdict this PR posted after the edit or push stands; its link names
+          # the PR, as another PR can share the commit. The run is created when
+          # the event lands, before it queues; statuses carry whole seconds, so
+          # one from the event's own second counts as older.
+          RUN_CREATED_AT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .created_at)
+          export RUN_CREATED_AT
+          # This PR's state since the run, the head's latest state, and whether
+          # that latest status names another PR. Newest first.
+          latest=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/statuses?per_page=100" \
+            --jq '[.[] | select(.context == "claude-review")] | [
+              (map(select(.created_at > env.RUN_CREATED_AT and ((.target_url // "") | endswith("?pr=" + env.PR))))[0].state // "none"),
+              (.[0].state // "none"),
+              (.[0].target_url // "" | test("[?]pr=[0-9]+$") and (endswith("?pr=" + env.PR) | not) | tostring)
+            ] | join(" ")')
+          read -r since state foreign <<< "$latest"
+          if [ "$since" != none ]; then
+            echo "::notice::the head has a claude-review status since this run was created ($since); leaving it"
             exit 0
           fi
-          # The ref is cut, not the guidance: GitHub refuses a description over
-          # 140 characters. Printable ASCII only, so a byte cut splits no character.
-          ref=$(printf '%s' "$BASE_FROM" | LC_ALL=C tr -c '[:print:]' '?')
-          ref=${ref:0:40}
+          # A fork's author picks the head, which can be another PR's commit:
+          # its status is not theirs to overwrite.
+          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ] && [ "$foreign" = true ]; then
+            echo "::notice::the head's claude-review status names another PR; leaving it"
+            exit 0
+          fi
+          if [ "$ACTION" != edited ]; then
+            [ "$state" = success ] || exit 0
+            description="head pushed from a fork; comment @claude review full"
+          else
+            # The ref is cut, not the guidance: GitHub refuses a description over
+            # 140 characters. Printable ASCII only, so a byte cut splits no character.
+            ref=$(printf '%s' "$BASE_FROM" | LC_ALL=C tr -c '[:print:]' '?')
+            ref=${ref:0:40}
+            description="base changed from ${ref}; comment @claude review full"
+          fi
           gh api --method POST "repos/${GITHUB_REPOSITORY}/statuses/${SHA}" -f state=pending -f context=claude-review \
-            -f description="base changed from ${ref}; comment @claude review full" -f target_url="$RUN_URL" > /dev/null
+            -f description="$description" -f target_url="${RUN_URL}?pr=${PR}" > /dev/null
