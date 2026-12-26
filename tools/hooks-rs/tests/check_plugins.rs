@@ -834,6 +834,16 @@ fn refuses_a_link_where_a_limit_applies() {
 }
 
 #[test]
+fn refuses_a_link_where_a_kinds_limit_applies() {
+    let repo = sized("limits-link-kind", "limit 90 skill\n");
+    repo.write(".claude/skills/big.md", "text\n");
+    let link = repo.dir().join(".claude/skills/local/SKILL.md");
+    fs::create_dir_all(link.parent().expect("a folder")).expect("make the folder");
+    symlink("../big.md", link).expect("link the skill");
+    repo.fails_with(".claude/skills/local/SKILL.md is a link, which its limit cannot measure");
+}
+
+#[test]
 fn prints_no_control_character_of_a_limit_line() {
     let repo = sized("limits-control", "");
     let lines = "limit 1\u{1b} skill\nlimit 5\r::error::x AGENTS.md\n";
