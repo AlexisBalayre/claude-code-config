@@ -60,8 +60,8 @@ pub fn down(main: &Path, work: &Path) -> bool {
     now().saturating_sub(beat) > 3 * secs
 }
 
-/// The command has a session of its own, so the terminal's signals and a killed window reach
-/// only the watch.
+/// Send the signal on to the running command's group, then die of it: the command has a session
+/// of its own, so the terminal's signals and a killed window reach only the watch.
 extern "C" fn forward(signal: libc::c_int) {
     let group = GROUP.load(Ordering::SeqCst);
     unsafe {
@@ -216,11 +216,12 @@ mod tests {
              export GIT_SSH_COMMAND='exec sh ssh.sh' GIT_SSH_VARIANT=simple\n\
              git ls-remote ssh://host.invalid/repo\n",
         );
-        // The grandchild ignores SIGTERM. Both sleeps end by themselves, so a broken kill fails
-        // the test and cannot hang it.
+        // One grandchild records a SIGTERM and one ignores it. Every sleep ends by itself, so a
+        // broken kill cannot hang the test.
         write(
             "ssh.sh",
             "echo $$ > ssh.pid\necho $PPID > git.pid\n\
+             sh -c 'trap \"echo > term.seen; exit\" TERM; sleep 30 & wait' &\n\
              sh -c 'trap \"\" TERM; echo $$ > grandchild.pid; exec sleep 30' &\n\
              exec sleep 30\n",
         );
@@ -231,10 +232,13 @@ mod tests {
             String::from_utf8(log).expect("a UTF-8 log")
         };
 
+        let started = Instant::now();
         assert_eq!(
             run(5),
             "watch: board --changes --append: no answer after 5 s, ended\n"
         );
+        assert!(started.elapsed().as_secs() < 20, "the sleeps ran out");
+        assert!(dir.join("term.seen").exists(), "SIGTERM comes first");
         assert!(!dir.join("watch.beat").exists(), "no beat after a timeout");
         let deadline = Instant::now() + Duration::from_secs(10);
         for name in ["git.pid", "ssh.pid", "grandchild.pid"] {
