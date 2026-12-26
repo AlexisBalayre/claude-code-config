@@ -444,11 +444,14 @@ pub fn verify(args: &[String]) {
         std::env::remove_var(name);
     }
     std::env::set_var("CARGO_TARGET_DIR", dir.join("target"));
+    let store = lead.pinned.store().to_path_buf();
+    let main = Some(lead.pinned.main());
+    verify::contain(&lead.config, &checkout, &[store], main, false);
 
     // A fresh checkout has no installed dependencies.
     let install = lead.config.get("INSTALL_CMD");
     let installed = install.is_empty()
-        || Command::new("bash")
+        || crate::sandbox::command("bash")
             .args(["-c", &install])
             .status()
             .is_ok_and(|status| status.success());
@@ -465,8 +468,9 @@ pub fn verify(args: &[String]) {
         Err(1)
     };
     if let Err(code) = checked {
-        exit(code)
+        verify::leave(code)
     }
+    crate::sandbox::leave();
 }
 
 /// The repository's settings that decide whether a file counts as changed: its filters and how

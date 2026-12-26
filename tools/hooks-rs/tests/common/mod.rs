@@ -124,6 +124,7 @@ pub fn isolated(program: &str) -> Command {
 pub enum Refused {
     ClaudeSettings,
     UnixSocket,
+    Sandbox,
 }
 
 /// Whether this test must be left unrun: only in a worker's own run, never in CI, and only once
@@ -148,6 +149,18 @@ pub fn sandbox_refuses(refused: Refused) -> bool {
             "binding a unix socket",
             std::os::unix::net::UnixListener::bind(dir.path().join("s")).map(drop),
         ),
+        // macOS applies no sandbox inside another.
+        Refused::Sandbox => (
+            "a second sandbox",
+            Command::new("/usr/bin/sandbox-exec")
+                .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+                .stderr(Stdio::null())
+                .status()
+                .and_then(|status| match status.code() {
+                    Some(71) => Err(std::io::ErrorKind::PermissionDenied.into()),
+                    _ => Ok(()),
+                }),
+        ),
     };
     let denied = tried.is_err_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied);
     if denied {
@@ -160,6 +173,25 @@ pub fn sandbox_refuses(refused: Refused) -> bool {
             .expect("say the test is skipped");
     }
     denied
+}
+
+/// Whether this run is itself inside a sandbox that takes no second one. It says so on the real
+/// stderr, where `verify` counts it.
+pub fn nested() -> bool {
+    inside_verify() || sandbox_refuses(Refused::Sandbox)
+}
+
+/// Whether `verify`'s sandbox holds this run. A test that needs a run with nothing around it, as
+/// one with a stand-in for the sandbox tool does, is left unrun there.
+pub fn inside_verify() -> bool {
+    let inside = std::env::var_os("VERIFY_SANDBOXED").is_some();
+    let skip = inside && std::env::var_os("CI").is_none();
+    if skip {
+        std::io::stderr()
+            .write_all(b"SKIPPED containment: this run is already inside verify's sandbox\n")
+            .expect("say the test is skipped");
+    }
+    skip
 }
 
 /// Build a call of one hook subcommand, with no project dir and no user git config.

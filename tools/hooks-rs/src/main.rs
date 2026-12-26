@@ -40,6 +40,7 @@ mod quality_checks;
 mod ready_check;
 mod remove_path;
 mod rule_audit;
+mod sandbox;
 mod scheduled_run;
 mod session;
 mod source_check;
@@ -102,6 +103,7 @@ fn main() {
         "ensure-deps" => ensure_deps::run(rest),
         "gate-lock" => gate_lock::run(rest),
         "verify" => verify::run(rest),
+        "sandbox-run" => sandbox::run(rest),
         "verify-queue" => verify_queue::run(rest),
         "watch" => watch::run(rest),
         "store" => lead_store::store(rest),

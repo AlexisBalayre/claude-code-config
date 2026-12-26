@@ -75,6 +75,7 @@ Each subcommand has its own file under [`commands/`](commands/).
 - [`audit`](commands/audit.md): run by the lead
 - [`trunk-update`](commands/trunk-update.md): run by the lead
 - [`verify`](commands/verify.md): run before a push
+- [`sandbox-run`](commands/sandbox-run.md): run by `verify`
 - [`verify-queue`](commands/verify-queue.md): run by the lead
 - [`gate-lock`](commands/gate-lock.md): run around a heavy command
 - [`worker-tmux`](commands/worker-tmux.md): run by the lead
