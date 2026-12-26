@@ -4,11 +4,12 @@ use crate::common::{git, git_command, pin_repository, Config};
 use crate::ensure_deps::{self, Mode};
 use crate::lead_store;
 use crate::quality_checks::xargs;
+use crate::sandbox;
 use regex_lite::Regex;
 use std::io::Write;
 use std::os::unix::fs::FileExt;
 use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{exit, Command, ExitStatus};
 use std::time::Duration;
 
@@ -26,6 +27,7 @@ fn clean() -> bool {
 }
 
 pub fn run(args: &[String]) {
+    sandbox::trust_path();
     if !args.is_empty() {
         return lead_store::verify(args);
     }
@@ -43,15 +45,22 @@ pub fn run(args: &[String]) {
         eprintln!("verify: commit or drop your changes first; a dirty tree is never stamped.");
         exit(1);
     }
+    let git_dirs: Vec<PathBuf> = ["--git-dir", "--git-common-dir"]
+        .iter()
+        .filter_map(|flag| git(".", &["rev-parse", "--path-format=absolute", flag]))
+        .map(PathBuf::from)
+        .collect();
+    let main = Config::main_checkout(Path::new("."));
+    contain(&config, Path::new(&top), &git_dirs, main.as_deref(), true);
     if let Err(reason) = ensure_deps::ensure(&config, Mode::Gate) {
         eprintln!("verify: red: dependencies: {reason}");
-        exit(1);
+        leave(1);
     }
     if !clean() {
         eprintln!("verify: INSTALL_CMD changed the tree; commit what it changed, or make it install without writing tracked files.");
-        exit(1);
+        leave(1);
     }
-    let head = git_loud(&["rev-parse", "HEAD"]).unwrap_or_else(|code| exit(code));
+    let head = git_loud(&["rev-parse", "HEAD"]).unwrap_or_else(|code| leave(code));
     // With no merge-base (the trunk was never fetched), diff from the empty tree, so every file counts
     // as changed. By its full name: a bare origin/<trunk> resolves to a branch or tag of that name first.
     let trunk = Some(config.get("GIT_TRUNK"))
@@ -66,17 +75,40 @@ pub fn run(args: &[String]) {
         ],
     )
     .unwrap_or_else(|| {
-        git_loud(&["hash-object", "-t", "tree", "/dev/null"]).unwrap_or_else(|code| exit(code))
+        git_loud(&["hash-object", "-t", "tree", "/dev/null"]).unwrap_or_else(|code| leave(code))
     });
 
-    let git_dir = git_loud(&["rev-parse", "--git-dir"]).unwrap_or_else(|code| exit(code));
+    let git_dir = git_loud(&["rev-parse", "--git-dir"]).unwrap_or_else(|code| leave(code));
     let stamps = Path::new(&git_dir).join("verify-stamp");
     if let Err(code) = gates(&exe, &config, &base, &head, &stamps, false) {
-        exit(code)
+        leave(code)
     }
     if let Err(code) = record(&stamps, &head) {
-        exit(code)
+        leave(code)
     }
+    sandbox::leave();
+}
+
+/// Make the sandbox that the branch's code runs in, or stop and say why there is none.
+pub fn contain(
+    config: &Config,
+    checkout: &Path,
+    git_dirs: &[PathBuf],
+    main: Option<&Path>,
+    live: bool,
+) {
+    if let Err(reason) = sandbox::enter(config, checkout, git_dirs, main, live) {
+        eprintln!("verify: red: cannot run the branch's code in a sandbox: {reason}. VERIFY_SANDBOX=\"off\" in the environment runs it with none.");
+        exit(1);
+    }
+}
+
+/// Exit, with the run's scratch folder deleted.
+pub fn leave(code: i32) -> ! {
+    // A step that failed may have moved a hidden file too.
+    sandbox::check_moved();
+    sandbox::leave();
+    exit(code)
 }
 
 /// Whether the range from `base` to HEAD changed one of `paths`. A diff that fails counts as a
@@ -206,7 +238,7 @@ pub fn gates(
         ".github/workflows/claude-code-review.yml",
         ".github/workflows/review-retro.yml",
         "docs/how-to/use-the-ci-review.md",
-        "plugins/review/skills/pr-ci-review/SKILL.md",
+        "plugins/review/skills/pr-ci-review",
         "plugins/review/agents/review-validator.md",
         "plugins/review/agents/review-adjudicator.md",
     ];
@@ -296,7 +328,9 @@ pub fn run_steps(exe: &Path, steps: &[String]) -> Result<(), i32> {
     let script = r##"nonce=$1; shift; i=0; for step in "$@"; do i=$((i+1)); echo "# step $nonce $i: $step"; bash -c "$step" || exit $((100 + i)); done"##;
     let mut command = Command::new(exe);
     command
-        .args(["gate-lock", "bash", "-c", script, "_", &nonce])
+        .arg("gate-lock")
+        .args(sandbox::wrap("bash"))
+        .args(["-c", script, "_", &nonce])
         .args(steps)
         // With the marker, a suite may skip what a worker's sandbox refuses, and verify would then
         // stamp a tree whose tests did not all run.
@@ -305,7 +339,15 @@ pub fn run_steps(exe: &Path, steps: &[String]) -> Result<(), i32> {
         eprintln!("verify: red: could not run the gates: {err}");
         1
     })?;
+    // The last step has no next one to look for what it moved, and may have failed.
+    sandbox::check_moved();
     if status.success() {
+        // A test that needs a sandbox of its own cannot run inside this one, and passes.
+        let skipped = output.lines().filter(|line| line.starts_with("SKIPPED "));
+        let skipped = skipped.count();
+        if skipped > 0 {
+            println!("verify: {skipped} tests skipped themselves; see their SKIPPED lines.");
+        }
         return Ok(());
     }
     let place = status
@@ -477,6 +519,7 @@ fn docs_only_since_stamp(stamps: &Path, head: &str, krate: &str) -> bool {
 
 /// Stamp the tree of `head` green in the file `stamps`.
 pub fn record(stamps: &Path, head: &str) -> Result<(), i32> {
+    sandbox::check_moved();
     let tree = git_loud(&["rev-parse", &format!("{head}^{{tree}}")])?;
     let date = Command::new("date")
         .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
@@ -496,7 +539,10 @@ pub fn record(stamps: &Path, head: &str) -> Result<(), i32> {
         eprintln!("verify: {}: {err}", stamps.display());
         return Err(1);
     }
-    println!("verify: tree {tree} of {head} is green.");
+    println!(
+        "verify: tree {tree} of {head} is green. Sandbox: {}.",
+        sandbox::name()
+    );
     Ok(())
 }
 

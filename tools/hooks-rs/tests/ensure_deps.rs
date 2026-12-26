@@ -14,8 +14,9 @@ const INSTALL: &str = "mkdir -p node_modules && echo installed >node_modules/pkg
 const STUB: &str = "#!/bin/sh\necho \"$1\" >>\"$LOG\"\n";
 
 fn profile() -> String {
+    // The stubs log outside the checkout, which only an unsandboxed install reaches.
     format!(
-        "SOURCE_EXTENSIONS=ts\nLINT_CMD='stub lint'\nDEPS_LOCKFILES=lock\nDEPS_DIRS=node_modules\nINSTALL_CMD='{INSTALL}'\n"
+        "VERIFY_SANDBOX=off\nSOURCE_EXTENSIONS=ts\nLINT_CMD='stub lint'\nDEPS_LOCKFILES=lock\nDEPS_DIRS=node_modules\nINSTALL_CMD='{INSTALL}'\n"
     )
 }
 
@@ -70,7 +71,8 @@ impl Fixture {
             .current_dir(dir)
             .env("PATH", path_with(&[&root.join("bin")]))
             .env("LOG", root.join("log"))
-            .env("AGENT_WORK", root.join("work"));
+            .env("AGENT_WORK", root.join("work"))
+            .env("VERIFY_SANDBOX", "off");
         command
     }
 
@@ -837,7 +839,8 @@ fn a_workers_pre_commit_warns_and_still_lints_where_verify_refuses() {
             .current_dir(&fixture.wt)
             .env("PATH", path_with(&[&root.join("bin")]))
             .env("LOG", root.join("log"))
-            .env("AGENT_WORKER", "w-1");
+            .env("AGENT_WORKER", "w-1")
+            .env("VERIFY_SANDBOX", "off");
         run(&mut command, "")
     };
     refused(&worker("verify"), "ensure-deps --install");

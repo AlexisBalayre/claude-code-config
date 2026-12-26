@@ -149,6 +149,11 @@ impl Pinned {
         })
     }
 
+    /// The main checkout.
+    pub fn main(&self) -> &Path {
+        &self.main
+    }
+
     /// git on the store, with none of the repository's config.
     pub fn command(&self) -> Command {
         let mut command = git();

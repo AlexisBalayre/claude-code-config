@@ -512,7 +512,12 @@ impl Config {
     /// worktree's session can rewrite; `dir`'s own when git names no other checkout.
     pub fn load_main(dir: impl AsRef<Path>) -> Config {
         let dir = dir.as_ref();
-        let main = git(
+        Config::load(Config::main_checkout(dir).as_deref().unwrap_or(dir))
+    }
+
+    /// The main checkout of the repository holding `dir`, where git names one.
+    pub fn main_checkout(dir: &Path) -> Option<PathBuf> {
+        git(
             dir,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         )
@@ -535,8 +540,7 @@ impl Config {
             let out = ask.args(["rev-parse", "--show-toplevel"]).output().ok()?;
             let top = String::from_utf8_lossy(&out.stdout);
             (Path::new(top.trim_end_matches('\n')) == parent).then(|| parent.to_path_buf())
-        });
-        Config::load(main.as_deref().unwrap_or(dir))
+        })
     }
 
     /// The profile's own value of `key`, the environment not consulted.

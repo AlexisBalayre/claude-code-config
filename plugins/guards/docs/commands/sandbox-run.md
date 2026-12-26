@@ -1,0 +1,7 @@
+# `sandbox-run`
+
+Event: run by `verify`
+
+`sandbox-run [KEY=VALUE]... -- <command>` runs a command for [verify's sandbox](verify.md#the-sandbox), which puts the sandbox tool in that command.
+It empties the environment but for the terminal, locale and toolchain variables and the pairs given, closes every descriptor past stderr, starts a session of its own, and kills what is left of that process group when the command ends.
+It contains nothing by itself, so there is no reason to run it by hand.

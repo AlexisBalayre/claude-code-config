@@ -1,8 +1,8 @@
 use crate::common::{agent_work, anchor_here, claude_dir, main_pin, pin, Config};
 use crate::plugin_dirs::plugin_dir;
-use crate::worker_launch::{bind, model_args, or_default, passed};
+use crate::worker_launch::{bind, model_args, or_default, passed, template};
 use crate::worker_tmux::Tmux;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -72,6 +72,36 @@ fn dev_mod_boards() -> Vec<PathBuf> {
         .collect()
 }
 
+/// The settings a lead starts with, as one line of JSON, from the templates of `main`, or why
+/// they cannot be passed.
+fn lead_settings(main: &Path) -> Result<String, String> {
+    let file = "lead-settings.json";
+    let text = template(
+        main,
+        file,
+        include_str!(concat!(env!("WORKER_TEMPLATES"), "/lead-settings.json")),
+    )?;
+    let settings: Map<String, Value> =
+        serde_json::from_str(&text).map_err(|error| format!("{file}: {error}"))?;
+    // They go above the user's own settings from a file outside `.claude/`, so only the keys
+    // that trim are taken (values are not checked): no hooks, no allow rule, no environment.
+    for (key, value) in &settings {
+        let narrows = match key.as_str() {
+            "skillOverrides" | "enableArtifact" | "disableWorkflows" => true,
+            "permissions" => value
+                .as_object()
+                .is_some_and(|rules| rules.keys().all(|rule| rule == "deny")),
+            _ => false,
+        };
+        if !narrows {
+            return Err(format!(
+                "{file}: `{key}` holds more than skillOverrides, permissions.deny, enableArtifact and disableWorkflows"
+            ));
+        }
+    }
+    Ok(Value::Object(settings).to_string())
+}
+
 /// Replace this process with claude as the lead, in the main checkout.
 pub fn lead(args: &[String]) {
     let (main, work) = enter("lead");
@@ -85,6 +115,13 @@ pub fn lead(args: &[String]) {
         if let Some(dir) = plugin_dir(&main, plugin, ".claude-plugin/plugin.json") {
             claude.arg("--plugin-dir").arg(dir);
         }
+    }
+    if !passed(args, "--settings") {
+        let settings = lead_settings(&main).unwrap_or_else(|reason| {
+            eprintln!("claude-hooks lead: {reason}");
+            exit(2)
+        });
+        claude.arg("--settings").arg(settings);
     }
     match args.split_first() {
         Some((flag, rest)) if flag == "--continue" || flag == "-c" => {

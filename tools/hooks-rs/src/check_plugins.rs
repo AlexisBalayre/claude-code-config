@@ -104,9 +104,12 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
             {
                 None
             }
-            // Pages and the worker templates the binary reads: Claude Code loads neither.
+            // Pages and the session templates the binary reads: Claude Code loads neither.
             ["docs", .., file] if plugin == "guards" && file.ends_with(".md") => None,
-            ["worker", "worker-prompt.md" | "worker-settings.json" | "workers.tmux.conf"]
+            ["worker", "lead-settings.json"
+            | "worker-prompt.md"
+            | "worker-settings.json"
+            | "workers.tmux.conf"]
                 if plugin == "guards" =>
             {
                 None

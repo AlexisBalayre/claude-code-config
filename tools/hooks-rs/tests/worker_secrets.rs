@@ -28,6 +28,54 @@ fn decided(hook: &mut Command, payload: Value) -> String {
         .to_owned()
 }
 
+/// The reason `worker-secrets` gives for refusing `payload`.
+fn denial(payload: &Value) -> String {
+    let out = run(&mut hook("worker-secrets"), &payload.to_string());
+    let output: Value = serde_json::from_str(&out.stdout).expect("the decision is JSON");
+    assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "deny");
+    output["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn every_refusal_of_a_subagents_call_says_to_report_back_and_not_to_ask_the_lead() {
+    let marker = concat!("review", "-cut:");
+    let bash = |command: &str| ("Bash", json!({"command": command}));
+    for (tool, input) in [
+        bash("op read op://vault/item"),
+        bash("fish -c 'echo'"),
+        bash("echo 'open"),
+        bash(&format!("echo {marker}")),
+        ("mcp__tracker__merge_pull_request", json!({})),
+    ] {
+        let mut payload = json!({"cwd": "/", "tool_name": tool, "tool_input": input});
+        let main = denial(&payload);
+        assert!(!main.contains("subagent"), "{main}");
+        payload["agent_id"] = "a-made-up-agent".into();
+        let refused = denial(&payload);
+        let ending = "report the refused call back to the session that started you.";
+        assert!(refused.ends_with(ending), "{refused}");
+        assert!(!refused.contains("give the lead"), "{refused}");
+    }
+}
+
+#[test]
+fn only_the_main_session_is_told_to_give_the_lead_a_secrets_command() {
+    // `agent_type` alone is the main thread of a session started with `--agent`.
+    let mut payload = json!({"cwd": "/", "tool_name": "Bash",
+        "tool_input": {"command": "op read op://vault/item"}, "agent_type": "general-purpose"});
+    let own = "A secrets tool is the user's own to run";
+    let main = denial(&payload);
+    let hand_over = format!("{own}: give the lead the exact command for the user.");
+    assert!(main.contains(&hand_over), "{main}");
+    payload["agent_id"] = "a-made-up-agent".into();
+    let refused = denial(&payload);
+    let told = format!("{own}. This call is a subagent's");
+    assert!(refused.contains(&told), "{refused}");
+}
+
 /// A main checkout with a worktree under it: `same.sh` in both, `changed.sh` that differs and
 /// `new.sh` that only the worktree holds.
 struct Scripts {

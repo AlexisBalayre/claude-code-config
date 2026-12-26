@@ -9,12 +9,28 @@ use sha2::{Digest, Sha256};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::exit;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// How long a request waits for its grant, and a grant for the worker's retry.
 const WINDOW: Duration = Duration::from_secs(30 * 60);
 
 const PUSH_SHAPE: &str = "a push is tied to HEAD only as the whole call, git push [-u|--set-upstream] <remote> <checked-out branch>, with no &&, cd, -C, path or env prefix, alias, refspec or other branch";
+
+/// Set for a call made inside a subagent, which every refusal then tells to report back.
+static SUBAGENT: AtomicBool = AtomicBool::new(false);
+
+/// The sentence every refusal of a subagent's call ends with, empty for the main session.
+fn report_back() -> &'static str {
+    if SUBAGENT.load(Ordering::Relaxed) {
+        " This call is a subagent's: do not ask the lead for it. Use an allowed form, or report the refused call back to the session that started you."
+    } else {
+        ""
+    }
+}
+
+/// The calls that need no one's go, as the refusals name them.
+const STANDING: &str = "a gh issue call naming the repository with -R, to read any issue there, or to comment on or edit the own with an inline body; a lone push of the own branch; known reads; a status line in the own handoff";
 
 // Exit 2 is no decision on a PermissionRequest hook, and a worker session denies an undecided
 // call without telling the worker why, so every refusal is a printed deny.
@@ -31,7 +47,18 @@ fn allow() -> ! {
 }
 
 fn deny(message: &str) -> ! {
-    decide(json!({"behavior": "deny", "message": format!("worker-permission: {message}")}))
+    let report = report_back();
+    decide(json!({"behavior": "deny", "message": format!("worker-permission: {message}{report}")}))
+}
+
+/// Ask the main session to hand a call of the user's own to the lead. A subagent's refusal
+/// says to report back instead.
+fn hand_over(what: &str) -> String {
+    if SUBAGENT.load(Ordering::Relaxed) {
+        String::new()
+    } else {
+        format!(" Give the lead the exact {what} for the user.")
+    }
 }
 
 /// The head of a refusal: the rule that matched, and the part of the call it matched.
@@ -687,6 +714,7 @@ fn is_sandboxed(input: &Value) -> bool {
 /// case and a package runner.
 pub fn run_secrets() {
     let Some(payload) = payload() else { return };
+    SUBAGENT.store(!payload["agent_id"].is_null(), Ordering::Relaxed);
     // An MCP call has no shell, so only the user's own words and merges are looked for.
     if let Some(segment) = mcp_users_own(
         payload["tool_name"].as_str().unwrap_or_default(),
@@ -981,12 +1009,15 @@ fn join_continuations(text: &str) -> String {
 }
 
 fn secrets_deny(shown: &str, own: bool) {
-    let advice = if own {
-        " A secrets tool is the user's own to run: give the lead the exact command for the user."
-    } else {
-        ""
+    let advice = match (own, SUBAGENT.load(Ordering::Relaxed)) {
+        (false, _) => "",
+        (true, false) => {
+            " A secrets tool is the user's own to run: give the lead the exact command for the user."
+        }
+        (true, true) => " A secrets tool is the user's own to run.",
     };
-    pre_tool_use("deny", &format!("{shown}.{advice}"));
+    let report = report_back();
+    pre_tool_use("deny", &format!("{shown}.{advice}{report}"));
 }
 
 fn pre_tool_use(decision: &str, reason: &str) {
@@ -1120,6 +1151,8 @@ pub fn run() {
         deny("rule: worker name. AGENT_WORKER is not a worker name (<handle>-<issue number>), so the launcher did not start this session");
     };
     let payload = payload().unwrap_or_else(|| deny("rule: request payload. unreadable request"));
+    // The harness sets `agent_id` for a subagent's call only; no word of the call can.
+    SUBAGENT.store(!payload["agent_id"].is_null(), Ordering::Relaxed);
     let tool = payload["tool_name"].as_str().unwrap_or_default();
     let input = &payload["tool_input"];
     let cwd = payload["cwd"].as_str().unwrap_or(".");
@@ -1150,7 +1183,7 @@ pub fn run() {
             "an MCP call that merges or carries the user's own words",
             &segment,
         );
-        deny(&format!("{head}. Refused with no grant route: a merge, frozen-allow, size-waiver and a review marker are the user's own, in an MCP call as in a shell one. Give the lead the exact request for the user."));
+        deny(&format!("{head}. Refused with no grant route: a merge, frozen-allow, size-waiver and a review marker are the user's own, in an MCP call as in a shell one.{}", hand_over("request")));
     }
     if sandboxed && tool.starts_with("mcp__") && own_ticket_call(tool, input, &config, issue, &repo)
     {
@@ -1276,7 +1309,7 @@ pub fn run() {
     let guarded = matches!(tool, "Bash" | "Edit" | "Write" | "NotebookEdit");
     if let Some((rule, segment)) = guarded.then(users_own).flatten() {
         let head = named(rule, &segment);
-        deny(&format!("{head}. Refused with no grant route: merges, token reads, secrets tools, a gh call in a shape the push gate does not list, and any change to .claude/settings*.json, frozen-allow or size-waiver are the user's own to run. Give the lead the exact command for the user. If the call only mentions gh or a merge in its text (a PR body with a Merge danger heading, a commit message), write that text to a file with the Write tool and pass the file (--body-file, -F), never inline. Name a file under .claude by its full literal path, with no expansion in it, and no .. or dot-led expansion after it, never the directory."));
+        deny(&format!("{head}. Refused with no grant route: merges, token reads, secrets tools, a gh call in a shape the push gate does not list, and any change to .claude/settings*.json, frozen-allow or size-waiver are the user's own to run.{} If the call only mentions gh or a merge in its text (a PR body with a Merge danger heading, a commit message), write that text to a file with the Write tool and pass the file (--body-file, -F), never inline. Name a file under .claude by its full literal path, with no expansion in it, and no .. or dot-led expansion after it, never the directory.", hand_over("command")));
     }
 
     // HEAD names what a push sends only when the push is the whole call, run in the session's
@@ -1346,6 +1379,13 @@ pub fn run() {
         {
             allow();
         }
+    }
+
+    // A subagent's refusal asks the lead for nothing, and it spends no grant of its worker's.
+    if SUBAGENT.load(Ordering::Relaxed) {
+        deny(&format!(
+            "rule: no standing allow ({STANDING}), and a subagent's call has no grant route."
+        ));
     }
 
     // A grant is also for the files the call can run: a script edited since the request makes
@@ -1474,5 +1514,5 @@ pub fn run() {
     if recorded.is_err() {
         deny("rule: request record. could not record the request");
     }
-    deny(&format!("rule: no standing allow (a gh issue call naming the repository with -R, to read any issue there, or to comment on or edit the own with an inline body; a lone push of the own branch; known reads; a status line in the own handoff): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
+    deny(&format!("rule: no standing allow ({STANDING}): this call needs the user's go, which the lead relays. Send the lead request {id} and the call. Once the lead reports the grant, retry this exact call, its description included, from this directory, within 30 minutes and with no commit or file change in between: a changed call, another directory, a moved HEAD, or a change to a file of the checkout or to one the command names, is a new request."));
 }
