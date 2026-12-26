@@ -1,5 +1,7 @@
 mod common;
-use common::{commit, git, hooks_scope, hooks_workflow, step, write, TempDir};
+use common::{
+    commit, git, hooks_scope, hooks_workflow, isolated, run, step, step_script, write, TempDir,
+};
 use std::path::{Path, PathBuf};
 
 /// A repository whose `base` ref holds the crate, a listed file and an unlisted one.
@@ -73,11 +75,51 @@ fn every_pr_gets_the_check_a_retargeted_one_included() {
 
 #[test]
 fn both_required_jobs_test_what_lands() {
-    let merges = hooks_workflow()
-        .lines()
-        .filter(|line| line.trim() == "- name: Merge the head into the base")
-        .count();
-    assert_eq!(merges, 2);
+    let workflow = hooks_workflow();
+    let (hooks, macos) = workflow
+        .split_once("\n  sandbox-macos:")
+        .expect("the macOS job");
+    for (test, job) in [("hooks-merge", hooks), ("sandbox-merge", macos)] {
+        let tmp = TempDir::new(test);
+        let repo = repo(&tmp);
+        let sha = |name: &str| {
+            let out = run(
+                isolated("git").current_dir(&repo).args(["rev-parse", name]),
+                "",
+            );
+            assert_eq!(out.code, 0, "{}", out.text());
+            out.stdout.trim().to_owned()
+        };
+        git(&repo, &["checkout", "-qb", "pr", "base"]);
+        commit(&repo, "setup.sh", "pr\n");
+        // The event's merge commit, made before the base moved.
+        git(&repo, &["checkout", "-qb", "event", "base"]);
+        git(&repo, &["merge", "-q", "--no-ff", "-m", "event", "pr"]);
+        git(&repo, &["checkout", "-qb", "moved", "base"]);
+        commit(&repo, "docs/b.md", "moved\n");
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&repo, &["checkout", "-q", "event"]);
+
+        let env = tmp.path().join("env");
+        let script = step_script(job, "Merge the head into the base");
+        let out = run(
+            isolated("bash")
+                .args(["-e", "-c", &script])
+                .current_dir(&repo)
+                .env("BASE_REF", "main")
+                .env("GITHUB_ENV", &env),
+            "",
+        );
+        assert_eq!(out.code, 0, "{}", out.text());
+        assert_eq!(sha("HEAD^1"), sha("refs/remotes/origin/main"), "{test}");
+        assert_eq!(sha("HEAD^2"), sha("pr"), "{test}");
+        // Only the hooks job has a Scope step to hand the range to.
+        if test == "hooks-merge" {
+            let exported = std::fs::read_to_string(&env).expect("read the exported range");
+            let range = format!("BASE={}\nHEAD_SHA={}\n", sha("base"), sha("pr"));
+            assert_eq!(exported, range);
+        }
+    }
 }
 
 #[test]
