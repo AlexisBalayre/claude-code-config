@@ -1,0 +1,131 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-26T09:44:38.878Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51929665663",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51929665663",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6135af8038234d7ca39816961b74d046d750a55f",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 623,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Orchestrator model and effort rules changed across 5 files, so it also carried the depth lens."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A small test addition on a fix PR."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Prose changes to the skill and two READMEs, about 57 lines."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with added test code, well under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #611 was read and is small."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/review-completeness.utils.ts",
+      "line": "175",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "floor-check-ignores-change-size",
+      "description": "The CI floor check no longer matches the rule it says it enforces. `SKILL.md` §4 (line 84) now allows `correctness` at medium on a mixed diff only for \"at most ~100 changed lines AND fewer than 3 files\". `FLOORS.correctness` still accepts `[\"medium\", \"high\"]` at any size, and `pipelineIssues` receives no changed-line or file count. A `correctness` call at medium on a large mixed diff, the case #611 reports for 20 of 34 opus calls, therefore leaves no process issue in the metrics record. The function's doc comment (\"Where the orchestrator left the tier and adjudicator rules (SKILL.md §4 and §6)\") and the workflow comment \"records a reviewer under the floor\" (.github/workflows/claude-code-review.yml:777-778) now cover only part of the rule. The PR body declares this limit (\"CI still accepts both\"), and the round's verdict is unaffected.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "201-212",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "verify-misses-reviewer-manifests",
+      "description": "The new reviewer-table test reads all seven reviewer manifests in `plugins/review/agents/`, but `read_by_tooling` in `verify.rs` lists only the validator and adjudicator ones, so a branch changing only, say, `review-correctness.md`'s effort passes `verify` and first fails in CI. Add the manifests (or the `plugins/review/agents` directory) there and in the matching list in `plugins/guards/docs/commands/verify.md`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.4929312000000001,
+  "duration_ms": 91555,
+  "num_turns": 16,
+  "tokens": {
+    "input": 10,
+    "output": 11013,
+    "cache_read": 210963,
+    "cache_creation": 66716,
+    "total": 288702
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 58,
+      "output": 27258,
+      "cache_read": 763052,
+      "cache_creation": 228584,
+      "cost_usd": 1.0205352000000003
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 14,
+      "output": 5243,
+      "cache_read": 212850,
+      "cache_creation": 64982,
+      "cost_usd": 0.472396
+    }
+  ],
+  "permission_denials": []
+}
