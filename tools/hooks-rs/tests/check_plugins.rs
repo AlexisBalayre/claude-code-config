@@ -733,6 +733,14 @@ fn a_shown_description_is_one_line() {
             "name: reader\ndescription: >\n\n  Reads it\n",
         ),
         ("continued", "name: reader\ndescription: Reads\n  it\n"),
+        (
+            "continued-after-blank",
+            "name: reader\ndescription: Reads\n\n  it\n",
+        ),
+        (
+            "literal-after-blank",
+            "name: reader\ndescription: |\n\n  Reads it\n",
+        ),
     ] {
         let repo = sized(
             &format!("limits-description-{case}"),
@@ -801,6 +809,56 @@ fn a_description_only_the_user_invokes_has_no_limit() {
     repo.commit();
     let out = repo.check("HEAD");
     assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
+fn a_limit_may_name_a_file_under_an_agents_folder() {
+    let limits = "limit 90 .claude/agents/local.md\nlimit 90 docs/agents/domain.md\n";
+    let repo = sized("limits-agents-folder", limits);
+    repo.write(".claude/agents/local.md", "---\nname: local\n---\n");
+    repo.write("docs/agents/domain.md", "text\n");
+    repo.commit();
+    let out = repo.check("HEAD");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
+fn refuses_a_link_where_a_limit_applies() {
+    let repo = sized("limits-link", "limit 6 AGENTS.md\n");
+    repo.write("big.md", "more rules than the limit allows\n");
+    fs::remove_file(repo.dir().join("AGENTS.md")).expect("remove the page");
+    symlink("big.md", repo.dir().join("AGENTS.md")).expect("link the page");
+    repo.fails_with("AGENTS.md is a link, which its limit cannot measure");
+}
+
+#[test]
+fn prints_no_control_character_of_a_limit_line() {
+    let repo = sized("limits-control", "");
+    let lines = "limit 1\u{1b} skill\nlimit 5\r::error::x AGENTS.md\n";
+    repo.write(SHIPPED, &limited(lines));
+    repo.commit();
+    let added = repo.check("HEAD^1");
+    repo.write(SHIPPED, &limited(""));
+    repo.commit();
+    let gone = repo.check("HEAD^1");
+    for (out, note) in [(added, "new line"), (gone, "is gone")] {
+        assert!(out.stderr.contains(note), "{note}: {}", out.text());
+        let raw = out.stderr.contains(['\u{1b}', '\r']);
+        assert!(!raw, "{note}: {:?}", out.stderr);
+    }
+}
+
+#[test]
+fn reads_no_setting_below_the_frontmatter() {
+    let repo = sized("limits-body", "limit 7 description\n");
+    repo.write(
+        AGENT,
+        "---\nname: reader\ndescription: Reads it\n---\ndisable-model-invocation: true\n",
+    );
+    repo.commit();
+    let out = repo.check("HEAD");
+    let problem = format!("the description of {AGENT} is 8 bytes, over its limit of 7");
+    assert!(out.stderr.contains(&problem), "{}", out.text());
 }
 
 #[test]

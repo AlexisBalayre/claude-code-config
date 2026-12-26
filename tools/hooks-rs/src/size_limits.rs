@@ -82,6 +82,13 @@ pub fn check(
             None => kind.and_then(|kind| kinds.get(kind).copied()),
         };
         let shown_path = path.escape_debug().to_string();
+        // A link's size is its target's path.
+        if limit.is_some() && meta.starts_with("120000") {
+            found.push(format!(
+                "{shown_path} is a link, which its limit cannot measure"
+            ));
+            continue;
+        }
         if let Some(limit) = limit.filter(|&limit| size > limit) {
             found.push(too_long(&shown_path, size, limit));
         }
@@ -161,7 +168,7 @@ fn description(text: &str) -> Result<Option<&str>, &'static str> {
         .map(|line| line["description:".len()..].trim())
         .unwrap_or_default();
     let goes_on = from
-        .next()
+        .find(|line| !line.trim().is_empty())
         .is_some_and(|line| line.starts_with([' ', '\t']));
     if value.is_empty() || value.starts_with(['>', '|']) || goes_on {
         return Err("needs a description on one line");

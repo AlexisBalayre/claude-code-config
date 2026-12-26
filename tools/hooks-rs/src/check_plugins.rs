@@ -78,7 +78,12 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
         return Ok(Vec::new());
     }
     let list = list.unwrap_or_default();
-    let shipped: Vec<&str> = list.lines().map(str::trim).collect();
+    // `size_limits` reads the limit lines: a path in one can look like a component.
+    let shipped: Vec<&str> = list
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("limit"))
+        .collect();
     let held: Vec<&str> = shipped
         .iter()
         .filter_map(|line| line.strip_prefix("held "))
