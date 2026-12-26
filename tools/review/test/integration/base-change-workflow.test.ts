@@ -175,13 +175,4 @@ describe("the retarget workflow", () => {
   ])("skips %s", (_, event) => {
     expect(runs(event)).toBe(false);
   });
-
-  it("lets the two runs of one event through one at a time", () => {
-    expect(workflow).toContain(`    concurrency:
-      group: >-
-        base-change-\${{ github.event.pull_request.number }}-\${{ github.event.pull_request.head.sha }}-\${{
-        github.event.action }}-\${{ github.event.changes.base.ref.from }}
-      cancel-in-progress: false
-`);
-  });
 });

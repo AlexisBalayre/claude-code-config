@@ -44,13 +44,9 @@ jobs:
         (github.event_name == 'pull_request_target' && (
           (github.event.action == 'edited' && github.event.changes.base != null) ||
           (github.event.action != 'edited' && github.event.pull_request.head.repo.full_name != github.repository))))
-    # Both events fire for one change of base: the second run waits, then finds
-    # the first's status. The action and old base keep other events out.
-    concurrency:
-      group: >-
-        base-change-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{
-        github.event.action }}-${{ github.event.changes.base.ref.from }}
-      cancel-in-progress: false
+    # No concurrency group: its name would be public, and a fork's own workflow
+    # could hold it and so cancel this run. Where both events run, the worst case
+    # is the same pending status twice.
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
