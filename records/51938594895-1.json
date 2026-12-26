@@ -1,0 +1,106 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-26T11:07:03.673Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51938594895",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51938594895",
+  "actor": "AlexisBalayre",
+  "commit_sha": "32b89073866f48e367cb9fc1d6da25c8c4c07e1f",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 606,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Tests-only delta of 54 lines in one file that runs shell scripts from the workflow."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The delta is the test for the prior important, so its adequacy matters."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Test code and comments checked against the testing and core conventions."
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "3917a802d3126d4c0781effe8d5c7c43c0a1062a",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "39-49, 143-150",
+      "description": "Test adequacy: neither `Merge the head into the base` script is ever run. `both_required_jobs_test_what_lands` (tools/hooks-rs/tests/hooks_workflow.rs:74-81) only counts two step names. The suite still passes if either body is replaced by `true`, or if line 45 becomes `head=$(git rev-parse HEAD^1)`. With the latter in the hooks job, HEAD_SHA is the old base, so Scope can list nothing and `Hooks` goes green without a build.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/hooks_workflow.rs",
+      "line": "85-92",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-helper-git-stdout",
+      "description": "The new `sha` closure repeats `git_stdout` (tools/hooks-rs/tests/common/mod.rs:284), which already runs a fixture git command, asserts success and returns the trimmed output; `let sha = |name: &str| git_stdout(&repo, &[\"rev-parse\", name]);` does the same.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6860063,
+  "duration_ms": 67551,
+  "num_turns": 17,
+  "tokens": {
+    "input": 10,
+    "output": 7188,
+    "cache_read": 229594,
+    "cache_creation": 46714,
+    "total": 283506
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 32,
+      "output": 17287,
+      "cache_read": 338313,
+      "cache_creation": 163668,
+      "cost_usd": 0.6860063
+    }
+  ],
+  "permission_denials": []
+}
