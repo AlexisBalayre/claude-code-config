@@ -68,6 +68,25 @@ impl Plan {
 }
 
 #[test]
+fn a_subagent_keeps_the_approved_push_and_gets_no_request_for_another() {
+    let plan = Plan::new("wpp-subagent");
+    let ask = |command: &str| {
+        let payload = json!({"cwd": &plan.repo, "tool_name": "Bash",
+            "tool_input": {"command": command}, "agent_id": "a1"});
+        verdict(&run(&mut plan.hook(), &payload.to_string()))
+    };
+    let approved = ask(PUSH);
+    assert_eq!(approved.behavior, "allow", "{}", approved.message);
+    let other = ask("git push origin feature/issue-5");
+    assert!(
+        other.message.contains("is not the checked-out branch"),
+        "{}",
+        other.message
+    );
+    assert!(!plan.lead.state().join("requests").exists());
+}
+
+#[test]
 fn a_push_that_is_not_the_whole_call_has_no_grant_route() {
     let lead = Lead::new("wpp-unbound");
     let repo = lead.repo("repo", "feature/issue-12");

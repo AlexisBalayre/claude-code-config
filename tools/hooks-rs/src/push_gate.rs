@@ -1,4 +1,5 @@
 use crate::common::{git, Config};
+use crate::worker_reads;
 use serde_json::Value;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
@@ -363,8 +364,8 @@ fn starts_command(before: &[u8]) -> bool {
 }
 
 /// A `gh` call can merge in forms the settings rules do not match (flags before the subcommand,
-/// quotes, expansions, `gh api`), so each `gh` in the command's text must have a listed shape; a
-/// mention in a message or heredoc fails too. Another word can rewrite a call, add words to it
+/// quotes, expansions, `gh api`), so each `gh` in the command's text must have a listed shape, a
+/// mention included: `gh_listed` excepts only an `inert` call. Another word can rewrite a call, add words to it
 /// or parse it again (`xargs`, `eval`, `bash -c`, a heredoc fed to a shell), so a call must
 /// also start a command. Quotes are paired only as far as that needs, so text the shell may
 /// pair another way fails. A merge the text does not show (a script file, `gh` held in a
@@ -478,10 +479,67 @@ fn gh_calls_ok(command: &[u8]) -> bool {
     })
 }
 
-/// Whether every `gh` the command spells has a shape `gh_calls_ok` lists.
+/// Whether every `gh` the command spells has a shape `gh_calls_ok` lists, or is text that
+/// nothing in an `inert` call runs.
 pub(crate) fn gh_listed(command: &str) -> bool {
     // The scan reads the command with the newline a here-string ends it with.
-    !gh_spelt(command.as_bytes()) || gh_calls_ok(format!("{command}\n").as_bytes())
+    !gh_spelt(command.as_bytes())
+        || gh_calls_ok(format!("{command}\n").as_bytes())
+        || inert(command)
+}
+
+/// Whether the call only reads, stages or commits: each command is a known read, a `git add` of
+/// plain paths or a listed `git commit`. A redirect, an expansion or a heredoc makes
+/// `worker_reads::parse` refuse the call.
+fn inert(command: &str) -> bool {
+    worker_reads::parse(command).is_some_and(|commands| {
+        commands.iter().all(|words| {
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            match words.as_slice() {
+                ["git", "add", paths @ ..] => paths
+                    .iter()
+                    .all(|path| *path == "--" || !path.starts_with('-')),
+                ["git", "commit", options @ ..] => commit_listed(options),
+                _ => worker_reads::read_only(&words),
+            }
+        })
+    })
+}
+
+/// A `git commit` whose options are all among `-a`/`--all`, `-q`/`--quiet`, `-s`/`--signoff`,
+/// `--amend`, `--no-edit`, `-m`/`--message` and `-F`/`--file`, with no pathspec, and with a
+/// message source, without which git opens an editor. `-e`, `-t` and `--trailer` run a program.
+fn commit_listed(options: &[&str]) -> bool {
+    let flags = |cluster: &str| cluster.chars().all(|c| "aqs".contains(c));
+    let mut message = false;
+    let mut options = options.iter();
+    while let Some(&option) = options.next() {
+        match option {
+            "--all" | "--quiet" | "--signoff" | "--amend" => {}
+            "--no-edit" => message = true,
+            "--message" | "--file" if options.next().is_some() => message = true,
+            _ if option.starts_with("--message=") || option.starts_with("--file=") => {
+                message = true
+            }
+            _ => {
+                let Some(cluster) = option.strip_prefix('-').filter(|c| !c.is_empty()) else {
+                    return false;
+                };
+                let Some(at) = cluster.find(['m', 'F']) else {
+                    if !flags(cluster) {
+                        return false;
+                    }
+                    continue;
+                };
+                // The value is the rest of the cluster, or the next word.
+                if !flags(&cluster[..at]) || at + 1 == cluster.len() && options.next().is_none() {
+                    return false;
+                }
+                message = true;
+            }
+        }
+    }
+    message
 }
 
 /// Whether `word` stands in the text as a word of its own.
@@ -738,7 +796,7 @@ pub fn run() {
     let (cwd, command) = (cwd.as_str(), command.trim_end_matches('\n'));
 
     if !gh_listed(command) {
-        ask("a gh call that can merge, write a ref or print the token needs the user's go, and so does a gh shape the gate does not list, a mention in text included.");
+        ask("a gh call that can merge, write a ref or print the token needs the user's go, and so does a gh shape the gate does not list, a mention in text included unless every command only reads, stages or commits.");
     }
 
     // A push this misses runs unprompted under the settings' git allow rules, and aliases

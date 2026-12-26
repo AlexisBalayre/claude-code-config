@@ -4,6 +4,8 @@ Event: `PreToolUse`, matchers `Bash` and `mcp__.*`
 
 Registered only in the settings `worker-launch` writes for a worker, never in the shared `.claude/settings.json`.
 
+A deny of a call made inside a subagent, whose payload holds `agent_id`, tells it to use an allowed form or to report the call back to the session that started it, never to ask the lead.
+
 It also denies, before the secrets check, a Bash call that carries a review marker (the word `review-cut` or `review-overrule` followed by a colon, in any letter case, quotes and backslashes dropped), which only the repository owner's own PR comment may carry: a plain `gh pr comment` never reaches `worker-permission`.
 
 Denies a Bash call that runs a secrets tool: the same check `worker-permission` applies (`op`, `vault`, macOS's `security`, `aws ssm` or `secretsmanager`, `gcloud secrets`, a script named for secrets), in any letter case (macOS's filesystem finds `SECURITY` as `security`) and behind the wrappers it unwraps (`env`, `sudo`, `exec`, `npx`, `bunx`, `pnpm|npm|yarn exec|dlx`).

@@ -127,7 +127,7 @@ fn asks_for_gh_api_calls_that_write_a_ref_or_a_file() {
 }
 
 #[test]
-fn asks_for_token_alias_extension_sync_and_mentions() {
+fn asks_for_token_alias_extension_and_sync() {
     assert_asks(&[
         r#"curl -X PUT -H "Authorization: token $(gh auth token)" https://api.github.com/repos/o/r/pulls/5/merge"#,
         "gh auth token",
@@ -139,8 +139,6 @@ fn asks_for_token_alias_extension_sync_and_mentions() {
         "gh repo sync o/r",
         r#"gh repo "sync" o/r"#,
         "GH pr merge 5",
-        r#"git commit -m "a gh pr merge is the user's""#,
-        "echo gh pr merge 5",
     ]);
 }
 
@@ -227,12 +225,8 @@ fn asks_for_words_that_add_to_a_call_or_parse_it_again() {
 #[test]
 fn asks_for_calls_that_start_no_command() {
     assert_asks(&[
-        r#"echo "x; gh pr view 5""#,
-        "echo 'x; gh pr view 5'",
         r"echo x\; gh pr view 5",
-        "echo then gh pr view 5",
         r#""$u"gh pr view 5"#,
-        r#"echo "see (gh pr view 5)""#,
         "x=1;xargs gh pr view 5",
         r"bash -c $'true \'\'; gh api -X PUT repos/o/r/pulls/5/\x6derge'",
         r"git -C . -c alias.m=$'!: \'\'; gh api -X PUT repos/o/r/pulls/5/\x6derge' m",
@@ -430,5 +424,88 @@ fn defers_for_listed_calls_across_lines() {
         "gh auth status \\",
         r"echo \ngh.exe pr view 5",
         "bash x.sh\nwc -c b.md\ngh pr view 5",
+    ]);
+}
+
+#[test]
+fn defers_for_inert_calls_that_only_mention_gh() {
+    assert_defers(&[
+        "echo gh pr merge 5",
+        "echo then gh pr view 5",
+        r#"echo "x; gh pr view 5""#,
+        "echo 'x; gh pr view 5'",
+        r#"echo "see (gh pr view 5)""#,
+        r#"grep -rn "gh pr merge\|gh api" tools 2>/dev/null | head -5"#,
+        r#"git grep -n "gh in a shape" origin/main -- tools"#,
+        r#"git commit -m "a gh pr merge is the user's""#,
+        "git commit -m 'fix: gh shapes' -m 'the gh call\nsecond line'",
+        "git add src/a.rs docs/b.md && git commit -qam 'the gh call'",
+        r#"git add -- a && git commit -s --amend --no-edit && git log --grep "gh pr""#,
+        "git commit --message='the gh call' --signoff --quiet --all",
+        "git commit --message 'the gh call'",
+        "git commit -F notes/gh-shapes.md",
+        "git commit -Fnotes/gh-shapes.md",
+        "git commit --file=notes/gh-shapes.md",
+        "git commit --file notes/gh-shapes.md",
+    ]);
+}
+
+// The same text where something may run it: a shell, a program that takes commands, a file,
+// or a git option that opens an editor or takes a command.
+#[test]
+fn asks_when_mentioned_text_may_run() {
+    assert_asks(&[
+        "sh -c 'gh pr merge 5'",
+        "echo 'gh pr merge 5' | sh",
+        "echo 'gh pr merge 5' | bash -s",
+        "echo 'gh pr merge 5' | xargs -0 sh -c",
+        "grep -l 'gh pr' notes | xargs rm",
+        "echo 'gh pr merge 5' && ./run.sh",
+        "echo 'gh pr merge 5' > run.sh",
+        "echo 'gh pr merge 5' | tee run.sh",
+        "echo 'gh pr merge 5' | sort -o run.sh",
+        "echo 'gh pr merge 5' | uniq - run.sh",
+        "git log --output=run.sh --grep 'gh pr merge 5'",
+        "printf -v 'a[$(gh pr merge 5)]' x",
+        "printf '%d' 'a[$(gh pr merge 5)]'",
+        "[ 'a[$(gh pr merge 5)]' -eq 1 ]",
+        r#"echo "$(gh pr merge 5)""#,
+        "'g'h pr merge 5",
+        "GIT_EDITOR=sh git commit -m 'gh pr merge 5'",
+        "git -c core.editor=sh commit -m 'gh pr merge 5'",
+        "git commit -e -m 'gh pr merge 5'",
+        "git commit -em 'gh pr merge 5'",
+        "git commit -m 'gh pr merge 5' --edit",
+        "git commit --edi -m 'gh pr merge 5'",
+        "git commit --am -m 'gh pr merge 5'",
+        "git commit -S -m 'gh pr merge 5'",
+        "echo 'gh pr merge 5' && git commit -C HEAD",
+        "git commit --fixup HEAD -m 'gh pr merge 5'",
+        "git --no-pager commit -m 'gh pr merge 5'",
+        "cd x && git commit -m 'gh pr merge 5'",
+        "git commit -t 'gh pr merge 5' -m x",
+        "git commit --trailer 'gh pr merge 5' -m x",
+        "git commit -m 'gh pr merge 5' && git commit --amend",
+        "git commit -m 'gh pr merge 5' notes",
+        "git commit -m 'gh pr merge 5' -",
+        "echo 'gh pr merge 5' && git commit --message",
+        "echo 'gh pr merge 5' && git commit -m",
+        "git add -p 'gh pr merge 5'",
+        "git rebase -x 'gh pr merge 5' main",
+        "git config alias.m '!gh pr merge 5'",
+        "git grep -O'gh pr merge 5' x",
+    ]);
+}
+
+// Heredocs are not read: a text pass that dropped one would also drop the call that the shell
+// runs between two quoted `<<` words.
+#[test]
+fn asks_for_every_heredoc_that_mentions_gh() {
+    assert_asks(&[
+        "echo \"a <<'EOF'\n\" ; gh api -X PUT repos/o/r/pulls/5/merge ; echo \"\nEOF\nb\"",
+        "echo 'a <<\"EOF\"\n' ; gh api -X PUT repos/o/r/pulls/5/merge ; echo '\nEOF\nb'",
+        "cat <<'EOF'\nEOF\ngh pr merge 5\ncat <<'EOF'\nEOF",
+        "git commit -F - <<'EOF'\nthe gh call\nEOF",
+        "cat <<'EOF' | sh\ngh pr merge 5\nEOF",
     ]);
 }
