@@ -26,4 +26,25 @@ describe("pr-ci-review's sibling files", () => {
     const line = SKILL.split("\n").find((text) => text.includes(`${POINTER}${name}`));
     expect(line).toContain(CONDITIONS[name]);
   });
+
+  it("names REVIEW.md on its pointer line only, so a first round needs no unread file", () => {
+    const lines = SKILL.split("\n").filter((text) => text.includes("REVIEW.md"));
+    expect(lines).toEqual([expect.stringContaining(`${POINTER}REVIEW.md`)]);
+  });
+});
+
+describe("pr-ci-review's reviewer table", () => {
+  it("starts each reviewer at its manifest's model and effort, medium where it names none", () => {
+    const agents = join(SKILL_DIR, "../../agents");
+    const rows = [...SKILL.matchAll(/^\| `review:(review-[a-z]+)` \| (\w+), (\w+) \|/gm)];
+    expect(rows).toHaveLength(7);
+    for (const [, name, model, effort] of rows) {
+      const manifest = readFileSync(join(agents, `${name}.md`), "utf8");
+      expect([name, model, effort]).toEqual([
+        name,
+        /^model: (\w+)$/m.exec(manifest)?.[1],
+        /^effort: (\w+)$/m.exec(manifest)?.[1] ?? "medium",
+      ]);
+    }
+  });
 });
