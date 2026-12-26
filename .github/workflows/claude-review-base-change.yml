@@ -17,6 +17,8 @@ name: Claude Review Base Change
 # write token on a fork's PR: never check out or run anything of the PR here,
 # and pass PR text to the script through env only.
 on:
+  pull_request:
+    types: [edited]
   pull_request_target:
     types: [edited, synchronize, reopened]
 
@@ -30,8 +32,11 @@ jobs:
     # merge. A same-repo push is the review's own to judge.
     if: >-
       github.actor != 'dependabot[bot]' && (
-        (github.event.action == 'edited' && github.event.changes.base != null) ||
-        (github.event.action != 'edited' && github.event.pull_request.head.repo.full_name != github.repository))
+        (github.event_name == 'pull_request' && github.event.changes.base != null &&
+          github.event.pull_request.head.repo.full_name == github.repository) ||
+        (github.event_name == 'pull_request_target' && (
+          (github.event.action == 'edited' && github.event.changes.base != null) ||
+          (github.event.action != 'edited' && github.event.pull_request.head.repo.full_name != github.repository))))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:

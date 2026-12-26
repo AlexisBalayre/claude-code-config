@@ -108,7 +108,9 @@ describe("the retarget workflow", () => {
 
   // The job holds a write token on fork PRs, so it must run nothing of theirs.
   it("runs on pull_request_target with no action, checkout, extra scope or expression in its script", () => {
-    expect(workflow).toContain("\non:\n  pull_request_target:\n    types: [edited, synchronize, reopened]\n");
+    expect(workflow).toContain(
+      "\non:\n  pull_request:\n    types: [edited]\n  pull_request_target:\n    types: [edited, synchronize, reopened]\n",
+    );
     // As a key: `statuses:` holds the same letters.
     expect(workflow).not.toMatch(/^[ -]*uses:/m);
     expect(workflow).not.toContain("checkout@");
@@ -127,8 +129,11 @@ describe("the retarget workflow", () => {
   it("runs on a change of base and on a fork's push or reopen only", () => {
     expect(workflow).toContain(`    if: >-
       github.actor != 'dependabot[bot]' && (
-        (github.event.action == 'edited' && github.event.changes.base != null) ||
-        (github.event.action != 'edited' && github.event.pull_request.head.repo.full_name != github.repository))
+        (github.event_name == 'pull_request' && github.event.changes.base != null &&
+          github.event.pull_request.head.repo.full_name == github.repository) ||
+        (github.event_name == 'pull_request_target' && (
+          (github.event.action == 'edited' && github.event.changes.base != null) ||
+          (github.event.action != 'edited' && github.event.pull_request.head.repo.full_name != github.repository))))
 `);
   });
 });
