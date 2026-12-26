@@ -140,6 +140,68 @@ fn a_second_watch_exits_at_once_and_leaves_the_first_running() {
 }
 
 #[test]
+fn a_stopped_watch_ends_with_its_command_and_between_cycles() {
+    use std::os::unix::process::ExitStatusExt;
+    let fixture = LeadRepo::new("watch-stop");
+    serve(&fixture);
+    let work = fixture.tmp.path().join("work");
+    let start = || {
+        let mut command = hook("watch");
+        command
+            .current_dir(&fixture.repo)
+            .env("PATH", path_with(&[&fixture.tmp.path().join("bin")]))
+            .env("AGENT_WORK", &work)
+            .env("WATCH_SECS", "3600")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command.spawn().expect("spawn the watch")
+    };
+    let wait_for = |what: &str, done: &mut dyn FnMut() -> bool| {
+        let started = std::time::Instant::now();
+        while !done() {
+            assert!(started.elapsed().as_secs() < 20, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    let kill = |args: &[&str]| {
+        let mut command = std::process::Command::new("kill");
+        command.args(args).stderr(std::process::Stdio::null());
+        command.status().expect("run kill").success()
+    };
+    let stop = |watch: &mut std::process::Child| {
+        assert!(kill(&[&watch.id().to_string()]));
+        let mut ended = None;
+        wait_for("the watch ends", &mut || {
+            ended = watch.try_wait().expect("wait");
+            ended.is_some()
+        });
+        assert_eq!(ended.and_then(|status| status.signal()), Some(15));
+    };
+
+    let beat = work.join("watch.beat");
+    let mut sleeping = start();
+    wait_for("the first beat", &mut || beat.exists());
+    stop(&mut sleeping);
+
+    let pid_file = fixture.tmp.path().join("gh.pid");
+    common::executable(
+        &fixture.tmp.path().join("bin/gh"),
+        &format!(
+            "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+            pid_file.display()
+        ),
+    );
+    let mut waiting = start();
+    let gh = || std::fs::read_to_string(&pid_file).unwrap_or_default();
+    wait_for("gh starts", &mut || gh().ends_with('\n'));
+    stop(&mut waiting);
+    wait_for("gh ends with the watch", &mut || {
+        !kill(&["-0", gh().trim()])
+    });
+}
+
+#[test]
 fn the_record_does_not_move_when_the_inbox_cannot_be_written() {
     let fixture = LeadRepo::new("watch-append-fails");
     serve(&fixture);
