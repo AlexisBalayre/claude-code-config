@@ -1,0 +1,209 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-26T00:18:57.007Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51869476896",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51869476896",
+  "actor": "AlexisBalayre",
+  "commit_sha": "85cc6626c83826fbf3d1aa33dc8ce11355d7865c",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 618,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff with new launch logic in lead.rs; one instance with the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "A checkout file is passed as settings above the user's own; the mixed-diff floor applies."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New Rust behaviour with new tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Added docs, comments, a settings file and a plugin version bump."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, well under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #601 read."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/guards/worker/lead-settings.json",
+      "line": "1-56",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-shipped-trimming",
+      "description": "Test adequacy: replacing the shipped file with `{\"permissions\": {\"deny\": []}}` still passes, because `shipped_settings()` is derived from the same file and `a_leads_settings_keep_what_the_lead_uses` checks only what stays on. Assert one sample of each effect there: `enableArtifact` false, `disableWorkflows` true, one `anthropic-skills:*` skill off, one bundled skill `user-invocable-only`, one denied tool.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "77-103",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-checkout-settings-passthrough",
+      "description": "Test adequacy: no test gives the checkout a valid `.claude/worker/lead-settings.json` and checks that claude receives it, so returning the built-in copy after validation would pass the suite and silently ignore the override `lead.md` documents. Add a test that writes `{\"disableWorkflows\": true}` there and asserts claude's `--settings` value.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "79-85",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-unreadable-or-non-object-settings",
+      "description": "Test adequacy: `lead.md` promises exit 2 for a file that cannot be read or is not a JSON object, but no lead test tries either. Add `[]` to the refused texts, and a case with a directory in the file's place.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/lead.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "ambiguous-exit-order-wording",
+      "description": "\"It then exits 2, running nothing\" follows the line saying `--continue` resumes the last session, so it reads as an exit after the resume, while the `lead-board` check runs before claude starts. Say \"Before resuming, it exits 2, running nothing, when ...\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "86-87",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The comment says the settings come \"from a file outside `.claude/`\", but the first file `template()` reads is `.claude/worker/lead-settings.json`. Say \"from a file that may sit outside `.claude/`\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "362-386",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/testing.md §Principles",
+      "description": "`lead_starts_no_claude_on_a_settings_key_it_does_not_use` also pins that a user's `--settings={}` replaces the lead's file and claude starts, which contradicts its name. The rule is one reason to fail per test, so move that case to its own test.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/lead.rs",
+      "line": "120-148",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-settings-presence-check",
+      "description": "`--settings` presence is checked twice. Make `claude_args()` require the flag with `.expect(\"--settings\")` and delete the separate `assert!` in `lead()`; no coverage is lost and it saves a few lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/lead.md",
+      "line": "11",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "repeated-resume-sentence",
+      "description": "\"A resumed lead is passed the same settings\" repeats \"new or resumed\" on line 9. Delete line 11 and move its one new fact, that a resumed transcript may keep a skill listing until a compaction, into line 9.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "platform",
+      "description": "The Read tool cut off the long round-1 summary line in the conversation file, so reviewers saw only part of the earlier round's minor findings. The orchestrator read them from the prior record instead. The review of the change itself was not affected."
+    }
+  ],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.9065678000000001,
+  "duration_ms": 95647,
+  "num_turns": 19,
+  "tokens": {
+    "input": 10,
+    "output": 12540,
+    "cache_read": 267165,
+    "cache_creation": 63178,
+    "total": 342893
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 60,
+      "output": 32512,
+      "cache_read": 905292,
+      "cache_creation": 233476,
+      "cost_usd": 1.0942262
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 24,
+      "output": 8965,
+      "cache_read": 231878,
+      "cache_creation": 117314,
+      "cost_usd": 0.8123416000000001
+    }
+  ],
+  "permission_denials": []
+}
