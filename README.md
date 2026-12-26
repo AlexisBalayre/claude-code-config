@@ -198,8 +198,8 @@ the request, so `@claude review, thanks` is a plain review.
 
 **Models and limits.** The orchestrator runs on Sonnet and asks an Opus subagent once, before
 consolidating, when a reviewer reports an important finding or two disagree. It picks each reviewer's
-model and effort from the diff. Unless the diff is docs-only or tests-only, `security` runs on Opus
-at high effort and `correctness` on Opus at medium or high. Each area gets one instance;
+model and effort from the diff. Unless the diff is docs-only or tests-only, `security` and
+`correctness` run on Opus at high effort, `correctness` at medium on a small change. Each area gets one instance;
 `correctness` and `security` get a second past about 800 changed lines or 15 files. A docs-only or
 tests-only diff gets one instance per area, and a tests-only one no `security`, unless the comment
 asks for a depth or areas. The validator runs on Sonnet at medium effort, raised for risky code.
