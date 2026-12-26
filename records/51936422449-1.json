@@ -1,0 +1,347 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-26T10:51:26.611Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "51936422449",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/51936422449",
+  "actor": "AlexisBalayre",
+  "commit_sha": "26ee7a78797a869e29331f1badaedbeec087ccf9",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 617,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New Rust check logic; 24 files crosses the two-instance gate (whole change)."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Second instance for the depth lens: queries, parsing and callers outside the diff."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "CI check reads PR-written list lines and paths (Rust and CI slice)."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Trimmed worker, agent and skill instructions could drop a safety rule."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New testable Rust behaviour with a new test block."
+    },
+    {
+      "area": "quality",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Many instruction-file trims claim that no rule is lost."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A new module and tests added, under 1,000 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #600 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Five importants, each settled by tracing a small module."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "81",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "shipped-list-reader-takes-limit-lines",
+      "description": "`check-plugins` rejects a valid `limit <bytes> <path>` line when the path is `<dir>/agents/<file>` or `<dir>/skills/<file>`. The existing component reader in `problems()` still scans every line of shipped.txt, `limit` lines included. It splits them on `/` and takes a three-part line for a shipped component. `limit 2000 docs/agents/domain.md` or `limit 5000 .claude/agents/helper.md` therefore always fails with `lists limit 2000 docs/agents/domain.md, which has no plugins/limit 2000 docs/agents/domain.md.md`, even when the file exists and is under its limit.",
+      "body": "**A path limit on `docs/agents/<file>` or `.claude/agents/<file>` can never pass.**\n\n`shipped` holds every line of `shipped.txt`, `limit` lines included, and the older component loop splits each one on `/`. `limit 2000 docs/agents/domain.md` becomes `[\"limit 2000 docs\", \"agents\", \"domain.md\"]`, matches `[plugin, \"agents\", name]`, and fails on a missing `plugins/limit 2000 docs/agents/domain.md.md`.\n\nThe module doc and `docs/explanation/claude-directory.md` both offer a limit on any file's path. No current line has this shape, so the failure appears with the first such limit. `tests/move_to_the_plugins.rs` already skips these lines; this reader does not.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/26ee7a78797a869e29331f1badaedbeec087ccf9/tools/hooks-rs/src/check_plugins.rs#L185-L194",
+      "suggestion": "    // `size_limits` reads the limit lines: a path in one can look like a component.\n    let shipped: Vec<&str> = list\n        .lines()\n        .map(str::trim)\n        .filter(|line| !line.starts_with(\"limit\"))\n        .collect();"
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "163-165",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "description-continuation-after-blank-line",
+      "description": "The description limit can pass a description that is over it. `description()` refuses a multi-line value by looking only at the line right after `description:`. In valid YAML, a plain or quoted value can continue after a blank line, so `description: Reads it`, a blank line, then an indented paragraph of any length is measured as `Reads it` and passes. The rest of the description is never counted.",
+      "body": "**A description that continues after a blank line is measured by its first line only.**\n\n`goes_on` looks at the single line after `description:`. YAML lets a plain or quoted value continue after blank lines:\n\n```yaml\ndescription: Reads it\n\n  and then any length of further text\n```\n\nThe empty line does not start with a space or tab, so the function returns `Reads it`, and the rest is never counted. The function's own contract is that the description must be one line.\n\nThe suggestion skips blank lines before checking for indentation. Add a test case for a plain value and for `description: |`, each followed by a blank line: only `>` is tested today.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/26ee7a78797a869e29331f1badaedbeec087ccf9/tools/hooks-rs/src/size_limits.rs#L159-L169",
+      "suggestion": "    let goes_on = from\n        .find(|line| !line.trim().is_empty())\n        .is_some_and(|line| line.starts_with([' ', '\\t']));"
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "71-87",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "size-limit-passes-symlink",
+      "description": "A limited file replaced by a symlink passes its limit, and no test covers it. `ls-tree -l` gives a 120000 entry the length of the link target string, not of the file it points to. A PR that turns AGENTS.md, CLAUDE.md or plugins/guards/worker/worker-prompt.md into a link to a large tracked file passes `limit 5670 AGENTS.md` and the others, and no limit note is printed. check_plugins allows such a link for worker-prompt.md, since it defines no component. Traced by reading, not run.",
+      "body": "**A symlink passes a size limit.**\n\n`ls-tree -l` sizes a link by the length of its target path, and nothing here checks the mode. A PR that turns `AGENTS.md`, `CLAUDE.md` or `skeleton/AGENTS.md` into a link to a larger tracked file passes its limit, and no changed-limit note is printed. `worker-prompt.md` is still capped through a link, by the length assertion in `tests/worker_launch.rs`.\n\nRefuse a limited path whose entry has mode `120000` (for example, push `<path> is a link, which its limit cannot measure`), and add a test that links `AGENTS.md` to a larger file. `docs/conventions/testing.md` names a link from a PR as a test focus.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/26ee7a78797a869e29331f1badaedbeec087ccf9/tools/hooks-rs/src/size_limits.rs#L71-L87",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "23, 27, 50-51, 56",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-limit-line-escaping",
+      "description": "Test adequacy: the escaping of limit lines (lines 23, 27, 50-51 and 56) is unpinned. The mutant `let line = line;` in the two note loops, plus `line` and `bytes` without `.escape_debug()` in the two problem messages, passes the suite. `prints_no_path_that_starts_a_log_command` covers only the path at line 84, and no test puts a control character in a limit line.",
+      "body": "**Test adequacy: nothing fails if the escaping of limit lines is removed** (lines 23, 27, 50-51 and 56).\n\nThe module says PR-written lines are escaped so none can start a CI log command, but only the path escaping is tested. No limit line in the tests holds a control character, so escaped and raw output are identical there.\n\nAdd a case with a bare `\\r` inside a limit line (`.lines()` cannot keep a `\\n`) and assert that stderr holds no raw `\\r`. The `bytes` escape needs another control character, such as ESC, because `split_whitespace` splits on `\\r`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/26ee7a78797a869e29331f1badaedbeec087ccf9/tools/hooks-rs/src/size_limits.rs#L48-L57",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "152",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-frontmatter-end",
+      "description": "Test adequacy: the stop at the closing `---` is unpinned. The mutant `let front: Vec<&str> = lines.collect();` passes the suite. Under it, a body line `disable-model-invocation: true` exempts a file from the description limit, and a body `description:` line stands in for a missing one. No fixture in check_plugins.rs has either line in a body.",
+      "body": "**Test adequacy: nothing fails if the parser reads past the frontmatter.**\n\nWith `lines.collect()` in place of the `take_while`, a body line `disable-model-invocation: true` would exempt a file from the description limit, and the suite would still pass.\n\nAdd a fixture whose body holds that line while its frontmatter description is over the limit, and assert the refusal.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/26ee7a78797a869e29331f1badaedbeec087ccf9/tools/hooks-rs/src/size_limits.rs#L152-L155",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "42-47",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-limit-resolved-silently",
+      "description": "Two `limit` lines for the same target are accepted, and the last one in string order wins, not the last in the file (`limit 8300 skill` with `limit 10000 skill` applies 8300). Refuse the second one, as a second `limits-for` line is.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "153-155",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "agent-description-exemption",
+      "description": "`disable-model-invocation: true` exempts agents from the description limit too, though it appears to be a skill-only field, so such an agent's description would still be shown and go unmeasured. No agent carries it today.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "106-112",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "mistyped-limit-line-ignored",
+      "description": "`check-plugins` ignores a line mistyped in its first word (`limt 8300 skill`), so that limit is off. In this repository a test over shipped.txt would likely catch it; a copy without that test would not.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "123-127",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-agent-md-filter",
+      "description": "No test fails if the `.md` filter on agent files is dropped; the effect would only be a loud over-refusal of a non-markdown file under `.claude/agents/`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/plugin-release-check.yml",
+      "line": "10-13",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "post-merge-path-filter",
+      "description": "A further case of the limit the PR declares (two passing PRs can together put main over): the post-merge run is filtered to `plugins/**` and `.claude-plugin/**`, so an overrun of `AGENTS.md`, `CLAUDE.md` or `skeleton/AGENTS.md` is not reported on main.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/core/agents/architecture-explainer.md",
+      "line": "33-35",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "trim-loses-instruction",
+      "description": "The trim drops \"reach into code when the docs are silent\" from the removed Scope section, and the PR's cut table does not cover it. Consider ending the new line with \"Use the doc; when the docs are silent, read the code.\"",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/agents/comment-pruner.md",
+      "line": "68",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "claimed-done-item-not-met",
+      "description": "Ticket #600 asks that the PR list each cut, but the removed sentence \"The operator chose a clean codebase; the working-tree diff and your summary are the safety net.\" is not in the comment-pruner row of the cut table. It is rationale, not a rule.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "13-18",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The doc comment on `SHIPPED` describes the format of shipped.txt but omits the new `limit` and `limits-for` lines; point it to `size_limits`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "114-116",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Errors",
+      "description": "The over-limit refusal does not say what to do, though core.md §Errors asks for that; append something like \": shorten it\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "118-130",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-component-classification",
+      "description": "`size_limits::kind` repeats the skill and agent path matching in `check_plugins::problems`; share one function so the two definitions cannot drift (about -14 lines net).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "133-143",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "simpler-origin-match",
+      "description": "`origin_is` could be a case-insensitive suffix test instead of splitting and rebuilding the slug, provided it keeps the `/` or `:` boundary before the owner (about -5 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "70-103",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-sized-set",
+      "description": "The `sized` set can go: take each limit with `paths.remove(path)` and report the keys left over (about -6 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "749-757",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-no-frontmatter",
+      "description": "The no-frontmatter test covers the same branch as `prints_no_path_that_starts_a_log_command`; assert the full message there and delete it (about -9 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "730",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-folded-case",
+      "description": "The `folded` case is refused by the same condition as `folded-after-blank`, which is the stronger of the two; drop `folded`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 5,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 5.202288699999999,
+  "duration_ms": 320934,
+  "num_turns": 26,
+  "tokens": {
+    "input": 26,
+    "output": 30317,
+    "cache_read": 935339,
+    "cache_creation": 104580,
+    "total": 1070262
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 82,
+      "output": 59458,
+      "cache_read": 1649798,
+      "cache_creation": 303023,
+      "cost_usd": 1.6741513
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 70,
+      "output": 47407,
+      "cache_read": 1167412,
+      "cache_creation": 469247,
+      "cost_usd": 3.5281374
+    }
+  ],
+  "permission_denials": []
+}
