@@ -10,6 +10,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 const CRATE: &str = env!("CARGO_MANIFEST_DIR");
+// The stubs log outside the checkout, which only an unsandboxed gate reaches: tests/sandbox.rs
+// runs the gates contained.
 const ENV: &str = "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"stub typecheck\"\nTEST_CMD=\"stub test\"\n";
 const STUB: &str = "#!/bin/bash
 echo \"$1\" >>\"$STUB_CALLS\"
@@ -69,6 +71,7 @@ impl Repo {
         let path = std::env::var("PATH").unwrap_or_default();
         command
             .current_dir(self.dir())
+            .env("VERIFY_SANDBOX", "off")
             .env(
                 "PATH",
                 format!("{}:{path}", self.0.path().join("bin").display()),
@@ -82,6 +85,7 @@ impl Repo {
 
     fn verify(&self, stub: &[(&str, &str)]) -> Output {
         let mut command = hook("verify");
+        command.env("VERIFY_SANDBOX", "off");
         run(self.env(&mut command).envs(stub.iter().copied()), "")
     }
 
@@ -108,9 +112,13 @@ fn last_line(out: &Output) -> &str {
 
 #[test]
 fn runs_the_suites_without_the_worker_marker() {
-    let repo = Repo::with_env("no-marker", "TEST_CMD=\"! printenv AGENT_WORKER\"\n");
+    let env = "VERIFY_SANDBOX=\"off\"\nTEST_CMD=\"! printenv AGENT_WORKER\"\n";
+    let repo = Repo::with_env("no-marker", env);
     let mut command = hook("verify");
-    let out = run(repo.env(&mut command).env("AGENT_WORKER", "w-1"), "");
+    command
+        .env("VERIFY_SANDBOX", "off")
+        .env("AGENT_WORKER", "w-1");
+    let out = run(repo.env(&mut command), "");
     assert_eq!(out.code, 0, "{}", out.stderr);
 }
 
@@ -136,7 +144,11 @@ fn stamps_a_clean_green_tree() {
         "{}",
         out.stdout
     );
-    assert!(out.stdout.ends_with(" is green.\n"), "{}", out.stdout);
+    assert!(
+        out.stdout.ends_with(" is green. Sandbox: off.\n"),
+        "{}",
+        out.stdout
+    );
 }
 
 #[test]
@@ -344,7 +356,7 @@ fn hooks_workflow_takes(repo: &Repo) -> bool {
 // the marketplace, the shipped list, the move-to-the-plugins page, the README's Quickstart and the
 // Hooks, PR size, Quality, Template release and Plugin tag workflows as they run, and compile in
 // files of plugins/guards/worker/ and the review package's kept-verdict line and summary comment,
-// so a change to one of these alone can turn them red.
+// and read upstream-sync.sh and skeleton/, so a change to one of these alone can turn them red.
 #[test]
 fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
     for path in [
@@ -363,8 +375,44 @@ fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
         ".github/workflows/pr-size.yml",
         ".github/workflows/quality.yml",
         ".github/workflows/template-release.yml",
+        "scripts/upstream-sync.sh",
+        "skeleton/AGENTS.md",
     ] {
         assert_crate_input("listed", path);
+    }
+}
+
+// The tests read these only where GITHUB_REPOSITORY is the template, which a local run is not.
+#[test]
+fn leaves_the_filled_docs_to_the_hooks_workflow() {
+    let docs = [
+        "AGENTS.md",
+        "docs/conventions/core.md",
+        "docs/conventions/testing.md",
+        "docs/explanation/security-model.md",
+        "docs/glossary.md",
+        "docs/reference/architecture.md",
+    ];
+    let repo = Repo::new("filled-docs");
+    repo.commit(&[("tools/hooks-rs/Cargo.toml", "[package]\n")]);
+    git(
+        &repo.dir(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    repo.commit(&docs.map(|path| (path, "echo changed\n")));
+    let out = repo.verify(&[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        !repo.calls().iter().any(|call| call.contains("cargo")),
+        "{:?}",
+        repo.calls()
+    );
+    // One commit each, so that no doc's entry answers for another's.
+    for path in docs {
+        repo.commit(&[(path, "echo again\n")]);
+        let (out, untouched) = hooks_scope(&repo.dir(), "HEAD~1");
+        assert_eq!(out.code, 0, "{}", out.text());
+        assert!(!untouched, "the Hooks workflow's Scope step misses {path}");
     }
 }
 
@@ -582,6 +630,7 @@ fn runs_the_tooling_gates_when_the_range_touches_one_file_the_tooling_tests_read
         ".github/workflows/review-retro.yml",
         "docs/how-to/use-the-ci-review.md",
         "plugins/review/skills/pr-ci-review/SKILL.md",
+        "plugins/review/skills/pr-ci-review/LATER-ROUNDS.md",
         "plugins/review/agents/review-validator.md",
         "plugins/review/agents/review-adjudicator.md",
     ] {
@@ -680,8 +729,7 @@ fn says_why_when_a_lint_run_cannot_start() {
 
 #[test]
 fn stamps_without_a_suite_when_none_is_configured() {
-    let env =
-        "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"\"\nTEST_CMD=\"\"\n";
+    let env = "VERIFY_SANDBOX=\"off\"\nSOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"\"\nTEST_CMD=\"\"\n";
     let repo = Repo::with_env("no-suites", env);
     let out = repo.verify(&[]);
     assert_eq!(out.code, 0, "{}", out.stderr);
@@ -703,6 +751,7 @@ fn runs_lint_outside_the_lock_and_the_suites_under_it() {
     let mut command = hook("verify");
     let mut verify = repo
         .env(&mut command)
+        .env("VERIFY_SANDBOX", "off")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

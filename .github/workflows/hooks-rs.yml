@@ -1,8 +1,9 @@
 name: Hooks
 
 # The static gate of tools/hooks-rs: format, clippy with warnings as errors,
-# and the integration tests. Linux only: the code has no per-OS branch, and the
-# hosted macOS runners queue for capacity.
+# and the integration tests. All on Linux, since the hosted macOS runners queue
+# for capacity, but for verify's sandbox tests, which also run on macOS, where
+# another tool contains the branch's code.
 on:
   # No paths filter: a required check whose workflow a filter skips stays pending. The Scope
   # step decides what to run.
@@ -50,8 +51,10 @@ jobs:
       # The crate, and what its tests read outside it: they run setup.sh, read the settings, the
       # files tracked under .claude/, .gitignore, the guards plugin and the marketplace, these
       # workflows and the README's Quickstart, and compile in files of plugins/guards/worker/ and
-      # the review package's kept-verdict line and summary comment. claude-hooks verify lists the
-      # same. `:(top)`, since this runs in tools/hooks-rs. A failed diff fails the step.
+      # the review package's kept-verdict line and summary comment. They also read upstream-sync.sh
+      # and skeleton/; claude-hooks verify lists the same. Only here do they read the docs
+      # skeleton/ holds a twin of. `:(top)`, since this runs in tools/hooks-rs. A failed diff
+      # fails the step.
       - name: Scope
         id: scope
         run: |
@@ -72,7 +75,15 @@ jobs:
             ':(top).github/workflows/quality.yml' \
             ':(top).github/workflows/template-release.yml' \
             ':(top)tools/review/test/fixtures/kept-verdict.txt' \
-            ':(top)tools/review/test/fixtures/summary-comment.txt')
+            ':(top)tools/review/test/fixtures/summary-comment.txt' \
+            ':(top)scripts/upstream-sync.sh' \
+            ':(top)skeleton' \
+            ':(top)AGENTS.md' \
+            ':(top)docs/conventions/core.md' \
+            ':(top)docs/conventions/testing.md' \
+            ':(top)docs/explanation/security-model.md' \
+            ':(top)docs/glossary.md' \
+            ':(top)docs/reference/architecture.md')
           if [ -z "$changed" ]; then
             echo "untouched=true" >>"$GITHUB_OUTPUT"
             echo "The PR changes no file the crate or its tests read: nothing to build."
@@ -94,6 +105,49 @@ jobs:
           command -v tmux >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q tmux; }
           tmux -V
 
+      # verify runs the branch's code in bwrap, which needs the unprivileged user
+      # namespaces Ubuntu 24.04 restricts.
+      - name: Install bubblewrap
+        if: steps.scope.outputs.untouched != 'true'
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap && break
+            [ "$attempt" = 3 ] && exit 1
+            sleep 5
+          done
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: Test
         if: steps.scope.outputs.untouched != 'true'
         run: cargo test --release --locked
+
+  sandbox-macos:
+    name: Sandbox (macOS)
+    concurrency:
+      group: sandbox-macos-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tools/hooks-rs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # As in the hooks job: test what the base holds once the PR lands.
+      - name: Merge the head into the base
+        working-directory: .
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          head=$(git rev-parse HEAD^2)
+          git checkout -q --detach "refs/remotes/origin/$BASE_REF"
+          git -c user.name=hooks -c user.email=hooks@localhost merge -q --no-ff --no-edit "$head"
+
+      - name: Test
+        run: cargo test --release --locked --test sandbox

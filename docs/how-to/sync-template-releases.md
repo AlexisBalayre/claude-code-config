@@ -6,11 +6,13 @@ Its behaviour, file by file, is in [`template-sync`](../../plugins/guards/docs/c
 
 ## Releases
 
-The template tags a whole release as `template-vX.Y.Z`, apart from the `vX.Y.Z` tags of the `claude-hooks` binary. A maintainer cuts one by running the `Template release` workflow on the trunk (see "Releases" in [the workflow](../workflow.md)). The tag carries no GitHub release or notes: read the compare between two tags, or `git log` over them, for what changed.
+The template tags a whole release as `template-vX.Y.Z`, apart from the `vX.Y.Z` tags of the `claude-hooks` binary. A maintainer cuts one by running the `Template release` workflow on the trunk (see "Releases" in [the workflow](../workflow.md)). The tag carries no GitHub release or notes: read `git diff template-v1.2.0 template-v1.3.0` for what changed. GitHub's compare page starts from the common ancestor of the two, so it also shows this repository's own docs.
+
+A tag holds the blank `AGENTS.md`, `docs/conventions/core.md`, `docs/conventions/testing.md`, `docs/explanation/security-model.md`, `docs/reference/architecture.md` and `docs/glossary.md`, from `skeleton/`. `main` holds this repository's own text in them: copy the template from a tag. If you copied `main`, copy each file of `skeleton/` over its namesake before you fill them in.
 
 ## 1. Write the lock once
 
-Create `.claude/template.lock` with one line, naming the tag, or the full commit id, you copied the template from, and commit it:
+Create `.claude/template.lock` with one line, naming the tag you copied the template from, and commit it. A full commit id of `main` works too, for a copy made before the first tag:
 
 ```
 TEMPLATE_TAG=template-v1.2.0

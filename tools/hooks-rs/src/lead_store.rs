@@ -96,6 +96,16 @@ impl Lead {
         self.pinned.read(args)
     }
 
+    /// As `read`, but the bytes as git printed them.
+    pub(crate) fn read_bytes(&self, args: &[&str]) -> Option<Vec<u8>> {
+        let out = self.pinned.command().args(args).output().ok()?;
+        out.status.success().then_some(out.stdout)
+    }
+
+    pub(crate) fn store(&self) -> &Path {
+        self.pinned.store()
+    }
+
     /// The branch of the issue `issue` in the main checkout's repository, as `worker-launch`
     /// names it: `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `issue-<N>-<slug>`. It is the one such
     /// branch, or the end of the run.
@@ -434,11 +444,14 @@ pub fn verify(args: &[String]) {
         std::env::remove_var(name);
     }
     std::env::set_var("CARGO_TARGET_DIR", dir.join("target"));
+    let store = lead.pinned.store().to_path_buf();
+    let main = Some(lead.pinned.main());
+    verify::contain(&lead.config, &checkout, &[store], main, false);
 
     // A fresh checkout has no installed dependencies.
     let install = lead.config.get("INSTALL_CMD");
     let installed = install.is_empty()
-        || Command::new("bash")
+        || crate::sandbox::command("bash")
             .args(["-c", &install])
             .status()
             .is_ok_and(|status| status.success());
@@ -455,8 +468,9 @@ pub fn verify(args: &[String]) {
         Err(1)
     };
     if let Err(code) = checked {
-        exit(code)
+        verify::leave(code)
     }
+    crate::sandbox::leave();
 }
 
 /// The repository's settings that decide whether a file counts as changed: its filters and how

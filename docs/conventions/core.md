@@ -9,8 +9,6 @@ Universal rules for every source file. Area docs in this folder inherit from her
 
 **Genre contract:** obligations only (rules, gotchas, decision rules, naming). System description lives in `docs/reference/`.
 
-<!-- TODO(adapt): sections marked TODO(adapt) are placeholders; replace each with this project's rules (read 5-10 representative files first) or delete the section. The language-agnostic sections (Altitude, Comments) apply as-is. -->
-
 ## Altitude / YAGNI
 
 Build the smallest thing that meets the requirement. Prefer a deep module (simple surface, logic hidden) over several shallow ones; a module too thin to justify its file gets folded into its caller.
@@ -32,29 +30,34 @@ retries += 1  # 429s are transient, so retry first    (GOOD: explains the why)
 
 Doc comments (docstrings, JSDoc, `///`): an imperative one-line summary is the contract. Never paraphrase the symbol name or a parameter's type; no file-header banners, section dividers, changelog comments, or commented-out code.
 
-<!-- TODO(adapt): state where doc comments are required (e.g. public package surface only) and the doc-comment format. -->
+Rust: `//!` opens a module with what it guards or does; `///` on an item states its contract and the reason for an unobvious choice. TypeScript: JSDoc on exported functions and types whose name does not carry the contract.
 
 ## Language and types
 
-<!-- TODO(adapt): language/type-system rules the linter doesn't enforce, e.g. explicit return types on exports, unions over enums, no untyped escape hatches (`any`, `interface{}`, `# type: ignore`) without a justification comment. -->
+- Rust: the toolchain `rust-toolchain.toml` pins, clippy clean with warnings as errors. A new crate needs a reason the standard library cannot meet: the binary is fetched and run on adopters' machines. Arguments are parsed by hand.
+- TypeScript: `strict`; data from outside (model output, GitHub payloads) is parsed with a `zod` schema, not asserted. No `any` without a comment saying why.
+- Workflow shell: values from `github` or `inputs` reach a script through `env`, never by interpolation into it. An action is pinned by commit sha.
 
 ## Errors
 
-<!-- TODO(adapt): where custom error types live, the error-handling pattern per layer (raise/throw vs result values), and how errors map to responses. -->
+- A hook that refuses calls `common::block`, which exits 2: Claude Code reads that as a block. A guard that cannot read its input or decide fails closed.
+- A subcommand prints `<name>: <reason>` on stderr and exits non-zero; its doc in `plugins/guards/docs/commands/`, where it has one, says what each status means. No custom error types.
+- A refusal names what was refused and what to do instead.
+- Read a repository a worker can write through `pinned::git()` or `Pinned`, and write files a worker could have replaced with the helpers that do not follow a link (`common::write_nofollow`, `nofollow`).
 
 ## Logging
 
 - Never log secrets or PII (passwords, tokens, cookies, emails, names). Identify actors by opaque IDs.
-- Structured logs: one event = one line, with stable snake_case join keys.
-
-<!-- TODO(adapt): the logger to use and how to build it, required fields, sampling rules for high-volume paths. -->
+- No logger: a program writes its answer to stdout and its refusals and warnings to stderr. Hook output reaches a model, so keep it to what the reader can act on.
 
 ## Structure
 
-- **No hardcoded values**: ports, URLs, timeouts, pool sizes and rates come from configuration, not literals.
-
-<!-- TODO(adapt): module/package layout rules, dependency direction (what may import what), where config and shared types live. -->
+- **No hardcoded values**: a project's ports, URLs, timeouts, commands and limits are keys of `.claude/project.env`, documented there, not literals.
+- `claude-hooks`: one module per subcommand in `tools/hooks-rs/src/`, dispatched in `main.rs`; what two modules need goes in `common.rs` or a module named for it. Give a new subcommand a doc at `plugins/guards/docs/commands/<name>.md`; some older ones have none.
+- `tools/review/src/`: `*.utils.ts` is pure logic, `*.script.ts` is the argv, environment and `gh` shell around it, `*.schemas.ts` holds the `zod` contracts.
 
 ## Naming
 
-<!-- TODO(adapt): file naming (and whether claude-hooks validate-file-naming enforces it via FILE_NAMING_* in .claude/project.env), identifier shapes, banned names and what to use instead. -->
+- Rust files and identifiers follow rustfmt and clippy.
+- TypeScript: `kebab-case.<role>.ts` files, `camelCase` identifiers, `PascalCase` types.
+- Subcommands are `kebab-case`, their modules `snake_case`.

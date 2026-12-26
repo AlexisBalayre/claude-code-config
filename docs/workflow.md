@@ -29,7 +29,7 @@ This matters more with an agent in the loop:
        ├─ explore + plan (read 2-3 neighbours; match patterns)
        ├─ TDD: red → green → refactor       (red first)
        ├─ Stop hook gates every response     (format/lint dirty files)
-       ├─ core:convention-checker before commit (≥3 source files changed)
+       ├─ core:convention-checker before commit (≥3 source files changed; not in a worker)
        ├─ commit (pre-commit lints staged files; lands on feature/ branch, never main)
        ├─ .claude/bin/claude-hooks verify    (lint, typecheck, tests; stamps the tree green)
        └─ open PR  →  /pr-description  →  CI review (pr-ci-review)  →  /address-review-comments
@@ -66,7 +66,7 @@ Each folder must be ignored by git, hold no tracked file and be reached through 
 
 Limits:
 
-- The lead's `verify <head>` uses neither a worker's dependency folders nor its record: it runs `INSTALL_CMD` in a fresh checkout of that commit, so read the lockfile diff first.
+- The lead's `verify <head>` uses neither a worker's dependency folders nor its record: it runs `INSTALL_CMD`, [in its sandbox](../plugins/guards/docs/commands/verify.md#the-sandbox), in a fresh checkout of that commit, so read the lockfile diff first.
 - A main checkout with no record in the state directory is trusted to match its lockfiles, unless it still has the old `.git/deps-stamp` (never read): then worktrees install instead of cloning until main's own gate runs. After a pull that changes the lockfiles, install there.
 - A clone keeps absolute paths its files hold: pnpm's `node_modules/.bin` shims still name the main checkout.
 - A clone is made in `.<folder>.deps-staging` beside its destination, and the folder it replaces waits in `.<folder>.deps-old`. A run killed midway can leave either, untracked and not ignored, until the next `ensure-deps` that clones removes it; delete it by hand otherwise.
@@ -75,7 +75,7 @@ Limits:
 
 A session in a worktree may be able to write its `.git` file, its admin directory (`.git/worktrees/<id>/`, `commondir` included) and `.git/commondir`. Each can point git at a repository the worker wrote, whose config names a command that git then runs in your shell, outside the worker's sandbox. `worker-launch` denies its workers writes to the `.git` file, the admin directory's `commondir` and `gitdir`, and on macOS `.git/commondir`.
 
-`claude-hooks verify`, `gate-lock`, `check-agent-config` and `worktree-remove` find the main checkout by its path and name the repository to their own git calls in the environment. They refuse when `.git/commondir` exists, when `extensions.worktreeConfig` is on, from a worktree nested in a worktree, from inside a `.git` directory, or from a directory a link takes out of `.worktrees/`. The last two read the shell's `PWD` too: a `PWD` inside `.git` is refused wherever it leads, and so is one that still names a worktree when the current directory is outside the checkout. A link entered with `cd -P`, or whose physical path your shell reports, goes unseen when it leads to a repository the worker wrote outside the checkout, so run these commands from the main checkout or the worktree's root. When a worktree's git files point elsewhere, they refuse there and `worktree-remove` keeps it. The environment holds the config git reads, against a rewrite during the run too, but not the refs: git follows a `commondir` written mid-run to read and write them, which gives a worker nothing it lacks, since it can write the refs. This covers their git calls only: `verify` still runs the branch's code (lint config, tests, build scripts, harnesses) outside the sandbox, so read a diff before you verify it.
+`claude-hooks verify`, `gate-lock`, `check-agent-config` and `worktree-remove` find the main checkout by its path and name the repository to their own git calls in the environment. They refuse when `.git/commondir` exists, when `extensions.worktreeConfig` is on, from a worktree nested in a worktree, from inside a `.git` directory, or from a directory a link takes out of `.worktrees/`. The last two read the shell's `PWD` too: a `PWD` inside `.git` is refused wherever it leads, and so is one that still names a worktree when the current directory is outside the checkout. A link entered with `cd -P`, or whose physical path your shell reports, goes unseen when it leads to a repository the worker wrote outside the checkout, so run these commands from the main checkout or the worktree's root. When a worktree's git files point elsewhere, they refuse there and `worktree-remove` keeps it. The environment holds the config git reads, against a rewrite during the run too, but not the refs: git follows a `commondir` written mid-run to read and write them, which gives a worker nothing it lacks, since it can write the refs. This covers their git calls only. `verify` runs the branch's code (lint config, tests, build scripts, harnesses) in [its sandbox](../plugins/guards/docs/commands/verify.md#the-sandbox). Still read a diff before you verify it: the network is open to that code, it can leave a build folder that changes a later run's result, on macOS a process that leaves its session outlives the run, and a token in `.git/config` is readable. `worktree-create`, the pre-commit hook and the `Stop` hook run a branch's installs and code with no sandbox.
 
 One race stays open. `git worktree remove` checks for uncommitted files by running `status` through the worktree's `.git` file and admin directory, so a worker that rewrites them during the removal can have it read a nested repository's config. Close the worker's session before you remove its worktree.
 
@@ -177,7 +177,7 @@ Mark a PR that removes or renames a file adopters copy with `!` and say what to 
 gh workflow run template-release.yml --ref main -f version=template-v1.3.0
 ```
 
-It pushes the tag and nothing else: no GitHub release or notes, so `releases/latest` stays on the `claude-hooks` binary. It refuses a run from another branch, a version that is not `template-vX.Y.Z` or whose tag exists, a trunk whose `claude-hooks next-version` still has a binary to release, and a crate that changed since the last `vX.Y.Z` tag. Run `release.yml` first in those two cases.
+The tag is one commit on top of the trunk's, holding the files of `skeleton/` in place of this repository's own docs, so a copy receives blank ones. It pushes the tag and nothing else: no GitHub release or notes, so `releases/latest` stays on the `claude-hooks` binary. It refuses a run from another branch, a version that is not `template-vX.Y.Z` or whose tag exists, a trunk whose `claude-hooks next-version` still has a binary to release, and a crate that changed since the last `vX.Y.Z` tag. Run `release.yml` first in those two cases.
 
 ### Plugin releases
 

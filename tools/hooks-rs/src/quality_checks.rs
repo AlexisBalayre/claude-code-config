@@ -4,7 +4,7 @@ use crate::ensure_deps::{self, Mode};
 use crate::session::{cwd, git_lines, source_regex};
 use std::io::Write;
 use std::path::Path;
-use std::process::{exit, Command};
+use std::process::exit;
 
 const COMMON_DIR: [&str; 3] = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
 
@@ -23,7 +23,7 @@ pub fn xargs(cmd: &str, files: &[String]) -> (bool, Vec<u8>) {
         };
         let (batch, tail) = rest.split_at(rest.iter().take(5000).take_while(fits).count().max(1));
         rest = tail;
-        let mut run = Command::new("sh");
+        let mut run = crate::sandbox::command("sh");
         run.args(["-c", &format!("{cmd} \"$@\""), "_"]).args(batch);
         let (mut child, file) = match spawn_captured(&mut run) {
             Ok(spawned) => spawned,

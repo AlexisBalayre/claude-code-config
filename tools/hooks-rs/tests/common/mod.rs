@@ -7,6 +7,50 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::RwLock;
 
+pub const TEMPLATE: &str = "AlexisBalayre/claude-code-config";
+
+/// Three kinds of tree hold the tests that ask this:
+/// - a tree with no `plugins/guards/PIN`, such as one that holds the plugins only under
+///   `vendor/claude-code-config/`, has no plugin to check;
+/// - a "Use this template" copy holds the plugin but is no longer the template: its owner edits
+///   the settings and it has no release tags, which the `origin` remote tells;
+/// - the template itself, and the lead's verify checkout. That checkout is a worktree of a bare
+///   store made by `git init`, fetched by URL with no `git remote add`, so it has no `origin` at
+///   all and no tags.
+pub fn is_a_copy() -> bool {
+    !Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins/guards/PIN")
+        .is_file()
+}
+
+/// Whether `origin` names the template, in its https or ssh form, or does not exist.
+pub fn origin_is_the_template_or_absent() -> bool {
+    let out = Command::new("git")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .expect("run git");
+    if !out.status.success() {
+        return true;
+    }
+    let url = String::from_utf8_lossy(&out.stdout);
+    let url = url.trim().trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    url.ends_with(&format!("github.com/{TEMPLATE}"))
+        || url.ends_with(&format!("github.com:{TEMPLATE}"))
+}
+
+/// Whether this tree is the template itself. A partial copy may take no `.claude-plugin/`, and
+/// `template-sync` puts `skeleton/` under `vendor/`: a full copy verified by commit id has no
+/// `origin` to tell it apart.
+pub fn is_the_template() -> bool {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    !is_a_copy()
+        && root.join(".claude-plugin").is_dir()
+        && root.join("skeleton").is_dir()
+        && origin_is_the_template_or_absent()
+}
+
 /// A child forked while a file is open for writing holds that descriptor until it execs, and
 /// running the file in that time fails with "Text file busy". `run`, `git` and `spawning` hold
 /// the read side, so none of them forks while `writing_executable` has a file open. The lock
@@ -80,6 +124,7 @@ pub fn isolated(program: &str) -> Command {
 pub enum Refused {
     ClaudeSettings,
     UnixSocket,
+    Sandbox,
 }
 
 /// Whether this test must be left unrun: only in a worker's own run, never in CI, and only once
@@ -104,6 +149,18 @@ pub fn sandbox_refuses(refused: Refused) -> bool {
             "binding a unix socket",
             std::os::unix::net::UnixListener::bind(dir.path().join("s")).map(drop),
         ),
+        // macOS applies no sandbox inside another.
+        Refused::Sandbox => (
+            "a second sandbox",
+            Command::new("/usr/bin/sandbox-exec")
+                .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
+                .stderr(Stdio::null())
+                .status()
+                .and_then(|status| match status.code() {
+                    Some(71) => Err(std::io::ErrorKind::PermissionDenied.into()),
+                    _ => Ok(()),
+                }),
+        ),
     };
     let denied = tried.is_err_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied);
     if denied {
@@ -116,6 +173,25 @@ pub fn sandbox_refuses(refused: Refused) -> bool {
             .expect("say the test is skipped");
     }
     denied
+}
+
+/// Whether this run is itself inside a sandbox that takes no second one. It says so on the real
+/// stderr, where `verify` counts it.
+pub fn nested() -> bool {
+    inside_verify() || sandbox_refuses(Refused::Sandbox)
+}
+
+/// Whether `verify`'s sandbox holds this run. A test that needs a run with nothing around it, as
+/// one with a stand-in for the sandbox tool does, is left unrun there.
+pub fn inside_verify() -> bool {
+    let inside = std::env::var_os("VERIFY_SANDBOXED").is_some();
+    let skip = inside && std::env::var_os("CI").is_none();
+    if skip {
+        std::io::stderr()
+            .write_all(b"SKIPPED containment: this run is already inside verify's sandbox\n")
+            .expect("say the test is skipped");
+    }
+    skip
 }
 
 /// Build a call of one hook subcommand, with no project dir and no user git config.

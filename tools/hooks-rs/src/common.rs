@@ -512,7 +512,12 @@ impl Config {
     /// worktree's session can rewrite; `dir`'s own when git names no other checkout.
     pub fn load_main(dir: impl AsRef<Path>) -> Config {
         let dir = dir.as_ref();
-        let main = git(
+        Config::load(Config::main_checkout(dir).as_deref().unwrap_or(dir))
+    }
+
+    /// The main checkout of the repository holding `dir`, where git names one.
+    pub fn main_checkout(dir: &Path) -> Option<PathBuf> {
+        git(
             dir,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         )
@@ -535,13 +540,26 @@ impl Config {
             let out = ask.args(["rev-parse", "--show-toplevel"]).output().ok()?;
             let top = String::from_utf8_lossy(&out.stdout);
             (Path::new(top.trim_end_matches('\n')) == parent).then(|| parent.to_path_buf())
-        });
-        Config::load(main.as_deref().unwrap_or(dir))
+        })
     }
 
     /// The profile's own value of `key`, the environment not consulted.
     pub fn own(&self, key: &str) -> Option<&str> {
         self.0.get(key).map(String::as_str)
+    }
+
+    /// `TRACKER_ID_PATTERN`, held to a whole id; None when the file leaves it empty. Never from
+    /// the environment: the session being checked could set it.
+    pub fn id_pattern(&self) -> Result<Option<regex_lite::Regex>, String> {
+        let pattern = self.own("TRACKER_ID_PATTERN").unwrap_or_default().trim();
+        if pattern.is_empty() {
+            return Ok(None);
+        }
+        // Compiled alone first: the group would otherwise close a stray parenthesis of its own.
+        regex_lite::Regex::new(pattern)
+            .and_then(|_| regex_lite::Regex::new(&format!("^(?:{pattern})$")))
+            .map(Some)
+            .map_err(|error| format!("TRACKER_ID_PATTERN is no regex: {error}"))
     }
 
     /// A key the file leaves out falls back to the environment, as sourcing does, except a

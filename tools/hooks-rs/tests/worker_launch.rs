@@ -1858,6 +1858,45 @@ fn the_question_tool_is_off() {
 }
 
 #[test]
+fn what_a_worker_works_with_is_not_denied() {
+    let fixture = Fixture::new("keep-list");
+    fixture.worktree("issue-1");
+    let settings = fixture.settings(&["w5-1"]);
+    let deny = strings(&settings["permissions"]["deny"]);
+    let reviewers = [
+        "correctness",
+        "perf",
+        "qa",
+        "quality",
+        "requirements",
+        "security",
+        "simplicity",
+        "validator",
+    ]
+    .map(|area| format!("Agent(review:review-{area})"));
+    let tools = [
+        "Agent",
+        "Agent(Plan)",
+        "Bash",
+        "Edit",
+        "Monitor",
+        "NotebookEdit",
+        "Read",
+        "SendMessage",
+        "Skill",
+        "TaskStop",
+        "ToolSearch",
+        "Write",
+    ];
+    for kept in tools
+        .into_iter()
+        .chain(reviewers.iter().map(String::as_str))
+    {
+        assert!(!deny.iter().any(|rule| rule == kept), "{kept} is denied");
+    }
+}
+
+#[test]
 fn the_session_check_lists_the_exact_workers_session_on_the_state_socket() {
     let fixture = Fixture::new("list-windows");
     fixture.worktree("issue-1");
@@ -1878,7 +1917,7 @@ fn the_window_is_detached_named_after_the_worker_and_starts_claude_in_its_worktr
     fixture.launch(&["w5-1"]);
     let launch = format!("{}/launch/w5-1", fixture.work.display());
     let want = format!(
-        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_LEAD={LEAD} AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans AGENT_GIT_COMMON_DIR={repo}/.git claude --name w5-1 Start on issue #1: read it and your newest handoff if there is one, then follow your standing instructions. --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {launch}.mcp.json --settings {launch}.settings.json --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
+        "-S {} new-window -d -P -F #{{pane_id}} -t =workers: -n w5-1 -c {tree} -- env AGENT_WORKER=w5-1 AGENT_LEAD={LEAD} AGENT_WORK={work} AGENT_WORKTREE={tree} AGENT_GH_REPO=acme/tool AGENT_APPROVED_PLANS={work}/approved-plans AGENT_GIT_COMMON_DIR={repo}/.git claude --name w5-1 Start on issue #1: read it and your newest handoff if there is one, then follow your standing instructions. --append-system-prompt-file {launch}.prompt.md --strict-mcp-config --mcp-config {launch}.mcp.json --settings {launch}.settings.json --no-chrome --model sonnet ; set-option -w -t =workers:=w5-1 remain-on-exit on",
         fixture.socket(),
         tree = fixture.tree("issue-1"),
         work = fixture.work.display(),
@@ -3136,6 +3175,45 @@ fn an_unreadable_template_refuses_and_names_the_file() {
         "{}",
         out.stderr
     );
+}
+
+#[test]
+fn a_template_key_the_launcher_does_not_expect_refuses_and_creates_nothing() {
+    let fixture = Fixture::new("template-key");
+    let path = fixture.repo.join(".claude/worker/worker-settings.json");
+    let created = |fixture: &Fixture| {
+        fixture.repo.join(".worktrees/issue-1").exists() || fixture.work.join("launch").exists()
+    };
+    for key in ["hooks", "apiKeyHelper", "statusLine", "permisions"] {
+        let mut settings: Value = serde_json::from_str(SETTINGS).expect("the template is JSON");
+        settings[key] = json!({});
+        write(&path, &settings.to_string());
+        let out = fixture.launch(&["w5-1"]);
+        refused(&fixture, &out);
+        let named = format!("worker-settings.json: `{key}`");
+        assert!(out.stderr.contains(&named), "{}", out.stderr);
+        assert!(!created(&fixture), "{key}");
+    }
+
+    write(&path, "[]");
+    let out = fixture.launch(&["w5-1"]);
+    refused(&fixture, &out);
+    assert!(
+        out.stderr.contains("worker-settings.json: invalid type"),
+        "{}",
+        out.stderr
+    );
+    assert!(!created(&fixture));
+
+    // At the cap, the one place a queue line is written.
+    write(&path, r#"{"hooks": {}}"#);
+    fixture.capped(1, 1);
+    let out = fixture.launch(&["--queue", "w5-1"]);
+    refused(&fixture, &out);
+    let named = "worker-settings.json: `hooks`";
+    assert!(out.stderr.contains(named), "{}", out.stderr);
+    assert_eq!(fixture.queue(), "");
+    assert!(!created(&fixture));
 }
 
 #[test]
@@ -4728,6 +4806,83 @@ fn an_mcp_config_hides_the_gh_variables_while_no_token_file_is_set() {
         settings["sandbox"]["credentials"]["envVars"],
         json!([{"name": "GH_CONFIG_DIR", "mode": "deny"}, {"name": "GH_TOKEN", "mode": "deny"}])
     );
+}
+
+const ENG: &str = "TRACKER_ID_PATTERN='ENG-[0-9]+'\n";
+
+#[test]
+fn a_recorded_pattern_launches_a_worker_for_a_matching_id() {
+    let fixture = Fixture::new("pattern-match");
+    fixture.worktree("issue-ENG-12");
+    fixture.project_env(ENG);
+    let out = fixture.launch(&["w5-ENG-12"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let prompt = fixture.record(&fixture.work.join("launch/w5-ENG-12.prompt.md"));
+    for filled in [
+        "Your issue is the tracker ticket `ENG-12`: read it as `docs/agents/issue-tracker.md` says",
+        "It is not a GitHub issue",
+        "write to your ticket `ENG-12` as `docs/agents/issue-tracker.md` says",
+    ] {
+        assert!(prompt.contains(filled), "no {filled:?} in {prompt}");
+    }
+    let set = format!(
+        "-S {} set-option -w -t %7 @worker_title ENG-12",
+        fixture.socket()
+    );
+    assert!(
+        fixture.tmux_log().contains(&set),
+        "{:?}",
+        fixture.tmux_log()
+    );
+}
+
+#[test]
+fn a_recorded_pattern_is_held_to_the_prefixed_id() {
+    let fixture = Fixture::new("pattern-prefixed");
+    fixture.worktree("issue-12");
+    fixture.project_env("TRACKER_ID_PATTERN='T-[0-9]+'\nWORKER_TRACKER_ID_PREFIX=T-\n");
+    let out = fixture.launch(&["w5-12"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let prompt = fixture.record(&fixture.work.join("launch/w5-12.prompt.md"));
+    for filled in [
+        "tracker ticket `T-12`",
+        "It is not GitHub issue #12",
+        "write no `#12`",
+    ] {
+        assert!(prompt.contains(filled), "no {filled:?} in {prompt}");
+    }
+}
+
+#[test]
+fn a_ticket_id_the_record_does_not_allow_refuses_before_any_tmux_call() {
+    let prefixed = "TRACKER_ID_PATTERN='T-[0-9]+'\nWORKER_TRACKER_ID_PREFIX=T-\n";
+    for (at, (env, name, why)) in [
+        ("", "w5-ENG-12", "the worker name must be"),
+        // The pattern does not widen the id's shape, and the refusal says what the shape is.
+        (
+            "TRACKER_ID_PATTERN='[a-z0-9]{7}'\n",
+            "w5-86c1abc",
+            "a tracker id such as ENG-12",
+        ),
+        (ENG, "w5-OPS-12", "does not match TRACKER_ID_PATTERN"),
+        (ENG, "w5-12", "does not match TRACKER_ID_PATTERN"),
+        (prefixed, "w5-T-12", "N a number"),
+        (
+            "TRACKER_ID_PATTERN='('\n",
+            "w5-12",
+            "TRACKER_ID_PATTERN is no regex",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fixture = Fixture::new(&format!("pattern-refused-{at}"));
+        fixture.project_env(env);
+        let out = fixture.launch(&[name]);
+        assert_eq!(out.code, 2, "{name}: {}", out.text());
+        assert!(out.stderr.contains(why), "{name}: {}", out.stderr);
+        assert!(fixture.tmux_log().is_empty(), "{name} reached tmux");
+    }
 }
 
 #[test]

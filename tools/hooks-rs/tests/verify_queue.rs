@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const ENV: &str = "SOURCE_EXTENSIONS=\"ts\"\nINSTALL_CMD=\"\"\nLINT_CMD=\"\"\nTYPECHECK_CMD=\"\"\nTEST_CMD=\"stub test\"\n";
+const ENV: &str = "VERIFY_SANDBOX=\"off\"\nSOURCE_EXTENSIONS=\"ts\"\nINSTALL_CMD=\"\"\nLINT_CMD=\"\"\nTYPECHECK_CMD=\"\"\nTEST_CMD=\"stub test\"\n";
 // The `test` step logs its head, holds for STUB_SLEEP seconds, then logs its end.
 const STUB: &str = "#!/bin/bash
 id=$(git rev-parse --short HEAD)
@@ -66,6 +66,7 @@ impl Fixture {
             .arg(verb)
             .args(args)
             .current_dir(&self.main)
+            .env("VERIFY_SANDBOX", "off")
             .env(
                 "PATH",
                 format!("{}:{path}", self.root().join("bin").display()),
