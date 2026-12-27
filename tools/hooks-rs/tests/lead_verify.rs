@@ -671,7 +671,7 @@ fn runs_the_tooling_gates_when_the_crate_gates_are_skipped_for_docs() {
     let fixture = Fixture::new("lead-docs-skip-tooling");
     executable(
         &fixture.root().join("bin/pnpm"),
-        "#!/bin/bash\necho \"pnpm $*\" >>\"$STUB_CALLS\"\n",
+        "#!/bin/bash\necho \"pnpm $* in $(basename \"$PWD\")\" >>\"$STUB_CALLS\"\n",
     );
     let first = commit_files(&fixture, &[("tools/review/package.json", "{}\n")]);
     let out = fixture.verify(&first, &[]);
@@ -693,9 +693,9 @@ fn runs_the_tooling_gates_when_the_crate_gates_are_skipped_for_docs() {
     assert_eq!(
         pnpm,
         [
-            "pnpm install --dir tools/review --frozen-lockfile",
-            "pnpm --dir tools/review typecheck",
-            "pnpm --dir tools/review test",
+            "pnpm install --frozen-lockfile in review",
+            "pnpm typecheck in review",
+            "pnpm test in review",
         ]
     );
 }

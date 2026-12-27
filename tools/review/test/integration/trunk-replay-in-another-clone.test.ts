@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const PACKAGE_DIR = resolve(import.meta.dirname, "../..");
 const ENV = {
+  TMPDIR: process.env.TMPDIR,
   PATH: process.env.PATH,
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
