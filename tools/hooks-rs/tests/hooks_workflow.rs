@@ -134,6 +134,7 @@ fn the_macos_job_runs_the_whole_suite_on_the_hooks_jobs_list() {
     let (_, macos) = workflow
         .split_once("\n  sandbox-macos:")
         .expect("the macOS job");
-    assert!(has(macos, "Test", "run: cargo test --release --locked"));
+    let unfiltered = "run: cargo test --release --locked --no-fail-fast";
+    assert!(has(macos, "Test", unfiltered));
     assert!(has(macos, "Scope", "run: *scope"));
 }

@@ -167,9 +167,10 @@ jobs:
           tmux -V
 
       # The whole suite, so a test compiled only on macOS runs from whichever file holds it.
-      # LTO off shortens the build and keeps the release profile's panic = "abort".
+      # LTO off shortens the build and keeps the release profile's panic = "abort". Mac runners
+      # are scarce, so one run names every failure.
       - name: Test
         if: steps.scope.outputs.untouched != 'true'
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
-        run: cargo test --release --locked
+        run: cargo test --release --locked --no-fail-fast
