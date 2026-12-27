@@ -237,16 +237,8 @@ pub(crate) fn known_reads(
             }
         }
         if let ["cd", target] = words.as_slice() {
-            // bash searches CDPATH, and zsh cdpath, for a target that starts with neither
-            // `/` nor `./`, and a shell can set either where this hook cannot see it.
-            let unsearched = target.starts_with('/') || target.starts_with("./");
-            // The shell drops a `..` from the text before it follows links, so a target
-            // with one could resolve here to another directory than it enters.
-            let plain = unsearched
-                && !Path::new(target)
-                    .components()
-                    .any(|part| part == Component::ParentDir);
-            let entered = inside(&dir, target, root).filter(|path| plain && path.is_dir());
+            let entered =
+                inside(&dir, target, root).filter(|path| plain_target(target) && path.is_dir());
             let Some(entered) = entered else {
                 return false;
             };
@@ -295,8 +287,10 @@ pub(crate) fn known_reads(
 fn searches(command: &[&str]) -> bool {
     match command {
         ["grep" | "egrep" | "fgrep", args @ ..] => args.iter().any(|arg| {
+            // ugrep also recurses for an `--include` glob that holds a `/`, given in the same
+            // word or the next, so every `--include` counts.
             if arg.starts_with("--") {
-                return arg.starts_with("--recursive");
+                return arg.starts_with("--recursive") || arg.starts_with("--include");
             }
             // A digit is a depth to ugrep, which then recurses.
             arg.strip_prefix('-').is_some_and(|cluster| {
@@ -348,7 +342,7 @@ fn lists_named_only(command: &[&str]) -> bool {
 
 /// The words of a command that it could open as a file, the value of a `--name=value` option
 /// included, each marked when a directory there would be read through.
-fn file_operands<'a>(command: &[&'a str]) -> Vec<(&'a str, bool)> {
+pub(crate) fn file_operands<'a>(command: &[&'a str]) -> Vec<(&'a str, bool)> {
     let Some((&program, args)) = command.split_first() else {
         return Vec::new();
     };
@@ -387,7 +381,7 @@ fn file_operands<'a>(command: &[&'a str]) -> Vec<(&'a str, bool)> {
 /// Whether no step of `path`, nor of a link on its way, lies under `/proc` or `/dev`. A name
 /// there, `/proc/self/cwd` say, stands for another file in each process, so what this hook
 /// resolves is not what the program opens.
-fn same_to_all(path: &Path) -> bool {
+pub(crate) fn same_to_all(path: &Path) -> bool {
     let mut left: VecDeque<OsString> = path.iter().map(OsStr::to_owned).collect();
     let mut at = PathBuf::new();
     // The kernel gives up on a chain of 40 links.
@@ -512,8 +506,20 @@ fn plain_entries(dir: &Path, top: &Path, listed: &[u8]) -> bool {
         })
 }
 
+/// Whether a `cd` to this target enters the directory it names, in whatever shell runs it.
+pub(crate) fn plain_target(target: &str) -> bool {
+    // bash searches CDPATH, and zsh cdpath, for a target that starts with neither `/` nor
+    // `./`, and a shell can set either where this hook cannot see it.
+    (target.starts_with('/') || target.starts_with("./"))
+        // The shell drops a `..` from the text before it follows links, so a target with one
+        // could resolve here to another directory than it enters.
+        && !Path::new(target)
+            .components()
+            .any(|part| part == Component::ParentDir)
+}
+
 /// The real path of `target`, seen from `dir`, when it lies in the worktree `root`.
-fn inside(dir: &Path, target: &str, root: &str) -> Option<PathBuf> {
+pub(crate) fn inside(dir: &Path, target: &str, root: &str) -> Option<PathBuf> {
     let named = dir.join(target);
     let path = named.canonicalize().ok()?;
     (same_to_all(&named) && path.starts_with(Path::new(root).canonicalize().ok()?)).then_some(path)
