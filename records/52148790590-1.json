@@ -1,0 +1,171 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-27T18:03:20.595Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52148790590",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52148790590",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c6669454e0b58203ab40ab239b4a4ac2bb121aa0",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 617,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Rust check logic changed across 5 files, so the small-change reduction does not apply."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "A CI check reads PR-written list lines, paths, links and frontmatter."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New tests cover the fixes, including two prior test gaps."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A small AGENTS.md, limit and message change."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "26ee7a78797a869e29331f1badaedbeec087ccf9",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "81",
+      "description": "`check-plugins` rejects a valid `limit <bytes> <path>` line when the path is `<dir>/agents/<file>` or `<dir>/skills/<file>`. The existing component reader in `problems()` still scans every line of shipped.txt, `limit` lines included. It splits them on `/` and takes a three-part line for a shipped component. `limit 2000 docs/agents/domain.md` or `limit 5000 .claude/agents/helper.md` therefore always fails with `lists limit 2000 docs/agents/domain.md, which has no plugins/limit 2000 docs/agents/domain.md.md`, even when the file exists and is under its limit.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "163-165",
+      "description": "The description limit can pass a description that is over it. `description()` refuses a multi-line value by looking only at the line right after `description:`. In valid YAML, a plain or quoted value can continue after a blank line, so `description: Reads it`, a blank line, then an indented paragraph of any length is measured as `Reads it` and passes. The rest of the description is never counted.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "71-87",
+      "description": "A limited file replaced by a symlink passes its limit, and no test covers it. `ls-tree -l` gives a 120000 entry the length of the link target string, not of the file it points to. A PR that turns AGENTS.md, CLAUDE.md or plugins/guards/worker/worker-prompt.md into a link to a large tracked file passes `limit 5670 AGENTS.md` and the others, and no limit note is printed. check_plugins allows such a link for worker-prompt.md, since it defines no component. Traced by reading, not run.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "23, 27, 50-51, 56",
+      "description": "Test adequacy: the escaping of limit lines (lines 23, 27, 50-51 and 56) is unpinned. The mutant `let line = line;` in the two note loops, plus `line` and `bytes` without `.escape_debug()` in the two problem messages, passes the suite. `prints_no_path_that_starts_a_log_command` covers only the path at line 84, and no test puts a control character in a limit line.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "152",
+      "description": "Test adequacy: the stop at the closing `---` is unpinned. The mutant `let front: Vec<&str> = lines.collect();` passes the suite. Under it, a body line `disable-model-invocation: true` exempts a file from the description limit, and a body `description:` line stands in for a missing one. No fixture in check_plugins.rs has either line in a body.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "86",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "size-limit-passes-linked-folder",
+      "description": "The link refusal runs only when `limit.is_some()`, and `kind()` matches only the final `SKILL.md` or `*.md` path. Git lists a linked folder as one `120000` entry at the folder's path, so it has no kind, no limit and no refusal.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "173-178",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "description-continuation-unindented",
+      "description": "`goes_on` detects a continuation only by its indentation. For `description: \"Reads` followed by an unindented `it all\"`, the function returns `\"Reads` and never counts the rest. The YAML spec requires an indent here, though some parsers accept the form with a warning.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "64, 108",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-adequacy-limit-target-escaping",
+      "description": "Test adequacy: two other escapes of limit-line text have no failing test. These are `repository.escape_debug()` (line 64) and `path.escape_debug()` in \"a limit names ...\" (line 108).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.0641434,
+  "duration_ms": 167953,
+  "num_turns": 16,
+  "tokens": {
+    "input": 10,
+    "output": 12657,
+    "cache_read": 256722,
+    "cache_creation": 79808,
+    "total": 349197
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 26,
+      "output": 23050,
+      "cache_read": 394025,
+      "cache_creation": 171445,
+      "cost_usd": 0.8182789999999999
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 28,
+      "output": 21379,
+      "cache_read": 308537,
+      "cache_creation": 151293,
+      "cost_usd": 1.2458644000000003
+    }
+  ],
+  "permission_denials": []
+}
