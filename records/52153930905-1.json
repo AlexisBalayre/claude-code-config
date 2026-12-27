@@ -1,0 +1,214 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-27T18:45:51.799Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52153930905",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52153930905",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4f3a5339fe91431af9098ade8f077624c379f969",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 631,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "315 changed lines of process, signal and lifecycle code with unsafe calls; carries the depth lens."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix that changes testable source and adds tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Rust source, tests and a command doc changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #622 read."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Four importants, one of them a signal race."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "65-90",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "signal-lost-during-spawn",
+      "description": "A SIGTERM, SIGINT or SIGHUP that lands while `spawn()` is running finds GROUP still 0. The handler kills only the watch, and the command survives in its own session with no limit. `sandbox.rs` handles this same window with `PENDING`; this copy dropped it.",
+      "body": "**A stop signal that arrives during `spawn()` orphans the command, with no limit left on it.**\n\n[`run_within`](https://github.com/AlexisBalayre/claude-code-config/blob/4f3a5339fe91431af9098ade8f077624c379f969/tools/hooks-rs/src/watch.rs#L88-L90) stores `GROUP` only after `command.spawn()` returns, by which time the child has called `setsid`. A signal to the watch in that window runs [`forward`](https://github.com/AlexisBalayre/claude-code-config/blob/4f3a5339fe91431af9098ade8f077624c379f969/tools/hooks-rs/src/watch.rs#L65-L74) with `GROUP == 0`. It forwards nothing, restores `SIG_DFL` and the watch dies.\n\nThe child is in a session of its own, so Ctrl-C and `kill-window` do not reach it, and the loop that enforced `LIMIT` is gone. If its network call hangs, it stays for good. `watch.md` says a signal to the watch \"reaches it too\", which is not true in this window. The window is narrow and opens at each of the two spawns in a cycle.\n\n[`sandbox.rs`](https://github.com/AlexisBalayre/claude-code-config/blob/4f3a5339fe91431af9098ade8f077624c379f969/tools/hooks-rs/src/sandbox.rs#L989-L1009) covers the same window: it keeps the signal in `PENDING` and delivers it once the group is known.\n\nThe same shape works here, with one difference: between cycles `GROUP` is also 0 and the watch must still die at once. So mark the spawn explicitly (for example `GROUP = -1` just before `spawn()`). While the mark is set, the handler records the signal and returns. After the group is stored, send the recorded signal to the group and raise it with `SIG_DFL`. The spawn-error path must clear the mark and honour a recorded signal too.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "123-131",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-cycle-stop-on-timeout",
+      "description": "Test adequacy: no test times out the first command, so replacing the `return;` in the `Ok(None)` arm with `ok = false;` passes the suite. A hung `merge-poll` would then still run `board`.",
+      "body": "**Test adequacy:** nothing pins that a timed-out command ends the cycle.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4f3a5339fe91431af9098ade8f077624c379f969/tools/hooks-rs/src/watch.rs#L123-L131\n\nReplacing `return;` with `ok = false;` passes the suite. `ends_a_command_that_never_returns_with_all_it_started` hangs only `board`, the last command, where both forms behave the same. `watch.md` says \"the cycle stops there\".\n\nAdd this to the inline test, before `remove_dir_all`:\n\n```rust\nwrite(\"merge-poll\", \"exec sleep 30\\n\");\nwrite(\"board\", \"echo > board.ran\\n\");\nassert_eq!(run(1), \"watch: merge-poll: no answer after 1 s, ended\\n\");\nassert!(!dir.join(\"board.ran\").exists(), \"the cycle stops there\");\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "122",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-merge-poll-failure",
+      "description": "Test adequacy: `ok &= status.success()` can become `ok = status.success()` and the suite passes. A failed `merge-poll` followed by a successful `board` would then write a beat, and a broken watch would not show as down.",
+      "body": "**Test adequacy:** no test has `merge-poll` fail while `board` succeeds.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4f3a5339fe91431af9098ade8f077624c379f969/tools/hooks-rs/src/watch.rs#L122\n\nWith `ok = status.success()` the suite still passes. In both failing-cycle tests in `tests/watch.rs`, `board` fails too, and in the inline test `merge-poll` always exits 0. A failed `merge-poll` would then be masked by a successful `board`.\n\nAdd this to the inline test, before `remove_dir_all`:\n\n```rust\nfs::remove_file(dir.join(\"watch.beat\")).expect(\"remove the beat\");\nwrite(\"merge-poll\", \"exit 1\\n\");\nwrite(\"board\", \"exit 0\\n\");\nassert_eq!(run(60), \"\");\nassert!(!dir.join(\"watch.beat\").exists(), \"no beat after a failed merge-poll\");\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "79-80",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-stderr-passthrough",
+      "description": "Test adequacy: the change drops the code that printed a failed command's stderr and relies on inheritance, which no test asserts. Changing line 80 to also set `.stderr(Stdio::null())` passes the suite and silences every failure in the watch window.",
+      "body": "**Test adequacy:** nothing checks that a failing command's error still reaches the window.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4f3a5339fe91431af9098ade8f077624c379f969/tools/hooks-rs/src/watch.rs#L79-L80\n\nAdding `.stderr(Stdio::null())` here passes the suite. The code that printed each command's captured stderr was removed, so inheritance is now the only path, and `watch.md` says \"A command that fails prints its error to the window\".\n\nIn `an_old_beat_or_a_failing_cycle_leaves_the_watch_down`, replace the bare `watch_once(&fixture);` of the failing cycle with:\n\n```rust\nlet out = watch_once(&fixture);\nassert!(out.stderr.contains(\"merge-poll: \"), \"{}\", out.text());\nassert!(out.stderr.contains(\"board: \"), \"{}\", out.text());\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "18-20",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "limit-ends-slow-first-fetch",
+      "description": "The 300 s limit is on total run time, not on silence, so it also kills the store's first full-history fetch while it is still making progress. That fetch restarts from nothing each cycle, so on a repository where it needs more than 300 s the watch never beats and never delivers a PR action. Before this PR it completed.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "20",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "watch-down-before-limit",
+      "description": "With the default 60 s cycle, `down()` reports the watch down after 180 s without a beat, but one command may now hang for 300 s, plus the 2 s grace and the 60 s sleep, before the next cycle can beat. Every hang the watch recovers from by itself therefore still shows `WATCH down: run claude-hooks workers to restart its window` for about three minutes, and `board --inbox` can put that line in the lead's inbox. The notice clears at the next beat and restarting the window is harmless, so the cost is a needless wake-up. A limit below three cycles, or a threshold that allows for LIMIT, would avoid it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "166-174",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-signal-install-loop",
+      "description": "This adds a third copy of the \"install a handler for SIGTERM, SIGINT and SIGHUP, leaving an ignored signal ignored\" loop. The others are at `tools/hooks-rs/src/sandbox.rs:1043-1050` and `tools/hooks-rs/src/gate_lock.rs:427-438`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "201-204, 247",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "single-caller-test-helper",
+      "description": "`gone` has one caller. It can be inlined as `while unsafe { libc::kill(pid, 0) } == 0 {`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "111",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The `cycle` doc comment says \"One pass: what `merge-poll` appends itself, and each line `board --changes` prints.\" The watch calls `board --changes --append`, and plugins/guards/docs/commands/board.md:30 says that form \"prints nothing: it appends those lines to `lead-inbox.txt`\". This PR adds a line to the same doc comment but did not create the wrong first sentence. The rule is docs/conventions/core.md §Comments: \"`///` on an item states its contract and the reason for an unobvious choice.\"",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 4,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.6482611000000005,
+  "duration_ms": 237597,
+  "num_turns": 20,
+  "tokens": {
+    "input": 18,
+    "output": 18841,
+    "cache_read": 454031,
+    "cache_creation": 63249,
+    "total": 536139
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 64,
+      "output": 41185,
+      "cache_read": 923318,
+      "cache_creation": 221158,
+      "cost_usd": 1.1520783
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 32,
+      "output": 19516,
+      "cache_read": 414024,
+      "cache_creation": 204586,
+      "cost_usd": 1.4961828
+    }
+  ],
+  "permission_denials": []
+}
