@@ -8,6 +8,7 @@ Only a plain `git push origin <branch>`, alone in its call, can skip the prompt.
 
 Text that spells `gh` asks too, unless each `gh` has a listed shape or the call only reads, stages or commits.
 Such a call holds only known reads, `git add` of plain paths and `git commit` with no pathspec, a message source and no option but `-a`/`--all`, `-q`/`--quiet`, `-s`/`--signoff`, `--amend`, `--no-edit`, `-m`/`--message` and `-F`/`--file`.
+Such a call may also `cd` to a target that starts with `/` or `./` and holds no `..`, and then holds no git command, which would run under the config of that directory's repository.
 A heredoc, a redirect other than `2>/dev/null` and `2>&1`, or an expansion keeps the prompt.
 A git hook or editor that an earlier call set up can still run a commit message as a command, as it can the file that `git commit -F` reads.
 

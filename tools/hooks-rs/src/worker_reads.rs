@@ -237,16 +237,8 @@ pub(crate) fn known_reads(
             }
         }
         if let ["cd", target] = words.as_slice() {
-            // bash searches CDPATH, and zsh cdpath, for a target that starts with neither
-            // `/` nor `./`, and a shell can set either where this hook cannot see it.
-            let unsearched = target.starts_with('/') || target.starts_with("./");
-            // The shell drops a `..` from the text before it follows links, so a target
-            // with one could resolve here to another directory than it enters.
-            let plain = unsearched
-                && !Path::new(target)
-                    .components()
-                    .any(|part| part == Component::ParentDir);
-            let entered = inside(&dir, target, root).filter(|path| plain && path.is_dir());
+            let entered =
+                inside(&dir, target, root).filter(|path| plain_target(target) && path.is_dir());
             let Some(entered) = entered else {
                 return false;
             };
@@ -512,6 +504,18 @@ fn plain_entries(dir: &Path, top: &Path, listed: &[u8]) -> bool {
                     kept
                 })
         })
+}
+
+/// Whether a `cd` to this target enters the directory it names, in whatever shell runs it.
+pub(crate) fn plain_target(target: &str) -> bool {
+    // bash searches CDPATH, and zsh cdpath, for a target that starts with neither `/` nor
+    // `./`, and a shell can set either where this hook cannot see it.
+    (target.starts_with('/') || target.starts_with("./"))
+        // The shell drops a `..` from the text before it follows links, so a target with one
+        // could resolve here to another directory than it enters.
+        && !Path::new(target)
+            .components()
+            .any(|part| part == Component::ParentDir)
 }
 
 /// The real path of `target`, seen from `dir`, when it lies in the worktree `root`.

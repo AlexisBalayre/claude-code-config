@@ -481,21 +481,27 @@ fn gh_calls_ok(command: &[u8]) -> bool {
 
 /// Whether every `gh` the command spells has a shape `gh_calls_ok` lists, or is text that
 /// nothing in an `inert` call runs.
-pub(crate) fn gh_listed(command: &str) -> bool {
+pub(crate) fn gh_listed(command: &str, cd: bool) -> bool {
     // The scan reads the command with the newline a here-string ends it with.
     !gh_spelt(command.as_bytes())
         || gh_calls_ok(format!("{command}\n").as_bytes())
-        || inert(command)
+        || inert(command, cd)
 }
 
 /// Whether the call only reads, stages or commits: each command is a known read, a `git add` of
 /// plain paths or a listed `git commit`. A redirect, an expansion or a heredoc makes
-/// `worker_reads::parse` refuse the call.
-fn inert(command: &str) -> bool {
+/// `worker_reads::parse` refuse the call. With `cd`, the call may also `cd` to a `plain_target`,
+/// and then holds no git command, which would run under the config of that directory's repository.
+fn inert(command: &str, cd: bool) -> bool {
     worker_reads::parse(command).is_some_and(|commands| {
+        let moves = commands
+            .iter()
+            .any(|words| words.first().is_some_and(|word| word == "cd"));
         commands.iter().all(|words| {
             let words: Vec<&str> = words.iter().map(String::as_str).collect();
             match words.as_slice() {
+                ["cd", target] => cd && worker_reads::plain_target(target),
+                ["git", ..] if moves => false,
                 ["git", "add", paths @ ..] => paths
                     .iter()
                     .all(|path| *path == "--" || !path.starts_with('-')),
@@ -795,7 +801,7 @@ pub fn run() {
     };
     let (cwd, command) = (cwd.as_str(), command.trim_end_matches('\n'));
 
-    if !gh_listed(command) {
+    if !gh_listed(command, true) {
         ask("a gh call that can merge, write a ref or print the token needs the user's go, and so does a gh shape the gate does not list, a mention in text included unless every command only reads, stages or commits.");
     }
 

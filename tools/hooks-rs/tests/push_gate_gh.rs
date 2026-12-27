@@ -437,6 +437,8 @@ fn defers_for_inert_calls_that_only_mention_gh() {
         r#"echo "see (gh pr view 5)""#,
         r#"grep -rn "gh pr merge\|gh api" tools 2>/dev/null | head -5"#,
         r#"git grep -n "gh in a shape" origin/main -- tools"#,
+        r#"cd ./tools && grep -rn "gh api" src"#,
+        "cd /tmp/x; echo gh pr merge 5 | head -5",
         r#"git commit -m "a gh pr merge is the user's""#,
         "git commit -m 'fix: gh shapes' -m 'the gh call\nsecond line'",
         "git add src/a.rs docs/b.md && git commit -qam 'the gh call'",
@@ -447,6 +449,26 @@ fn defers_for_inert_calls_that_only_mention_gh() {
         "git commit -Fnotes/gh-shapes.md",
         "git commit --file=notes/gh-shapes.md",
         "git commit --file notes/gh-shapes.md",
+    ]);
+}
+
+// After a `cd`, only a plain target and no git command: git would run under the config of
+// whatever repository holds the directory.
+#[test]
+fn asks_for_a_mention_after_a_cd_that_is_not_plain_or_with_git() {
+    assert_asks(&[
+        "cd - && echo 'gh pr merge 5'",
+        "cd && echo 'gh pr merge 5'",
+        "cd ./a ./b && echo 'gh pr merge 5'",
+        "cd x && echo 'gh pr merge 5'",
+        "cd ./x/.. && echo 'gh pr merge 5'",
+        "cd -P ./x && echo 'gh pr merge 5'",
+        "cd ./x && git grep -n 'gh pr' -- a",
+        "git log --grep 'gh pr' && cd ./x",
+        "cd ./x && git add a && echo 'gh pr merge 5'",
+        "cd ./x && git commit -m 'gh pr merge 5'",
+        "cd ./x && echo 'gh pr merge 5' > run.sh",
+        r#"cd ./tools && grep -rn "gh api" src && gh api -X POST repos/o/r/merges"#,
     ]);
 }
 

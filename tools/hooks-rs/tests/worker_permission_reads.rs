@@ -331,6 +331,21 @@ fn a_cd_that_can_leave_the_worktree_takes_the_grant_route() {
     ]);
 }
 
+// A mention of `gh` after a `cd` into the worktree is judged as the same call without the `cd`.
+#[test]
+fn a_gh_mention_after_a_cd_into_the_worktree_is_no_gh_call() {
+    let reads = Reads::new("wpk-cd-mention");
+    reads.assert_allowed(&[r#"cd ./src && grep -n "gh api" a.rs"#]);
+    reads.assert_users_own(&[
+        r#"cd /tmp && grep -rn "gh api" ."#,
+        r#"cd ./away && grep -n "gh api" b.rs"#,
+        r#"cd ./src && git log --grep "gh api""#,
+        r#"cd ./src && grep -n "gh api" a.rs > out"#,
+        r#"cd ./src && grep -rn "gh api" . && gh api -X POST repos/o/r/merges"#,
+    ]);
+    reads.assert_grant_route(&[r#"cd ./src && grep -rn "gh api" ."#]);
+}
+
 #[test]
 fn a_read_that_searches_for_files_takes_the_grant_route() {
     Reads::new("wpk-search").assert_grant_route(&[
