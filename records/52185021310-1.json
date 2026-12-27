@@ -1,0 +1,179 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-27T23:07:47.219Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52185021310",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52185021310",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a0eacb7589766c965c11c30a2067382c8a69d5fb",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 630,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed delta of 234 lines in sandbox logic, over the small-change floor."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The delta changes the verify sandbox, a trust boundary against hostile branches."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Source and tests changed in a fix PR."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Command docs and code comments changed."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Important findings sit at a sandbox trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "99fcd17aed33737ce13d02aec7edf7c7a4badc01",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "1068-1073, 480-517, 846-852, 1043-1059, 1170-1177",
+      "description": "The `removed` exemption covers only the pin of the worktree folder itself. `live_secrets` also walks into that worktree and pins each `.env*` or `credentials*` file in it, and those pins have no `admin`. Removing a worktree that holds such a file, even a committed `.env.example`, during a run in the main checkout therefore still ends red with \"a step moved or replaced …\". On Linux, a sandbox started after the removal also still carries mount arguments for the missing folder.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "253-263, 206-213",
+      "description": "The new `PWD` check looks for the checkout only among the textual ancestors of `PWD`. When the user enters the checkout through a link to one of its subfolders, no textual ancestor holds the checkout's `.git`. A second link, left by a step and leading out to a planted repository, then passes the check. `verify` runs that repository's `core.fsmonitor` outside the sandbox.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "260-261",
+      "description": "Test adequacy: in `refuse_planted`'s `holds`, no test fails if the `.worktrees` containment on line 260 is reverted, leaving `cwd.starts_with(real(left)) || checkout_above(&cwd).is_some_and(|own| common_dir(own) == common_dir(left))`. That mutant accepts any link out of the checkout that leads to a worktree of the same repository kept elsewhere (e.g. `r/wt-link -> ../wt`), which the code and verify.md say is refused. The two 'leaves the checkout' cases in `runs_no_program_of_a_repository_planted_below_the_checkout` both lead to a different repository, so the `common_dir` comparison alone refuses them.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "267-276",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "planted-repository-via-link-inside-link-target",
+      "description": "The new check looks only at links that `PWD` spells out. A link that another link's target goes through is never examined.",
+      "body": "**A link reached through another link is not checked, so a planted program can still run outside the sandbox.**\n\n`refuse_planted` tests only the links among `PWD`'s textual ancestors. It does not test the links met while following their targets.\n\n1. The user keeps `~/app -> ~/mono/packages/app`, a shortcut into the checkout `~/mono`, and `~` is in no repository.\n2. A step replaces `packages/app` with a link to a repository it built in a writable folder outside the checkout (`verify-data`, an outside `CARGO_TARGET_DIR`), with a `core.fsmonitor` program.\n3. The user runs `cd ~/app && claude-hooks verify`. `PWD` names the cwd.\n4. The only link on `PWD` is `~/app`. Its parent is in no checkout, so `left` is `None`.\n5. `checkout_above(&cwd)` is the planted repository, so git's answer is compared with itself, and `git status` runs the program before any sandbox exists.\n\nThe same applies when `packages` is the replaced link, when the shortcut points below the planted link, and through a chain of shortcuts. `verify <commit id>` calls the same check. `verify.md` says `verify` stops where the folder \"is reached through a link that leaves its checkout\", and this is neither of its two uncovered cases.\n\nPossible fix: find the links with `walk` in this file, which follows targets one component at a time, and apply the same `holds` / `ours` / `reached` test to the checkout around each link's resolved parent. Add a test with a shortcut into the checkout whose target is itself a link out.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a0eacb7589766c965c11c30a2067382c8a69d5fb/tools/hooks-rs/src/sandbox.rs#L267-L276\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a0eacb7589766c965c11c30a2067382c8a69d5fb/tools/hooks-rs/src/sandbox.rs#L120-L153",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "270-276",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-link-out-of-profileless-checkout",
+      "description": "Test adequacy: no test fails if `|| !reached` is dropped, i.e. the mutant `.find(|left| !holds(left) && ours(left))` passes. So does `let reached = checkout_above(&cwd).is_some();`.",
+      "body": "**No test covers a link out of a checkout that has no profile.**\n\nReplace the condition with `!holds(left) && ours(left)` and the suite still passes. So does `let reached = checkout_above(&cwd).is_some();`. Every link-out case runs while `r` has its `.claude/project.env`, so `ours(left)` decides each one alone.\n\nThe `!reached` half is what refuses a link out of a checkout whose branch deleted its profile, into a planted repository that has none.\n\nIn `tools/hooks-rs/tests/sandbox.rs`, after `refused(\"r/plain\", \"git takes\");` (the profile is gone there, and `r/out-link` still leads to the profile-less `outside/planted`):\n\n```rust\n// A checkout with no profile is still left, where what the link leads to is none either.\nlet _ = fs::remove_file(&marker);\nlet mut command = hook(\"verify\");\ncommand\n    .current_dir(fixture.path(\"r/out-link\"))\n    .env(\"PWD\", fixture.path(\"r/out-link\"))\n    .env(\"HOME\", fixture.path(\"home\"))\n    .env(\"VERIFY_SANDBOX\", \"off\");\nlet out = run(&mut command, \"\");\nassert!(!marker.exists(), \"{}\", out.text());\nassert!(out.stderr.contains(\"leaves the checkout\"), \"{}\", out.text());\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a0eacb7589766c965c11c30a2067382c8a69d5fb/tools/hooks-rs/src/sandbox.rs#L267-L276",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "1113",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-unmounted-bind-arm",
+      "description": "Test adequacy: no test fails if `\"--bind\" |` is dropped from `\"--bind\" | \"--ro-bind\" => 3`, i.e. the mutant `\"--ro-bind\" => 3` passes.",
+      "body": "**No test reaches the `--bind` arm of `unmounted`.**\n\nReplace the arm with `\"--ro-bind\" => 3,` and the suite still passes. No test produces a `--bind` on a worktree that gets removed.\n\nSuch a mount exists when one worktree is nested in another: the outer one lies above a hidden path, so `bwrap_args` adds `--bind gone gone`. If that stays after both are removed, `bwrap` has no source and does not start.\n\nIn `a_worktree_removed_between_two_commands_leaves_no_mount_and_no_pin` (`tools/hooks-rs/src/sandbox_test.rs`), add a nested tree and remove it first. The existing `assert_eq!(unmounted(..), bwrap_args(&rules))` should then fail on the mutant:\n\n```rust\n// `gone/nested` makes `gone` a folder above a hidden one, which gets a `--bind`.\nfor tree in [\"gone\", \"gone/nested\", \"../outside\"] {\n    git_in(&main, &[\"worktree\", \"add\", \"-q\", tree]);\n}\n// ...\nfor tree in [\"gone/nested\", \"gone\", \"../outside\"] {\n    git_in(&main, &[\"worktree\", \"remove\", tree]);\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a0eacb7589766c965c11c30a2067382c8a69d5fb/tools/hooks-rs/src/sandbox.rs#L1102-L1127",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "270-276",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "profileless-checkout-link-exception",
+      "description": "In a checkout whose branch deleted its profile, a link such as `r/out-link` into a planted repository that brings its own profile now passes, where the previous round refused it. `verify.md` declares both halves of this, but its uncovered-cases sentence speaks only of repositories below the checkout and could also name one reached through a link.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.153549600000001,
+  "duration_ms": 293952,
+  "num_turns": 20,
+  "tokens": {
+    "input": 12,
+    "output": 16474,
+    "cache_read": 397457,
+    "cache_creation": 83024,
+    "total": 496967
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 38,
+      "output": 35728,
+      "cache_read": 947672,
+      "cache_creation": 255216,
+      "cost_usd": 1.2146992
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 56,
+      "output": 37848,
+      "cache_read": 915732,
+      "cache_creation": 399704,
+      "cost_usd": 2.9388504000000006
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr view 630 --comments"
+    }
+  ]
+}
