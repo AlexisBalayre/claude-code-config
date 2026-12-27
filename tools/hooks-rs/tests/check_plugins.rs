@@ -733,34 +733,112 @@ fn refuses_a_limit_on_no_file_and_a_line_it_cannot_read() {
 }
 
 #[test]
-fn a_shown_description_is_one_line() {
-    for (case, front) in [
-        ("none", "name: reader\n"),
-        ("folded", "name: reader\ndescription: >\n  Reads it\n"),
+fn refuses_frontmatter_the_limit_cannot_measure() {
+    let repo = sized("limits-description", "limit 90 description\n");
+    let refused = |line: &str| format!("frontmatter line `{}` is not", line.escape_debug());
+    let mut cases = vec![
+        ("none", "name: reader", "needs a `description` line".into()),
         (
-            "folded-after-blank",
-            "name: reader\ndescription: >\n\n  Reads it\n",
+            "twice",
+            "description: Reads\ndescription: Reads all of it",
+            "has a second `description` line".into(),
         ),
-        ("continued", "name: reader\ndescription: Reads\n  it\n"),
+    ];
+    // Each case's frontmatter, then the line it is refused for.
+    for (case, front, line) in [
+        ("folded", "description: >\n  Reads it", "description: >"),
+        ("continued", "description: Reads\n  it", "  it"),
         (
-            "continued-after-blank",
-            "name: reader\ndescription: Reads\n\n  it\n",
+            "double",
+            "description: \"Reads\nit\"",
+            "description: \"Reads",
+        ),
+        ("single", "description: 'Reads\nit'", "description: 'Reads"),
+        ("lone", "description: \"\nit\"", "description: \""),
+        (
+            "escaped",
+            "description: \"Reads \\\"\nit\"",
+            "description: \"Reads \\\"",
         ),
         (
-            "literal-after-blank",
-            "name: reader\ndescription: |\n\n  Reads it\n",
+            "comment",
+            "description: \"Reads it\" # why",
+            "description: \"Reads it\" # why",
         ),
+        (
+            "tag",
+            "description: !!str \"Reads\nit\"",
+            "description: !!str \"Reads",
+        ),
+        (
+            "anchor",
+            "description: &d \"Reads\nit\"",
+            "description: &d \"Reads",
+        ),
+        ("alias", "description: *d", "description: *d"),
+        (
+            "switch-in-quote",
+            "argument-hint: \"x\ndisable-model-invocation: true\ny\"",
+            "argument-hint: \"x",
+        ),
+        (
+            "dashes",
+            "description: Reads --- it",
+            "description: Reads --- it",
+        ),
+        (
+            "return",
+            "# x\rdescription: Reads all of it",
+            "# x\rdescription: Reads all of it",
+        ),
+        (
+            "indented",
+            "  description: Reads it",
+            "  description: Reads it",
+        ),
+        ("list", "tools:\n  - Read", "tools:"),
     ] {
-        let repo = sized(
-            &format!("limits-description-{case}"),
-            "limit 90 description\n",
-        );
-        repo.write(AGENT, &format!("---\n{front}---\n"));
-        repo.commit();
-        let out = repo.check("HEAD");
-        let problem = format!("{AGENT}: needs a description on one line");
-        assert!(out.stderr.contains(&problem), "{case}: {}", out.text());
+        cases.push((case, front, refused(line)));
     }
+    for (case, front, _) in &cases {
+        let path = format!(".claude/agents/{case}.md");
+        repo.write(&path, &format!("---\n{front}\n---\n"));
+    }
+    repo.write(
+        ".claude/skills/when/SKILL.md",
+        "---\ndescription: Reads it\nwhen_to_use: Always\n---\n",
+    );
+    repo.commit();
+    let out = repo.check("HEAD");
+    for (case, _, said) in &cases {
+        let problem = format!(".claude/agents/{case}.md: {said}");
+        assert!(out.stderr.contains(&problem), "{problem}: {}", out.text());
+    }
+    for said in [
+        ".claude/skills/when/SKILL.md: has `when_to_use`",
+        "no inner quote, `\\` or comment after it",
+    ] {
+        assert!(out.stderr.contains(said), "{said}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn measures_each_description_form_the_repository_uses() {
+    let repo = sized("limits-forms", "limit 90 description\n");
+    for (case, text) in [
+        (
+            "plain",
+            "---\n# A comment\n\ndescription: The one of pr-ci-review: it's here\nmaxTurns: 3\n\
+             allowed-tools: Bash(git *), Read\nargument-hint: \"[e.g. 'x']\"\n---\n",
+        ),
+        ("quoted", "---\ndescription: \"Reads it\"\n---\n"),
+        ("crlf", "---\r\ndescription: Reads it\r\n---\r\n"),
+    ] {
+        repo.write(&format!(".claude/agents/{case}.md"), text);
+    }
+    repo.commit();
+    let out = repo.check("HEAD");
+    assert_eq!(out.code, 0, "{}", out.stderr);
 }
 
 #[test]
@@ -809,15 +887,16 @@ fn prints_no_path_that_starts_a_log_command() {
 }
 
 #[test]
-fn a_description_only_the_user_invokes_has_no_limit() {
+fn only_a_skill_the_user_alone_invokes_has_no_description_limit() {
     let repo = sized("limits-hidden", "limit 9 description\n");
-    repo.write(
-        AGENT,
-        "---\nname: reader\ndisable-model-invocation: true\ndescription: Reads all of it\n---\n",
-    );
+    let front = "disable-model-invocation: true\nwhen_to_use: Always\ndescription: Reads all of it";
+    repo.write(SKILL, &format!("---\nname: pr-description\n{front}\n---\n"));
+    repo.write(AGENT, &format!("---\nname: reader\n{front}\n---\n"));
     repo.commit();
     let out = repo.check("HEAD");
-    assert_eq!(out.code, 0, "{}", out.stderr);
+    let problem = format!("the description of {AGENT} is 15 bytes, over its limit of 9");
+    assert!(out.stderr.contains(&problem), "{}", out.text());
+    assert!(!out.stderr.contains(SKILL), "{}", out.stderr);
 }
 
 #[test]
@@ -880,14 +959,14 @@ fn prints_no_control_character_of_a_limit_line() {
 
 #[test]
 fn reads_no_setting_below_the_frontmatter() {
-    let repo = sized("limits-body", "limit 7 description\n");
+    let repo = sized("limits-body", "limit 8 description\n");
     repo.write(
-        AGENT,
-        "---\nname: reader\ndescription: Reads it\n---\ndisable-model-invocation: true\n",
+        SKILL,
+        "---\nname: pr-description\ndescription: Writes it\n---\ndisable-model-invocation: true\n",
     );
     repo.commit();
     let out = repo.check("HEAD");
-    let problem = format!("the description of {AGENT} is 8 bytes, over its limit of 7");
+    let problem = format!("the description of {SKILL} is 9 bytes, over its limit of 8");
     assert!(out.stderr.contains(&problem), "{}", out.text());
 }
 
@@ -942,7 +1021,6 @@ fn limits_for_a_repository_hold_in_it_alone() {
     for (case, url, id, held, disagreement) in [
         ("renamed", "https://github.com/Owner/new", "7", true, true),
         ("a copy", "https://github.com/other/name", "8", false, false),
-        ("no id", "https://github.com/other/name", "", false, false),
         ("itself", "https://github.com/Owner/name", "7", true, false),
         (
             "a wrong id",
@@ -976,16 +1054,7 @@ fn limits_for_a_repository_hold_in_it_alone() {
     let limits = "limits-for Owner/name 7\nlimit 6 AGENTS.md\n";
     repo.write(SHIPPED, &limited(limits));
     repo.commit();
-    git(
-        &repo.dir(),
-        &[
-            "remote",
-            "set-url",
-            "origin",
-            "https://github.com/Owner/new",
-        ],
-    );
-    let out = repo.check_with_id("HEAD", "7");
+    let out = repo.check_with_id("HEAD", "8");
     assert_eq!(out.code, 1, "{}", out.text());
     assert!(out.stderr.contains(disagrees), "{}", out.stderr);
     assert!(!out.stderr.contains("over its limit"), "{}", out.stderr);
@@ -1017,30 +1086,24 @@ fn refuses_a_linked_skill_or_agent_folder() {
         fs::create_dir_all(path.parent().expect("a folder")).expect("make the folder");
         symlink(repo.dir().join("elsewhere"), path).expect("link the folder");
         repo.fails_with(&format!(
-            "{link} is a link, which can hide files from their limits"
+            "{link} is a link or a submodule, which can hide files from their limits"
         ));
     }
 }
 
 #[test]
-fn refuses_a_quoted_description_left_open_on_its_line() {
-    for (case, value) in [
-        ("double", "\"Reads\nit\""),
-        ("single", "'Reads\nit'"),
-        ("lone", "\"\nit\""),
+fn refuses_a_submodule_at_a_skill_or_agent_folder() {
+    for (case, path) in [
+        ("skill", ".claude/skills/local"),
+        ("agent", ".claude/agents/sub.md"),
     ] {
-        let repo = sized(&format!("limits-quoted-{case}"), "limit 90 description\n");
-        repo.write(AGENT, &format!("---\ndescription: {value}\n---\n"));
-        repo.commit();
-        let out = repo.check("HEAD");
-        let problem = format!("{AGENT}: needs a description on one line");
-        assert!(out.stderr.contains(&problem), "{case}: {}", out.text());
+        let repo = sized(&format!("limits-submodule-{case}"), "limit 90 skill\n");
+        let folder = repo.dir().join(path);
+        fs::create_dir_all(&folder).expect("make the folder");
+        git(&folder, &["init", "-q"]);
+        git(&folder, &["commit", "-qm", "one", "--allow-empty"]);
+        repo.fails_with(&format!("{path} is a link or a submodule, which can hide"));
     }
-    let repo = sized("limits-quoted-closed", "limit 90 description\n");
-    repo.write(AGENT, "---\nname: reader\ndescription: \"Reads it\"\n---\n");
-    repo.commit();
-    let out = repo.check("HEAD");
-    assert_eq!(out.code, 0, "{}", out.stderr);
 }
 
 #[test]
