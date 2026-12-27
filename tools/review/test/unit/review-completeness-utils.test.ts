@@ -207,8 +207,12 @@ describe("pipelineIssues", () => {
   });
 
   it("asks no size of correctness at high", () => {
-    const high = atFloor.map((entry) => ({ ...entry, effort: "high" as const }));
+    const high = [tier("correctness", "opus", "high"), tier("security", "opus", "high"), tier("qa", "opus", "medium")];
     expect(said(round({ reviewer_tiers: high }), "mixed", null)).toEqual([]);
+  });
+
+  it.each(["docs-only", "tests-only"])("asks no size on a %s diff", (diffType) => {
+    expect(said(round(), diffType, null)).toEqual([]);
   });
 
   it.each([
