@@ -22,8 +22,11 @@ const LIMIT: Duration = Duration::from_secs(300);
 /// SIGKILL.
 const GRACE: Duration = Duration::from_secs(2);
 
-/// The process group of the command that is running, or 0.
+/// The process group of the command that is running, `SPAWNING` while one is starting, or 0.
 static GROUP: AtomicI32 = AtomicI32::new(0);
+const SPAWNING: i32 = -1;
+/// A signal that came while `GROUP` was `SPAWNING`.
+static PENDING: AtomicI32 = AtomicI32::new(0);
 
 /// The seconds between cycles: `WATCH_SECS` of the main checkout's `project.env` (else of the
 /// environment), 60 when unset or not a positive number. The watch, `board` and `workers` all
@@ -61,15 +64,29 @@ pub fn down(main: &Path, work: &Path) -> bool {
 }
 
 /// Send the signal on to the running command's group, then die of it: the command has a session
-/// of its own, so the terminal's signals and a killed window reach only the watch.
+/// of its own, so the terminal's signals and a killed window reach only the watch. While a command
+/// is starting and has no group yet, only record it.
 extern "C" fn forward(signal: libc::c_int) {
     let group = GROUP.load(Ordering::SeqCst);
+    if group == SPAWNING {
+        PENDING.store(signal, Ordering::SeqCst);
+        return;
+    }
     unsafe {
         if group > 0 {
             libc::kill(-group, signal);
         }
         libc::signal(signal, libc::SIG_DFL);
         libc::raise(signal);
+    }
+}
+
+/// Name the command's group to `forward`, 0 when none started, and act on a signal recorded since.
+fn started(group: i32) {
+    GROUP.store(group, Ordering::SeqCst);
+    let signal = PENDING.swap(0, Ordering::SeqCst);
+    if signal != 0 {
+        forward(signal);
     }
 }
 
@@ -85,9 +102,11 @@ fn run_within(command: &mut Command, limit: Duration) -> std::io::Result<Option<
             Ok(())
         });
     }
-    let mut child = command.spawn()?;
+    // Marked first: the child is in a session of its own before `spawn` returns.
+    GROUP.store(SPAWNING, Ordering::SeqCst);
+    let mut child = command.spawn().inspect_err(|_| started(0))?;
     let group = child.id() as i32;
-    GROUP.store(group, Ordering::SeqCst);
+    started(group);
     let deadline = Instant::now() + limit;
     let ended = loop {
         match child.try_wait() {
@@ -108,9 +127,9 @@ fn run_within(command: &mut Command, limit: Duration) -> std::io::Result<Option<
     ended
 }
 
-/// One pass: what `merge-poll` appends itself, and each line `board --changes` prints. The beat
-/// is written only when both commands succeeded, so a watch that fails every cycle shows as down.
-/// A command past `limit` ends the pass.
+/// One pass: `merge-poll`, then `board --changes --append`, each appending what it reports to the
+/// inbox. The beat is written only when both commands succeeded, so a watch that fails every cycle
+/// shows as down. A command past `limit` ends the pass.
 fn cycle(exe: &Path, main: &Path, work: &Path, limit: Duration, log: &mut dyn Write) {
     let mut ok = true;
     // `--append` has board write the lines to the inbox itself, before it moves its record: a
@@ -193,14 +212,61 @@ pub fn run(args: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::cycle;
+    use super::{cycle, forward, run_within, GROUP};
     use std::fs;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::path::Path;
+    use std::process::Command;
+    use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
     fn gone(pid: i32) -> bool {
         let found = unsafe { libc::kill(pid, 0) } == 0;
         !found && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
+
+    /// The signal is sent from the forked child, so it lands while `spawn` runs. The test runs
+    /// itself again, for that process to die of it.
+    #[test]
+    fn a_stop_signal_during_the_spawn_ends_the_command_and_the_watch() {
+        if let Ok(program) = std::env::var("WATCH_SPAWN_SIGNAL") {
+            let handler = forward as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            unsafe { libc::signal(libc::SIGTERM, handler) };
+            let mut command = Command::new(program);
+            command.arg("30");
+            unsafe {
+                command.pre_exec(|| {
+                    libc::kill(libc::getppid(), libc::SIGTERM);
+                    // Time for the handler, on whichever thread, to run while `spawn` still does.
+                    libc::sleep(1);
+                    Ok(())
+                });
+            }
+            let ended = run_within(&mut command, Duration::from_secs(60));
+            // Reached only when the signal was lost.
+            panic!(
+                "still running, GROUP {:?}: {ended:?}",
+                GROUP.load(Ordering::SeqCst)
+            );
+        }
+        // The command that cannot start takes the error path of `spawn`.
+        for program in ["sleep", "/nonexistent"] {
+            let mut command = Command::new(std::env::current_exe().expect("the test binary"));
+            command
+                .args([
+                    "--exact",
+                    "watch::tests::a_stop_signal_during_the_spawn_ends_the_command_and_the_watch",
+                ])
+                .env("WATCH_SPAWN_SIGNAL", program);
+            let started = Instant::now();
+            // `sleep` holds stderr: the output ends only once it is gone too.
+            let out = command.output().expect("run the test binary");
+            assert_eq!(out.status.signal(), Some(libc::SIGTERM), "{program}");
+            assert!(
+                started.elapsed().as_secs() < 20,
+                "{program}: sleep outlived"
+            );
+        }
     }
 
     #[test]
@@ -253,6 +319,16 @@ mod tests {
         write("board", "exit 0\n");
         assert_eq!(run(60), "");
         assert!(dir.join("watch.beat").exists(), "the next cycle beats");
+
+        fs::remove_file(dir.join("watch.beat")).expect("remove the beat");
+        write("merge-poll", "exit 1\n");
+        assert_eq!(run(60), "");
+        assert!(!dir.join("watch.beat").exists(), "merge-poll failed");
+
+        write("merge-poll", "exec sleep 30\n");
+        write("board", "echo > board.ran\n");
+        assert_eq!(run(1), "watch: merge-poll: no answer after 1 s, ended\n");
+        assert!(!dir.join("board.ran").exists(), "the cycle stops there");
         fs::remove_dir_all(&dir).expect("remove the directory");
     }
 }

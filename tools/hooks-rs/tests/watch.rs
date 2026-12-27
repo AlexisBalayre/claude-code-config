@@ -76,7 +76,9 @@ fn an_old_beat_or_a_failing_cycle_leaves_the_watch_down() {
     assert!(stale.stdout.contains("WATCH down"), "{}", stale.text());
     // No gh fixture: every call fails, so the cycle writes no new beat.
     std::fs::remove_file(fixture.tmp.path().join("gh/pr-list.json")).expect("remove the list");
-    watch_once(&fixture);
+    let out = watch_once(&fixture);
+    assert!(out.stderr.contains("merge-poll: "), "{}", out.text());
+    assert!(out.stderr.contains("board: "), "{}", out.text());
     let beat = std::fs::read_to_string(fixture.tmp.path().join("work/watch.beat")).expect("beat");
     assert_eq!(beat, "1\n");
 }
