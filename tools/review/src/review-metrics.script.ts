@@ -26,7 +26,7 @@ import {
 // Bump whenever the record's meaning changes (a field added or repurposed, a
 // pipeline change that alters what a field measures): the retro partitions
 // trends by schema_version, so a silent semantic change poisons its baselines.
-const SCHEMA_VERSION = 18;
+const SCHEMA_VERSION = 19;
 
 function warn(message: string): void {
   process.stdout.write(`::warning::${message}\n`);
@@ -282,7 +282,8 @@ function main(): void {
   if (incomplete) warn(`${incomplete}; marking the record errored`);
 
   const diffType = env.REVIEW_DIFF_TYPE ?? "";
-  const pipeline = summary ? pipelineIssues(summary, diffType, platform.adjudicator_calls) : [];
+  const sizeLine = env.REVIEW_CHANGED_LINE;
+  const pipeline = summary ? pipelineIssues(summary, diffType, platform.adjudicator_calls, sizeLine) : [];
 
   const record: MetricsRecord = {
     schema_version: SCHEMA_VERSION,

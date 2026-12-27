@@ -167,6 +167,20 @@ fn fails_an_approval_by_a_bot() {
     );
 }
 
+/// Whoever can edit a comment, a bot with write access to issues included, could move an approval
+/// onto another head, so an edited one counts for nothing, the author's own edit too.
+#[test]
+fn fails_an_edited_approval() {
+    for editor in ["ada", "some-app"] {
+        let mut edited = approval();
+        edited["editor"] = json!({"login": editor});
+        assert_refused(
+            pending_with("rc-approved-edited", json!([edited])),
+            "the /approve by ada was edited; post a new comment",
+        );
+    }
+}
+
 #[test]
 fn fails_an_approval_by_an_outsider() {
     let body = format!("/approve {PR_HEAD}");

@@ -4,6 +4,7 @@ import { movedBaseDescription } from "./base-moved.utils";
 import { keepVerdict, minorOnlyPush, minorRanges, reviewedHead } from "./kept-verdict.utils";
 import { holdReadyPushes, smallPrLines } from "./opt-ins.utils";
 import {
+  changedLine,
   decideMode,
   diffType,
   generatedPathsRegex,
@@ -396,7 +397,7 @@ function main(): void {
     const numstat = git("-c", "core.quotePath=false", "diff", "--numstat", "-z", "-M",
       decision.kind === "incremental" ? decision.fromSha : mergeBase, "HEAD");
     const delta = reviewableChanges(numstat, generatedPathsRegex(profile));
-    out("changed_line", `Changed lines: ${delta.lines} across ${delta.files} reviewable files`);
+    out("changed_line", changedLine(delta.lines, delta.files));
     // Over every path, the skipped ones too: a lockfile beside docs is not docs-only.
     out("diff_type", diffType(numstat));
     if (delta.skipped.length > 0) out("skipped_line", skippedLine(delta.skipped));

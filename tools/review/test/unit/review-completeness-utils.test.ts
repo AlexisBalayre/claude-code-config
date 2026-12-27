@@ -1,6 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { changedLine } from "@src/preflight.utils";
 import { incompleteReason, noVerdictReason, pipelineIssues } from "@src/review-completeness.utils";
 import type { ReviewSummary } from "@src/review-metrics.schemas";
 import { describe, expect, it } from "vitest";
@@ -205,6 +206,22 @@ describe("pipelineIssues", () => {
         component: "orchestrator",
         description: `${area} ran on ${model} at ${effort}, below the ${floor} floor for a mixed diff: r`,
       },
+    ]);
+  });
+
+  it.each([
+    [100, 2],
+    [0, 0],
+  ])("lists nothing for correctness at medium on %i lines across %i files", (lines, files) => {
+    expect(pipelineIssues(round(), "mixed", null, changedLine(lines, files))).toEqual([]);
+  });
+
+  it.each([
+    [101, 2],
+    [100, 3],
+  ])("lists correctness at medium on %i lines across %i files", (lines, files) => {
+    expect(said(round(), "mixed", null, changedLine(lines, files))).toEqual([
+      "correctness ran on opus at medium, below the Opus high floor for a mixed diff: r",
     ]);
   });
 

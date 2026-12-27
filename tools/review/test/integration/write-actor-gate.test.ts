@@ -21,6 +21,9 @@ interface Run {
   /** The repository the PR's head lives in. */
   head?: string;
   postReview?: string;
+  action?: string;
+  /** The repository variable REVIEW_APP_BOT. */
+  appBot?: string;
 }
 
 /** A job's `if:`, evaluated as the expression GitHub reads. */
@@ -38,6 +41,7 @@ function runs(job: string, run: Run): boolean {
     event:
       event === "pull_request"
         ? {
+            action: run.action ?? "opened",
             pull_request: {
               draft: run.draft ?? false,
               head: { repo: { full_name: run.head ?? "o/r" } },
@@ -53,7 +57,7 @@ function runs(job: string, run: Run): boolean {
   const evaluate = new Function("github", "vars", "needs", "contains", "fromJSON", "always", `return Boolean(${script})`);
   return evaluate(
     github,
-    { REVIEW_ALLOW_WRITE_ACTORS: run.variable ?? "" },
+    { REVIEW_ALLOW_WRITE_ACTORS: run.variable ?? "", REVIEW_APP_BOT: run.appBot ?? "" },
     needs,
     (haystack: string | string[], needle: string) => haystack.includes(needle),
     JSON.parse,
@@ -130,6 +134,54 @@ describe("the review's jobs with REVIEW_ALLOW_WRITE_ACTORS", () => {
   });
 });
 
+const BOT = "agents[bot]";
+
+describe("the review's jobs for the App bot of REVIEW_APP_BOT", () => {
+  const bot = { event: "pull_request", actor: BOT, association: "NONE", appBot: BOT } as const;
+
+  it.each(["opened", "ready_for_review"])("run for a PR it %s, and for the owner's re-run", (action) => {
+    for (const triggering of [BOT, "owner"]) {
+      for (const job of JOBS) {
+        expect(runs(job, { ...bot, action, triggering, admitted: triggering }), `${job} ${triggering}`).toBe(true);
+      }
+    }
+  });
+
+  it("run no paid job for anyone else's re-run, even with write access", () => {
+    for (const variable of ["", "true"]) {
+      const run = { ...bot, variable, triggering: "writer" };
+      expect(runs("review-gate", run)).toBe(false);
+      // A re-run of the job alone keeps the gate's earlier admission.
+      for (const job of ["claude-review", "post-review"]) {
+        expect(runs(job, { ...run, admitted: BOT }), job).toBe(false);
+      }
+    }
+  });
+
+  it.each([
+    ["another bot", { actor: "other[bot]" }],
+    ["an unset variable", { appBot: "" }],
+    ["its comment", { event: "issue_comment" }],
+    ["its push", { action: "synchronize" }],
+    ["a draft", { draft: true }],
+    ["a head in a fork", { head: "outsider/r" }],
+  ] as const)("gate nothing for %s", (_, change) => {
+    for (const variable of ["", "true"]) {
+      expect(runs("review-gate", { ...bot, variable, ...change })).toBe(false);
+    }
+  });
+
+  it("gives the action's bot allowance to that bot alone, and reads the ticket of its PR", () => {
+    expect(WORKFLOW).toContain(
+      "\n          allowed_bots: ${{ github.actor == vars.REVIEW_APP_BOT && vars.REVIEW_APP_BOT || '' }}\n",
+    );
+    expect(WORKFLOW.match(/allowed_bots:/g)).toHaveLength(1);
+    expect(WORKFLOW).toContain(
+      "(github.event.pull_request.user.login || github.event.issue.user.login) == vars.REVIEW_APP_BOT",
+    );
+  });
+});
+
 function script(name: string): string {
   const block = new RegExp(`\\n {6}- name: ${name}\\n[\\s\\S]*?\\n {8}run: \\|\\n((?: {10}.*\\n|\\n)+)`).exec(WORKFLOW)?.[1];
   if (!block) throw new Error(`no run block in ${name}`);
@@ -149,7 +201,7 @@ esac
 `;
 
 /** Runs the gate's "Check write access" script, then "Checkout PR head", for a PR of `o/r`, owned by `owner`. */
-function gate(actor: string, triggering = actor) {
+function gate(actor: string, triggering = actor, appBot = "") {
   const stub = mkdtempSync(join(tmpdir(), "gate-"));
   writeFileSync(join(stub, "gh"), GH);
   chmodSync(join(stub, "gh"), 0o755);
@@ -161,7 +213,7 @@ function gate(actor: string, triggering = actor) {
       env: { PATH: `${stub}:${process.env.PATH}`, STUB: stub, GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: join(stub, "output"), ...env },
       encoding: "utf8",
     });
-  let run = step("Check write access", { ACTOR: actor, TRIGGERING_ACTOR: triggering, OWNER: "owner" });
+  let run = step("Check write access", { ACTOR: actor, TRIGGERING_ACTOR: triggering, OWNER: "owner", APP_BOT: appBot });
   // A failed step ends the job.
   if (run.status === 0) {
     run = step("Checkout PR head", { PR_NUMBER: "7", REFUSED: outputs().includes("refused=true") ? "true" : "" });
@@ -200,6 +252,19 @@ describe("the gate's write access check", () => {
     expect(gate(actor, triggering)).toEqual({ failed: false, outputs: ["refused=true", "skip=true"], checkedOut: false, asked: true });
   });
 
+  it.each([BOT, "owner"])("admits the App bot's run, started by %s, without asking the API", (triggering) => {
+    const admitted = { failed: false, outputs: [`admitted=${triggering}`], checkedOut: true, asked: false };
+    expect(gate(BOT, triggering, BOT)).toEqual(admitted);
+  });
+
+  it.each([
+    [BOT, "writer", BOT],
+    [BOT, BOT, ""],
+    ["other[bot]", "other[bot]", BOT],
+  ])("asks the API for %s, started by %s, with REVIEW_APP_BOT '%s'", (actor, triggering, appBot) => {
+    expect(gate(actor, triggering, appBot)).toMatchObject({ outputs: ["refused=true", "skip=true"], asked: true });
+  });
+
   it("fails the run when the API cannot say", () => {
     expect(gate("outage")).toEqual({ failed: true, outputs: [], checkedOut: false, asked: true });
   });
@@ -212,6 +277,7 @@ describe("the gate's write access check", () => {
       "          ACTOR: ${{ github.actor }}",
       "          TRIGGERING_ACTOR: ${{ github.triggering_actor }}",
       "          OWNER: ${{ github.repository_owner }}",
+      "          APP_BOT: ${{ vars.REVIEW_APP_BOT }}",
     ]) {
       expect(WORKFLOW).toContain(`\n${line}\n`);
     }

@@ -242,8 +242,7 @@ pub fn gates(
         ".github/workflows/review-retro.yml",
         "docs/how-to/use-the-ci-review.md",
         "plugins/review/skills/pr-ci-review",
-        "plugins/review/agents/review-validator.md",
-        "plugins/review/agents/review-adjudicator.md",
+        "plugins/review/agents",
     ];
     if Path::new("tools/review/package.json").is_file() && changed(base, &read_by_tooling) {
         // Started there, not with `--dir`: Corepack reads the pinned pnpm from the starting folder,
