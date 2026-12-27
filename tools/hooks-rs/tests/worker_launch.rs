@@ -14,7 +14,7 @@ use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const BINDINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.tmux.conf"));
 const SETTINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json"));
@@ -5074,6 +5074,13 @@ fn post_runs_gh_with_the_bots_token_alone() {
         refused(args, "merges nothing");
     }
     age(&fixture.work.join("gh-config/hosts.yml"), 56);
+    refused(&comment, "claude-hooks workers");
+    // Written ahead of the clock, as after the clock stepped back.
+    std::fs::File::options()
+        .write(true)
+        .open(fixture.work.join("gh-config/hosts.yml"))
+        .and_then(|file| file.set_modified(SystemTime::now() + Duration::from_secs(3600)))
+        .expect("date the token ahead");
     refused(&comment, "claude-hooks workers");
     age(&fixture.work.join("gh-config/hosts.yml"), 54);
     let out = post(&comment);

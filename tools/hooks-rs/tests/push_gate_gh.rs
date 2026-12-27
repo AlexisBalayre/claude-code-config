@@ -21,7 +21,7 @@ fn assert_defers(commands: &[&str]) {
 // The writes a GitHub App's setting turns into refusals: with none, each defers as before.
 #[test]
 fn defers_gh_writes_with_no_github_app() {
-    assert_defers(&[
+    let writes = [
         "gh issue create --title t --body b",
         "gh issue comment 5 --body b",
         "gh issue close 5",
@@ -29,19 +29,28 @@ fn defers_gh_writes_with_no_github_app() {
         "gh pr comment 5 --body b",
         "gh pr edit 5 --body-file b.md",
         "gh api repos/o/r/issues/5/comments -f body=b",
-    ]);
+    ];
+    assert_defers(&writes);
+    // In a repository too, where the empty setting is read.
+    let (_dir, cwd) = repository("gate-no-app", "");
+    assert_with_app(&cwd, "none", &writes);
 }
 
-/// A repository whose `project.env` sets a GitHub App.
-fn with_app(test: &str) -> (TempDir, String) {
+/// A repository whose `project.env` sets `GITHUB_APP_ID` to `id`.
+fn repository(test: &str, id: &str) -> (TempDir, String) {
     let dir = TempDir::new(test);
     git(dir.path(), &["init", "-q"]);
     write(
         &dir.path().join(".claude/project.env"),
-        "GITHUB_APP_ID=\"123456\"\n",
+        &format!("GITHUB_APP_ID=\"{id}\"\n"),
     );
     let cwd = dir.path().to_str().expect("a UTF-8 path").to_owned();
     (dir, cwd)
+}
+
+/// A repository whose `project.env` sets a GitHub App.
+fn with_app(test: &str) -> (TempDir, String) {
+    repository(test, "123456")
 }
 
 fn assert_with_app(cwd: &str, want: &str, commands: &[&str]) {

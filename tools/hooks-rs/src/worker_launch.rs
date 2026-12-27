@@ -1538,8 +1538,7 @@ pub fn run(args: &[String]) {
     let mcp_file = launch.join(format!("{name}.mcp.json"));
     write_private(&mcp_file, &mcp_config)
         .unwrap_or_else(|error| refuse(&format!("{}: {error}", mcp_file.display())));
-    // With the App, `app_token::refresh` wrote the folder.
-    if let Some(dir) = gh_config.as_ref().filter(|_| token.is_some()) {
+    if let Some(dir) = &gh_config {
         if let Err(error) = std::fs::create_dir_all(dir) {
             refuse(&format!("{dir}: {error}"))
         }

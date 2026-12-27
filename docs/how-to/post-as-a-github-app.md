@@ -28,6 +28,7 @@ Commits and pushes keep your name and key, and a merge you approve uses your log
 3. Relaunch the running workers.
 
 A worker then gets none of your GitHub tokens: the launch unsets the variables that hold one and refuses an `allowRead` entry that reopens a store of one. A token you keep in another readable file, such as a settings file or a shell profile, stays readable.
+The origin has to be SSH: over HTTPS with `gh` as Git's credential helper, a worker's push would go as the bot and be refused.
 The lead writes through [`claude-hooks post`](../../plugins/guards/docs/commands/post.md), and its `gh` writes are denied.
 `gh pr ready`, resolving a review thread, `@claude review`, approvals and merges stay yours.
 A write to another repository is yours too: run it in your own terminal.

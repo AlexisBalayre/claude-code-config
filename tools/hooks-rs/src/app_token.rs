@@ -2,7 +2,7 @@
 //! configuration of the state directory. It alone reads the App's private key, and runs outside
 //! any sandbox, from `watch` and `worker-launch`.
 
-use crate::common::{agent_work, ensure_dir, in_worker, read_nofollow, write_nofollow, Config};
+use crate::common::{agent_work, ensure_dir, in_worker, read_nofollow, Config};
 use crate::worker_reads::names_no_path;
 use crate::worker_sign::{listed, real, settings_files};
 use crate::{pinned, worker_launch};
@@ -36,7 +36,8 @@ pub(crate) fn config_dir(work: &Path) -> PathBuf {
 pub(crate) fn token(work: &Path, age: Duration) -> Option<String> {
     let file = config_dir(work).join("hosts.yml");
     let written = file.symlink_metadata().ok()?.modified().ok()?;
-    if written.elapsed().is_ok_and(|elapsed| elapsed >= age) {
+    // A time ahead of the clock tells no age.
+    if !written.elapsed().is_ok_and(|elapsed| elapsed < age) {
         return None;
     }
     read_nofollow(&file)?.lines().find_map(|line| {
@@ -127,8 +128,6 @@ fn call(jwt: &str, path: &str, body: Option<&Value>, field: &str) -> Result<Stri
 /// running worker's `gh` reads a whole file.
 fn store(dir: &Path, token: &str) -> std::io::Result<()> {
     ensure_dir(dir)?;
-    // Without a version, `gh` rewrites the config on start, which a worker's sandbox refuses.
-    write_nofollow(&dir.join("config.yml"), b"version: \"1\"\n")?;
     let next = dir.join(format!("hosts.yml.{}", std::process::id()));
     let _ = std::fs::remove_file(&next);
     let written = std::fs::File::options()
