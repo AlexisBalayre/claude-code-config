@@ -24,7 +24,7 @@ review/agents/review-validator
 review/skills/bugs-hunt
 review/skills/pr-ci-review
 review/skills/review-retro
-limits-for AlexisBalayre/claude-code-config
+limits-for AlexisBalayre/claude-code-config 1247438094
 limit 8300 skill
 limit 7600 agent
 limit 350 description

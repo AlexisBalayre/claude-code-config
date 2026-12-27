@@ -55,9 +55,16 @@ impl Repo {
     }
 
     fn check(&self, base: &str) -> Output {
+        // Empty reads as unset.
+        self.check_with_id(base, "")
+    }
+
+    /// `check` as CI runs it, in the repository of this id.
+    fn check_with_id(&self, base: &str, id: &str) -> Output {
         run(
             hook("check-plugins")
                 .args([base, "HEAD"])
+                .env("GITHUB_REPOSITORY_ID", id)
                 .current_dir(self.dir()),
             "",
         )
@@ -783,7 +790,7 @@ fn caps_each_skill_and_agent_of_claude() {
 
 #[test]
 fn refuses_a_second_repository_the_limits_are_held_to() {
-    let limits = "limits-for Owner/name\nlimits-for other/name\nlimit 80 skill\n";
+    let limits = "limits-for Owner/name 7\nlimits-for other/name 8\nlimit 80 skill\n";
     let out = sized("limits-for-twice", limits).check("HEAD");
     assert_eq!(out.code, 1, "{}", out.text());
     let problem = "there is a second `limits-for` line";
@@ -891,7 +898,7 @@ fn prints_each_limit_line_that_differs_from_the_base() {
 
 #[test]
 fn limits_for_a_repository_hold_in_it_alone() {
-    let repo = sized("limits-for", "limits-for Owner/name\nlimit 5 AGENTS.md\n");
+    let repo = sized("limits-for", "limits-for Owner/name 7\nlimit 5 AGENTS.md\n");
     let skipped = "size limits skipped: origin is not Owner/name";
     let out = repo.check("HEAD");
     assert_eq!(out.code, 0, "{}", out.stderr);
@@ -917,5 +924,129 @@ fn limits_for_a_repository_hold_in_it_alone() {
         git(&repo.dir(), &["remote", "set-url", "origin", url]);
         let out = repo.check("HEAD");
         assert_eq!(out.code, 1, "{url}: {}", out.text());
+    }
+
+    let too_long = "AGENTS.md is 6 bytes, over its limit of 5";
+    let disagrees = "`limits-for Owner/name 7`: origin and GITHUB_REPOSITORY_ID disagree";
+    for (case, url, id, held, disagreement) in [
+        ("renamed", "https://github.com/Owner/new", "7", true, true),
+        ("a copy", "https://github.com/other/name", "8", false, false),
+        ("no id", "https://github.com/other/name", "", false, false),
+        ("itself", "https://github.com/Owner/name", "7", true, false),
+        (
+            "a wrong id",
+            "https://github.com/Owner/name",
+            "8",
+            true,
+            true,
+        ),
+    ] {
+        git(&repo.dir(), &["remote", "set-url", "origin", url]);
+        let out = repo.check_with_id("HEAD", id);
+        let code = i32::from(held || disagreement);
+        assert_eq!(out.code, code, "{case}: {}", out.text());
+        assert_eq!(
+            out.stderr.contains(too_long),
+            held,
+            "{case}: {}",
+            out.stderr
+        );
+        assert_eq!(
+            out.stderr.contains(skipped),
+            !held,
+            "{case}: {}",
+            out.stderr
+        );
+        let said = out.stderr.contains(disagrees);
+        assert_eq!(said, disagreement, "{case}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn refuses_a_second_limit_line_for_a_kind_or_a_file() {
+    let limits = "limit 80 skill\nlimit 90 skill\nlimit 6 AGENTS.md\nlimit 9 AGENTS.md\n";
+    let out = sized("limits-second", limits).check("HEAD");
+    assert_eq!(out.code, 1, "{}", out.text());
+    for target in ["skill", "AGENTS.md"] {
+        let problem = format!("there is a second limit line for {target}");
+        assert!(out.stderr.contains(&problem), "{problem}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn refuses_a_linked_skill_or_agent_folder() {
+    for (case, limit, link) in [
+        ("skill", "limit 90 skill\n", ".claude/skills/local"),
+        ("skills", "limit 90 agent\n", ".claude/skills"),
+        ("agents", "limit 90 description\n", ".claude/agents"),
+        ("agents-sub", "limit 90 AGENTS.md\n", ".claude/agents/sub"),
+        ("claude", "limit 90 skill\n", ".claude"),
+    ] {
+        let repo = sized(&format!("limits-linked-{case}"), limit);
+        repo.write("elsewhere/SKILL.md", "text\n");
+        let path = repo.dir().join(link);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("make the folder");
+        symlink(repo.dir().join("elsewhere"), path).expect("link the folder");
+        repo.fails_with(&format!(
+            "{link} is a link, which can hide files from their limits"
+        ));
+    }
+}
+
+#[test]
+fn refuses_a_quoted_description_left_open_on_its_line() {
+    for (case, value) in [
+        ("double", "\"Reads\nit\""),
+        ("single", "'Reads\nit'"),
+        ("lone", "\"\nit\""),
+    ] {
+        let repo = sized(&format!("limits-quoted-{case}"), "limit 90 description\n");
+        repo.write(AGENT, &format!("---\ndescription: {value}\n---\n"));
+        repo.commit();
+        let out = repo.check("HEAD");
+        let problem = format!("{AGENT}: needs a description on one line");
+        assert!(out.stderr.contains(&problem), "{case}: {}", out.text());
+    }
+    let repo = sized("limits-quoted-closed", "limit 90 description\n");
+    repo.write(AGENT, "---\nname: reader\ndescription: \"Reads it\"\n---\n");
+    repo.commit();
+    let out = repo.check("HEAD");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
+fn prints_no_control_character_of_a_skipped_or_unmatched_name() {
+    for (case, limits, id, said) in [
+        (
+            "skipped",
+            "limits-for Owner/\u{1b}name 7\nlimit 5 AGENTS.md\n",
+            "",
+            "size limits skipped",
+        ),
+        (
+            "disagreeing",
+            "limits-for Owner/\u{1b}name \u{1b}\nlimit 5 AGENTS.md\n",
+            "8",
+            "disagree",
+        ),
+        (
+            "unmatched",
+            "limit 5 GONE\u{1b}.md\n",
+            "",
+            "which is no file",
+        ),
+        (
+            "second",
+            "limit 5 GONE\u{1b}.md\nlimit 6 GONE\u{1b}.md\n",
+            "",
+            "a second limit line",
+        ),
+    ] {
+        let repo = sized(&format!("limits-raw-{case}"), limits);
+        // For the second case: its id is the line's, and origin is not its name.
+        let id = if case == "disagreeing" { "\u{1b}" } else { id };
+        let out = repo.check_with_id("HEAD", id);
+        assert!(out.stderr.contains(said), "{case}: {}", out.text());
+        assert!(!out.stderr.contains('\u{1b}'), "{case}: {:?}", out.stderr);
     }
 }
