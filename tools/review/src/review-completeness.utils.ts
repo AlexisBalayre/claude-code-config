@@ -186,7 +186,9 @@ const SMALL = { lines: 100, files: 2 };
  * review is billed and its findings hold. `diffType` is the preflight's, since
  * the floor cannot rest on the model's own reading of the diff. `sizeLine` is
  * the preflight's `Changed lines:` line; with none the orchestrator sized the
- * diff itself, so the change counts as small rather than risk a false issue.
+ * diff itself, so the change counts as small rather than risk a false floor
+ * miss, and a correctness reviewer that passes only on that is listed as
+ * unchecked.
  */
 export function pipelineIssues(
   summary: ReviewSummary,
@@ -213,6 +215,10 @@ export function pipelineIssues(
       if (model !== "opus" || !floor.efforts.includes(effort)) {
         found.push(`${area} ran on ${model} at ${effort}, below the ${floor.says} floor for a mixed diff: ${reason}`);
       }
+    }
+    const onSize = tiers.some((t) => t.area === "correctness" && t.model === "opus" && t.effort === "medium");
+    if (expected === "mixed" && !size && onSize) {
+      found.push("no readable `Changed lines:` line, so correctness at medium could not be checked against the small-change floor");
     }
   }
   const importants = summary.findings.filter((f) => f.tag === "important").length + summary.refuted_findings.length;

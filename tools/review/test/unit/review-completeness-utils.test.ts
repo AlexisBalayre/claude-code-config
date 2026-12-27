@@ -190,8 +190,29 @@ describe("pipelineIssues", () => {
     suggestion: null,
   };
 
+  const smallLine = changedLine(10, 1);
+
   it("lists nothing for a round at the floor", () => {
-    expect(pipelineIssues(round({ diff_type: "mixed" }), "mixed", 0)).toEqual([]);
+    expect(pipelineIssues(round({ diff_type: "mixed" }), "mixed", 0, smallLine)).toEqual([]);
+  });
+
+  it.each([
+    ["mixed", ""],
+    ["", ""],
+    ["mixed", "Changed lines: unknown"],
+  ])("names the missing size for correctness at medium, diff type %j and line %j", (diffType, line) => {
+    expect(said(round(), diffType, null, line)).toEqual([
+      "no readable `Changed lines:` line, so correctness at medium could not be checked against the small-change floor",
+    ]);
+  });
+
+  it("asks no size of correctness at high", () => {
+    const high = [tier("correctness", "opus", "high"), tier("security", "opus", "high"), tier("qa", "opus", "medium")];
+    expect(said(round({ reviewer_tiers: high }), "mixed", null)).toEqual([]);
+  });
+
+  it.each(["docs-only", "tests-only"])("asks no size on a %s diff", (diffType) => {
+    expect(said(round(), diffType, null)).toEqual([]);
   });
 
   it.each([
@@ -201,7 +222,7 @@ describe("pipelineIssues", () => {
     ["security", "opus", "medium", "Opus high"],
   ] as const)("lists %s on %s at %s", (area, model, effort, floor) => {
     const tiers = atFloor.map((entry) => (entry.area === area ? tier(area, model, effort) : entry));
-    expect(pipelineIssues(round({ reviewer_tiers: tiers }), "mixed", null)).toEqual([
+    expect(pipelineIssues(round({ reviewer_tiers: tiers }), "mixed", null, smallLine)).toEqual([
       {
         component: "orchestrator",
         description: `${area} ran on ${model} at ${effort}, below the ${floor} floor for a mixed diff: r`,
@@ -250,7 +271,7 @@ describe("pipelineIssues", () => {
 
   it("lists a round with no tier list, or one that does not match the roster", () => {
     expect(said(round({ reviewer_tiers: undefined }), "mixed", null)).toEqual(["reviewer_tiers is missing"]);
-    expect(said(round({ reviewer_tiers: atFloor.slice(0, 2) }), "mixed", null)).toEqual([
+    expect(said(round({ reviewer_tiers: atFloor.slice(0, 2) }), "mixed", null, smallLine)).toEqual([
       "reviewer_tiers lists [correctness,security] where reviewers_spawned lists [correctness,qa,security]",
     ]);
   });
@@ -266,8 +287,10 @@ describe("pipelineIssues", () => {
       findings: [important, { ...important, tag: "nit" }],
       refuted_findings: [{ ...refuted, refutation: "no" }],
     });
-    expect(said(found, "mixed", 0)).toEqual(["no adjudicator call returned before consolidating 2 important finding(s)"]);
-    expect(said(found, "mixed", 1)).toEqual([]);
-    expect(said(found, "mixed", null)).toEqual([]);
+    expect(said(found, "mixed", 0, smallLine)).toEqual([
+      "no adjudicator call returned before consolidating 2 important finding(s)",
+    ]);
+    expect(said(found, "mixed", 1, smallLine)).toEqual([]);
+    expect(said(found, "mixed", null, smallLine)).toEqual([]);
   });
 });
