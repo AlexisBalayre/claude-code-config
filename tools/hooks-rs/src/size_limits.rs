@@ -67,9 +67,7 @@ pub fn check(
         return Ok(());
     }
     if let Some((name, id)) = repository {
-        let named = origin_is(name);
-        let current = std::env::var("GITHUB_REPOSITORY_ID").unwrap_or_default();
-        let same_id = (!current.is_empty()).then(|| current == id);
+        let (named, same_id) = origin_and_id(name, id);
         let shown = name.escape_debug();
         if same_id.is_some_and(|same| same != named) {
             let id = id.escape_debug();
@@ -172,6 +170,27 @@ fn is_claude_folder(path: &str) -> bool {
         [".claude", "agents", ..] => !path.ends_with(".md"),
         _ => false,
     }
+}
+
+/// Whether the shipped list's `limits-for` line names this repository, by origin or by CI's id: a
+/// copy or another marketplace, which keeps its own files, is not held to this one's rules.
+pub fn is_home(list: &str) -> bool {
+    list.lines().any(
+        |line| match line.split_whitespace().collect::<Vec<_>>()[..] {
+            ["limits-for", name, id] => {
+                let (named, same_id) = origin_and_id(name, id);
+                named || same_id == Some(true)
+            }
+            _ => false,
+        },
+    )
+}
+
+/// Whether origin names `<owner>/<name>`, and whether CI's repository id, when set, is `id`.
+fn origin_and_id(name: &str, id: &str) -> (bool, Option<bool>) {
+    let current = std::env::var("GITHUB_REPOSITORY_ID").unwrap_or_default();
+    let same_id = (!current.is_empty()).then(|| current == id);
+    (origin_is(name), same_id)
 }
 
 /// Whether origin's URL ends in this `<owner>/<name>`, which GitHub reads in any case.

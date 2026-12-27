@@ -3,6 +3,7 @@
 use crate::added_lines::git_loud;
 use crate::common::{git, pin_repository};
 use crate::size_limits;
+use regex_lite::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -266,8 +267,46 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
             ));
         }
     }
+    if size_limits::is_home(&list) {
+        agents_references(head, &mut found);
+    }
     size_limits::check(head, &base_list.unwrap_or_default(), &list, &mut found)?;
     Ok(found)
+}
+
+/// Adds each line of `plugins/` at `head` naming an `AGENTS.md` section that `init` writes no
+/// heading for. Missed: `§X of AGENTS.md`, the second of `§A and §B`, a reference split over lines
+/// and prose without `§`.
+fn agents_references(head: &str, found: &mut Vec<String>) {
+    let template = include_str!("init/agents-template.md");
+    let reference = Regex::new(r"AGENTS\.md.{0,6}§(\w+)").expect("a pattern");
+    let grep = [
+        "grep",
+        "-z",
+        "-n",
+        "-I",
+        "--no-color",
+        "--no-column",
+        "--full-name",
+    ];
+    let scope = ["-F", "§", head, "--", ":(top)plugins"];
+    // None when no line matches.
+    let lines = git(".", &[&grep[..], &scope[..]].concat()).unwrap_or_default();
+    for line in lines.lines() {
+        let [path, number, text] = line.splitn(3, '\0').collect::<Vec<_>>()[..] else {
+            continue;
+        };
+        let path = path.split_once(':').map_or(path, |(_, path)| path);
+        for named in reference.captures_iter(text) {
+            if !template.contains(&format!("\n## {}", &named[1])) {
+                found.push(format!(
+                    "{}:{number}: AGENTS.md §{}: `claude-hooks init` writes no such section",
+                    path.escape_debug(),
+                    &named[1]
+                ));
+            }
+        }
+    }
 }
 
 /// The plugin names the marketplace lists from this tree, each sourced from its own folder.

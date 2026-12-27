@@ -1044,6 +1044,27 @@ fn refuses_a_quoted_description_left_open_on_its_line() {
 }
 
 #[test]
+fn refuses_an_agents_md_section_init_does_not_write_in_this_repository_alone() {
+    let repo = Repo::new("plugins-agents-md");
+    let list = "core/skills/pr-description\nlimits-for Owner/name 7\n";
+    repo.write(SHIPPED, list);
+    let url = "https://github.com/Owner/name";
+    git(&repo.dir(), &["remote", "add", "origin", url]);
+    repo.write(SKILL, &format!("{NAMED}See `AGENTS.md` §Conventions.\n"));
+    repo.write(MANIFEST, &manifest("1.3.0"));
+    repo.passes("a section init writes");
+    repo.write(SKILL, &format!("{NAMED}See `AGENTS.md` §Altitude.\n"));
+    repo.write(MANIFEST, &manifest("1.4.0"));
+    repo.fails_with(&format!(
+        "{SKILL}:5: AGENTS.md §Altitude: `claude-hooks init` writes no such section"
+    ));
+    let other = "https://github.com/other/name";
+    git(&repo.dir(), &["remote", "set-url", "origin", other]);
+    let out = repo.check("HEAD^1");
+    assert_eq!(out.code, 0, "another origin: {}", out.stderr);
+}
+
+#[test]
 fn prints_no_control_character_of_a_skipped_or_unmatched_name() {
     for (case, limits, id, said) in [
         (
