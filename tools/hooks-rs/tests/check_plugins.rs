@@ -971,6 +971,24 @@ fn limits_for_a_repository_hold_in_it_alone() {
         let said = out.stderr.contains(disagrees);
         assert_eq!(said, disagreement, "{case}: {}", out.stderr);
     }
+
+    // With nothing over its limit, the disagreement alone fails the run.
+    let limits = "limits-for Owner/name 7\nlimit 6 AGENTS.md\n";
+    repo.write(SHIPPED, &limited(limits));
+    repo.commit();
+    git(
+        &repo.dir(),
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/Owner/new",
+        ],
+    );
+    let out = repo.check_with_id("HEAD", "7");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains(disagrees), "{}", out.stderr);
+    assert!(!out.stderr.contains("over its limit"), "{}", out.stderr);
 }
 
 #[test]
