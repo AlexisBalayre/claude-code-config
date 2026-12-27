@@ -123,6 +123,18 @@ describe("the record of a round's tiers and adjudicator calls", () => {
     );
   });
 
+  it("names the missing size of an unsized round without failing it", () => {
+    // A preflight that cannot size the change emits neither the diff type nor the line.
+    const written = record([result], {
+      summary: { reviewer_tiers: [{ ...tiers[0], model: "opus" }, tiers[1]] },
+      env: { REVIEW_DIFF_TYPE: "", REVIEW_CHANGED_LINE: "" },
+    });
+    expect(written).toMatchObject({ is_error: false, incomplete_reason: null });
+    expect(descriptions(written.process_issues)).toContain(
+      "no readable `Changed lines:` line, so correctness at medium could not be checked against the small-change floor",
+    );
+  });
+
   it("types the round by the preflight's Diff type, not the model's echo", () => {
     const written = record([result], { summary: { diff_type: "docs-only" } });
     expect(written.diff_type).toBe("mixed");
