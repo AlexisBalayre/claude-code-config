@@ -1,0 +1,331 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-27T21:02:45.346Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52169932679",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52169932679",
+  "actor": "AlexisBalayre",
+  "commit_sha": "217f5a0bf710be237f2447bb86f988215a48e725",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 630,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "747 changed lines of sandbox logic in a mixed diff; single instance also carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The diff changes the verify sandbox, a trust boundary against hostile branches."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Source with tests changed in a fix PR."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Command docs, a skeleton security model and code comments changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, under 1000 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #607 read."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Important findings sit at a sandbox trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "232-243",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "planted-repository-via-outward-link",
+      "description": "`refuse_planted` looks for the surrounding checkout only from the physical cwd, so if a gate leaves `<checkout>/sub` as a link to a repository it built in a writable folder outside the checkout (`verify-data`, `verify-cargo-home`, an outside `CARGO_TARGET_DIR`), a later `verify` started from `sub` takes that repository as the checkout and its `git status` runs the planted `core.fsmonitor` outside the sandbox.",
+      "body": "**A link out of the checkout gets past the planted-repository check.**\n\n`refuse_planted` walks only `current_dir().ancestors()`, and that is the resolved path. When `sub` links out of the checkout, the real checkout is not among those ancestors, so the planted repository is compared with itself.\n\n1. A gate builds a repository with a `core.fsmonitor` script in a folder it can write outside the checkout (`verify-data`, `verify-cargo-home`, an outside `CARGO_TARGET_DIR`).\n2. It leaves `<checkout>/sub` linked to it.\n3. A later `cd sub && claude-hooks verify` passes `pin_repository`: `anchor_here` compares `PWD` with the cwd only for `.worktrees/` entries.\n4. `git status` then runs the planted program outside the sandbox.\n\nThis applies to the main checkout and to worktrees kept elsewhere. It is not one of the two uncovered cases `verify.md` names, and it breaks #607's \"runs no program that folder's config names\".\n\nOne fix: where `PWD` names the cwd, also find the outermost checkout among `PWD`'s ancestors, and refuse when its resolved path is not an ancestor of the cwd. Add a test with `sub` linked to a planted repository outside the checkout.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/217f5a0bf710be237f2447bb86f988215a48e725/tools/hooks-rs/src/sandbox.rs#L232-L285",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "646-648",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "removed-worktree-reports-moved",
+      "description": "Each linked worktree inside the checkout but outside `.worktrees/` (e.g. `.claude/worktrees/<agent>`) is now hidden and therefore pinned, so removing one normally while the main checkout's `verify` runs turns that run red with \"a step moved or replaced … restore it\".",
+      "body": "**Removing a worktree during a run now turns that run red.**\n\nEvery linked worktree inside the checkout but outside `.worktrees/` goes into `hidden`. `pins` pins it, and `moved` treats a path that no longer exists as moved.\n\nSo if `verify` runs in the main checkout while an agent's worktree under `.claude/worktrees/` is removed normally, the run ends with `a step moved or replaced …: restore it`. No step did anything, and there is nothing to restore. `.worktrees/` avoids this because only the parent folder is pinned.\n\nPossible fixes: leave whole-worktree entries out of the pins and drop vanished ones from the sandbox arguments, or hide a stable parent folder that holds only worktrees.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/217f5a0bf710be237f2447bb86f988215a48e725/tools/hooks-rs/src/sandbox.rs#L646-L648\nhttps://github.com/AlexisBalayre/claude-code-config/blob/217f5a0bf710be237f2447bb86f988215a48e725/tools/hooks-rs/src/sandbox.rs#L1012-L1046",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "248-252",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-worktree-config-refusal",
+      "description": "Test adequacy: replacing the `.git`-file branch `refuse_worktree_config(&common)` with `Ok(())` passes the suite, so a linked worktree kept elsewhere could run its config.worktree programs unnoticed.",
+      "body": "**No test reaches the `.git`-file branch with `extensions.worktreeConfig` on.** The existing case takes the `main_pin` arm, and the flag is unset before the `../wt` cases.\n\nAdd to `runs_no_program_of_a_repository_planted_below_the_checkout`, after `refused(\"wt/sub\", \"git takes\");`:\n\n```rust\ngit(&fixture.path(\"r\"), &[\"config\", \"extensions.worktreeConfig\", \"true\"]);\nwrite(&fixture.path(\"r/.git/worktrees/wt/config.worktree\"), &config);\nrefused(\"wt\", \"worktreeConfig\");\ngit(&fixture.path(\"r\"), &[\"config\", \"--unset\", \"extensions.worktreeConfig\"]);\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/217f5a0bf710be237f2447bb86f988215a48e725/tools/hooks-rs/src/sandbox.rs#L248-L252",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "1029-1031",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-linux-inode-pins",
+      "description": "Test adequacy: `run_pins` returning `pins(rules, false)` passes the Linux suite, so a step that replaces a hidden file in place (new inode, same path) would no longer turn the run red.",
+      "body": "**No test checks that `run_pins` keeps inodes on Linux.** The unit tests call `pins(&rules, true)` directly, and the end-to-end cases are caught by a missing path or by `leads`.\n\nThe case the inode catches is a file replaced from outside the sandbox, such as an editor's save: a sandboxed step cannot rename over a masked file.\n\nAdd a Linux unit test in `sandbox_test.rs` that builds `Rules` with one hidden `cfg/.env`, takes `run_pins(&rules)`, renames a new file over it, and asserts `moved(&pins).is_some()`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/217f5a0bf710be237f2447bb86f988215a48e725/tools/hooks-rs/src/sandbox.rs#L1029-L1031",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "626",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-writable-links",
+      "description": "Test adequacy: dropping the writable folders from `links` passes the suite, so a link committed in a worktree's own checkout at a `VERIFY_ALLOWED_READS` path could reopen the main checkout's files.",
+      "body": "**No test puts a linked allowed read in the checkout being verified when that checkout is not the main one.** Every current case plants the link in the main checkout or another worktree.\n\nAdd a test in `sandbox_test.rs`: a separate checkout `out` with `out/notes -> ../main/secret`, then `rules(&out, &[], Some(&main), false, &[], \"notes\", \"\")`, asserting that `rules.open` does not contain `main/secret`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/217f5a0bf710be237f2447bb86f988215a48e725/tools/hooks-rs/src/sandbox.rs#L626",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "605",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-holding-folder-filter",
+      "description": "Test adequacy: weakening `ours.starts_with(tree)` to equality passes the suite, because the planted folder that holds the checkout does not point back and `points_back` rejects it first.",
+      "body": "**The holding-folder condition is never exercised.** The planted entry in `a_worktree_kept_elsewhere_is_closed_and_one_inside_hidden` names a `.git` that does not exist.\n\nMake it point back, after the line that plants the entry. The existing `!rules.closed.contains(&dir.0)` assertion then covers the condition:\n\n```rust\nlet admin = main.join(\".git/worktrees/planted\");\nfs::write(dir.0.join(\".git\"), format!(\"gitdir: {}\\n\", admin.display())).expect(\"point back\");\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/217f5a0bf710be237f2447bb86f988215a48e725/tools/hooks-rs/src/sandbox.rs#L601-L606",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "597-603",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-siblings-without-main",
+      "description": "Test adequacy: listing worktrees from `main` alone (not from `checkout`) passes the suite, so where git names no main checkout the sibling worktrees would stay readable.",
+      "body": "**No test with sibling worktrees runs `rules` without a main checkout.**\n\nAt the end of `a_worktree_kept_elsewhere_is_closed_and_one_inside_hidden`:\n\n```rust\nlet rules = super::rules(&out, &[], None, false, &[], \"\", \"\").expect(\"rules\");\nassert!(rules.closed.contains(&inner), \"{:?}\", rules.closed);\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/217f5a0bf710be237f2447bb86f988215a48e725/tools/hooks-rs/src/sandbox.rs#L596-L608",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "646-648",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "untested-kept-worktrees-filter",
+      "description": "Test adequacy: removing `.filter(|tree| !tree.starts_with(&kept))` passes the suite, though each `.worktrees/` entry would then be hidden and pinned on its own, so a concurrent worktree removal could turn a main-checkout verify red.",
+      "body": "**No test registers a worktree under `.worktrees/` and checks that it is not hidden on its own.**\n\nIn `a_worktree_kept_elsewhere_is_closed_and_one_inside_hidden`, add the worktree with the others and assert after `rules` is built:\n\n```rust\ngit_in(&main, &[\"worktree\", \"add\", \"-q\", \".worktrees/y\"]);\n// after `rules` is built\nassert!(!rules.hidden.contains(&main.join(\".worktrees/y\")), \"{:?}\", rules.hidden);\n```\n\nIf you fix the removed-worktree finding by no longer pinning whole worktrees, this harm goes away with it.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/217f5a0bf710be237f2447bb86f988215a48e725/tools/hooks-rs/src/sandbox.rs#L646-L648",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "262-264",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "untested-git-env-removal",
+      "description": "Test adequacy: removing the `env_remove` of `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` passes the suite, though an inherited `GIT_DIR` would then answer the planted-repository check instead of the folder.",
+      "body": "**No test passes a `GIT_*` variable to `verify`.** The test runs start from a cleared environment.\n\nIn `runs_no_program_of_a_repository_planted_below_the_checkout`, after the first loop:\n\n```rust\nlet _ = fs::remove_file(&marker);\nlet mut command = hook(\"verify\");\ncommand\n    .current_dir(fixture.path(\"r/sub\"))\n    .env(\"HOME\", fixture.path(\"home\"))\n    .env(\"GIT_DIR\", fixture.path(\"r/.git\"))\n    .env(\"VERIFY_SANDBOX\", \"off\");\nlet out = run(&mut command, \"\");\nassert!(!marker.exists(), \"{}\", out.text());\nassert!(out.stderr.contains(\"git takes\"), \"{}\", out.text());\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/217f5a0bf710be237f2447bb86f988215a48e725/tools/hooks-rs/src/sandbox.rs#L260-L265",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "359",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-link-advice-condition",
+      "description": "Test adequacy: printing the \"goes through a link\" advice unconditionally passes the suite, so `verify` could tell users to allow targets that are already open or absent.",
+      "body": "**Only the presence of the advice is asserted, never its absence.**\n\nIn `tests/sandbox.rs`:\n\n```rust\n#[test]\nfn a_link_to_an_open_place_is_not_named() {\n    if nested() {\n        return;\n    }\n    let plant = |fixture: &Fixture| symlink(\"/usr\", fixture.path(\"r/notes\")).expect(\"link\");\n    let out = from_a_worktree(\"linked-open\", \"$R/notes\", \"none\", plant, \"true\\n\");\n    assert!(!out.stderr.contains(\"goes through a link\"), \"{}\", out.stderr);\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/217f5a0bf710be237f2447bb86f988215a48e725/tools/hooks-rs/src/sandbox.rs#L354-L367",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "631, 492-504, 619-621",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "caller-named-folder-follows-link",
+      "description": "The new \"reopen nothing through a link left in the main checkout\" rule covers only `PATH` and `VERIFY_ALLOWED_READS`; `RUSTUP_HOME`, `CARGO_TARGET_DIR` and `AGENT_WORK` kept below the main checkout are still followed through a planted link, so a worktree's run can read (or write) the link's target.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "240-241",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "declared-limit-profileless-checkout",
+      "description": "Below a main checkout with no `.claude/project.env`, a planted `sub/.git` that brings its own profile passes `refuse_planted`; this is the limit `verify.md` declares (\"a planted repository that brings a profile ... counts as the checkout\"), though #607's subfolder item offers no documented-limit alternative.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "21",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs-stat-claim-macos-only",
+      "description": "\"A closed file of the main checkout still answers `stat`\" holds only on macOS: on Linux `bwrap` mounts a tmpfs over closed folders, so the file is absent and a tool such as Cargo silently skips it; qualify the sentence with \"On macOS\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "1120-1126",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Errors",
+      "description": "`check_moved`'s doc and refusal still say only \"moved or replaced\", but `moved` now also fires when a middle link is repointed, leaving the named path unchanged, so the message should mention the repointed link so the user knows what to restore.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/sandbox.rs",
+      "line": "1026-1226",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "repeated-verify-invocation-in-tests",
+      "description": "The two new planted/subfolder tests repeat the `hook(\"verify\")` + `current_dir` + `HOME` + `VERIFY_SANDBOX=off` + `run` block six times; one `verify_in` helper keeps every assertion (about -36 +15).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox_test.rs",
+      "line": "268-282",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-main-link-test",
+      "description": "`the_rules_follow_no_link_of_the_main_checkout` can be folded into the second half of `a_worktree_kept_elsewhere_is_closed_and_one_inside_hidden` by passing `main/notes` as its allowed read and asserting `main/secret` stays closed (-15 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "671-673",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "single-caller-expand",
+      "description": "After the split into `from_home`, `expand` has one caller (the `denied_reads` map); delete it and write `.map(|path| real(from_home(path)))` (-4 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "601-608",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "sort-dedup-to-btreeset",
+      "description": "Collect `others` into a `BTreeSet<PathBuf>` (already imported) and drop `sort()` and `dedup()`, with the same order and uniqueness (-3 +1).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "273-275",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-rebinding",
+      "description": "The three `found` rebindings shorten to the `from_utf8_lossy` line plus `let found = real(found.trim_end_matches('\\n'));`, since `real` takes `AsRef<Path>` (-3 +2).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 10,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.447193699999999,
+  "duration_ms": 449290,
+  "num_turns": 23,
+  "tokens": {
+    "input": 18,
+    "output": 28887,
+    "cache_read": 576281,
+    "cache_creation": 103174,
+    "total": 708360
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 90,
+      "output": 75725,
+      "cache_read": 2531242,
+      "cache_creation": 482079,
+      "cost_usd": 2.3705126999999995
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 56,
+      "output": 52074,
+      "cache_read": 1275235,
+      "cache_creation": 555986,
+      "cost_usd": 4.076681
+    }
+  ],
+  "permission_denials": []
+}
