@@ -119,7 +119,7 @@ fn linked(path: &Path, roots: &[PathBuf]) -> bool {
 
 /// Go through the absolute `path`, following links, until `stop` takes one of its steps, which it
 /// is told to be a link or not.
-fn walk(path: &Path, stop: impl Fn(&Path, bool) -> bool) -> bool {
+fn walk(path: &Path, mut stop: impl FnMut(&Path, bool) -> bool) -> bool {
     let parts = |path: &Path| {
         let parts = path.components().rev();
         parts
@@ -264,16 +264,21 @@ pub fn refuse_planted() {
             || cwd.starts_with(real(left.join(".worktrees")))
                 && checkout_above(&cwd).is_some_and(|own| common_dir(own) == common_dir(left))
     };
-    // Each link on the way, held by what its folder resolves to: an earlier link may have left
-    // the textual ancestors behind. A plain repository's link into a checkout of ours is no way
-    // out of one: a home folder of dotfiles holds such links.
+    // Each link on the way, those of a link's target too, held by what its folder resolves to:
+    // an earlier link may have left the textual ancestors behind. A plain repository's link into a
+    // checkout of ours is no way out of one: a home folder of dotfiles holds such links.
     let reached = checkout_above(&cwd).is_some_and(ours);
-    let left = pwd
-        .iter()
-        .flat_map(|pwd| pwd.ancestors())
-        .filter(|path| path.is_symlink())
-        .filter_map(|link| checkout_above(&real(link.parent()?)).map(Path::to_path_buf))
-        .find(|left| !holds(left) && (ours(left) || !reached));
+    let mut left = None;
+    if let Some(pwd) = &pwd {
+        walk(pwd, |at, link| {
+            if let (true, Some(parent)) = (link, at.parent()) {
+                left = checkout_above(&real(parent))
+                    .filter(|left| !holds(left) && (ours(left) || !reached))
+                    .map(Path::to_path_buf);
+            }
+            left.is_some()
+        });
+    }
     if let Some(left) = left {
         eprintln!(
             "verify: red: this folder is reached through a link that leaves the checkout {}: run verify from the checkout.",

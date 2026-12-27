@@ -1247,7 +1247,12 @@ fn runs_no_program_of_a_repository_planted_below_the_checkout() {
     symlink(fixture.path("wt"), fixture.path("r/wt-link")).expect("link");
     // A link that stays in the planted repository does not excuse the one that led there.
     symlink(".", fixture.path("outside/planted/here")).expect("link");
-    for tree in ["app/sub", "r/wt-link", "r/out-link/here"] {
+    // A shortcut from outside any checkout meets its link out only inside its target, whether the
+    // link is the folder itself or one above it.
+    symlink(fixture.path("r/pkg/app/sub"), fixture.path("short")).expect("link");
+    symlink(fixture.path("outside"), fixture.path("r/via")).expect("link");
+    symlink(fixture.path("r/via/planted"), fixture.path("deep")).expect("link");
+    for tree in ["app/sub", "r/wt-link", "r/out-link/here", "short", "deep"] {
         let mut command = hook("verify");
         command
             .current_dir(fixture.path(tree))
@@ -1280,6 +1285,18 @@ fn runs_no_program_of_a_repository_planted_below_the_checkout() {
     fs::remove_file(fixture.path("r/.claude/project.env")).expect("remove");
     plant("r/plain");
     refused("r/plain", "git takes");
+
+    // A checkout with no profile is still left, where what the link leads to is none either.
+    let _ = fs::remove_file(&marker);
+    let mut command = hook("verify");
+    command
+        .current_dir(fixture.path("r/out-link"))
+        .env("PWD", fixture.path("r/out-link"))
+        .env("HOME", fixture.path("home"))
+        .env("VERIFY_SANDBOX", "off");
+    let out = run(&mut command, "");
+    assert!(!marker.exists(), "{}", out.text());
+    assert!(out.stderr.contains("leaves the checkout"), "{}", out.text());
 
     // git follows a `commondir` even in a `.git` folder, where it writes none.
     write(&fixture.path("r/.claude/project.env"), "");

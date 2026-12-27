@@ -294,7 +294,8 @@ fn a_worktree_removed_between_two_commands_leaves_no_mount_and_no_pin() {
     git_in(&dir.0, &["init", "-q", "main"]);
     let main = super::real(dir.0.join("main"));
     git_in(&main, &["commit", "-q", "--allow-empty", "-m", "base"]);
-    for tree in ["gone", "../outside"] {
+    // `gone/nested` makes `gone` a folder above a hidden one, which gets a `--bind`.
+    for tree in ["gone", "gone/nested", "../outside"] {
         git_in(&main, &["worktree", "add", "-q", tree]);
     }
     let (gone, outside) = (main.join("gone"), dir.0.join("outside"));
@@ -321,7 +322,7 @@ fn a_worktree_removed_between_two_commands_leaves_no_mount_and_no_pin() {
     assert!(moved(&pins).is_some());
     fs::rename(main.join("elsewhere"), &gone).expect("move back");
 
-    for tree in ["gone", "../outside"] {
+    for tree in ["gone/nested", "gone", "../outside"] {
         git_in(&main, &["worktree", "remove", tree]);
     }
     assert_eq!(moved(&pins), None);
