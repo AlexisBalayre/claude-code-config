@@ -1191,8 +1191,8 @@ fn runs_no_program_of_a_repository_planted_below_the_checkout() {
     );
 
     // A link out of the checkout leads to a folder whose ancestors do not hold it. `PWD` does.
-    plant("theirs/planted");
-    symlink(fixture.path("theirs/planted"), fixture.path("r/out-link")).expect("link");
+    plant("outside/planted");
+    symlink(fixture.path("outside/planted"), fixture.path("r/out-link")).expect("link");
     let _ = fs::remove_file(&marker);
     let mut command = hook("verify");
     command
@@ -1225,7 +1225,10 @@ fn runs_no_program_of_a_repository_planted_below_the_checkout() {
 fn verifies_from_a_subfolder_of_what_is_not_planted() {
     let fixture = Fixture::new("subfolders", "TEST_CMD=\"true\"\n");
     write(&fixture.path("r/docs/page"), "x\n");
-    write(&fixture.path("r/.gitignore"), "out.log\n.worktrees/\nalias\n");
+    write(
+        &fixture.path("r/.gitignore"),
+        "out.log\n.worktrees\nalias\n",
+    );
     fixture.commit();
     let r = fixture.path("r");
     git(&fixture.path(""), &["init", "-q", "lib"]);
@@ -1267,16 +1270,25 @@ fn verifies_from_a_subfolder_of_what_is_not_planted() {
     // A `PWD` through a link stands: one that stays in its checkout, or leads to it.
     symlink("docs", r.join("alias")).expect("link");
     symlink("r", fixture.path("to-r")).expect("link");
-    for tree in ["r/alias", "to-r/docs"] {
+    let verifies_as = |tree: &str, pwd: &str| {
         let mut command = hook("verify");
         command
             .current_dir(fixture.path(tree))
-            .env("PWD", fixture.path(tree))
+            .env("PWD", fixture.path(pwd))
             .env("HOME", fixture.path("home"))
             .env("VERIFY_SANDBOX", "off");
         let out = run(&mut command, "");
-        assert_eq!(out.code, 0, "{tree}: {}", out.text());
+        assert_eq!(out.code, 0, "{tree} as {pwd}: {}", out.text());
+    };
+    for tree in ["r/alias", "to-r/docs"] {
+        verifies_as(tree, tree);
     }
+    // A `PWD` that does not name the folder is not read.
+    verifies_as("wt", "r");
+    // `.worktrees` may itself be a link.
+    fs::rename(r.join(".worktrees"), fixture.path("far")).expect("move");
+    symlink(fixture.path("far"), r.join(".worktrees")).expect("link");
+    verifies_as("r/.worktrees/x", "r/.worktrees/x");
     // A submodule is another repository, with a config of its own.
     let mut command = hook("verify");
     command

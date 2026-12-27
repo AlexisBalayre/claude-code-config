@@ -260,11 +260,29 @@ fn a_removed_worktree_has_not_moved_and_a_renamed_one_has() {
 
     git_in(&main, &["worktree", "remove", "gone"]);
     assert_eq!(moved(&pins), None);
+    // Something else at its path is looked at.
+    symlink("inner", main.join("gone")).expect("link");
+    assert_eq!(moved(&pins), Some(main.join("gone").as_path()));
+    fs::remove_file(main.join("gone")).expect("unlink");
     for (from, pinned) in [("inner", "inner"), ("holder", "holder/deep")] {
         fs::rename(main.join(from), main.join("elsewhere")).expect("move");
         assert_eq!(moved(&pins), Some(main.join(pinned).as_path()));
         fs::rename(main.join("elsewhere"), main.join(from)).expect("move back");
     }
+
+    // An admin dir that a step can remove proves nothing.
+    git_in(&main, &["worktree", "add", "-q", "forged"]);
+    let (fake, tree) = (main.join("fake"), main.join("forged"));
+    fs::create_dir(&fake).expect("make the admin dir");
+    let back = format!("{}/.git\n", tree.display());
+    fs::write(fake.join("gitdir"), back).expect("point back");
+    let named = format!("gitdir: {}/.git/../fake\n", main.display());
+    fs::write(tree.join(".git"), named).expect("point");
+    let rules = super::rules(&main, &[], Some(&main), false, &[], "", "").expect("rules");
+    let pins = run_pins(&rules);
+    fs::remove_dir_all(&fake).expect("remove");
+    fs::rename(&tree, main.join("elsewhere")).expect("move");
+    assert_eq!(moved(&pins), Some(tree.as_path()));
 }
 
 /// Nothing was there to move away from, so a step that writes the target stops no run.
