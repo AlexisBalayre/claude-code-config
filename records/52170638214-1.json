@@ -1,0 +1,87 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-27T21:02:12.020Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52170638214",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52170638214",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2ae4952cc16508af728e6efcfe1b01b3ddbd7ecb",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 634,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "Tests-only delta of 6 lines that closes a prior test-adequacy finding."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "Tests-only delta of 6 lines to check against the written rules."
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "82dae786e3c0beb6bcc87bd68f0baf421f352c4f",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/src/post-review.script.ts",
+      "line": "397",
+      "description": "Test adequacy: the suite still passes if `commitSha ||` is dropped from `commit_id` (always sending the checkout's HEAD), because every test that reads an inline `commit_id` has REVIEW_COMMIT_SHA empty or equal to HEAD.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.36753720000000006,
+  "duration_ms": 38744,
+  "num_turns": 13,
+  "tokens": {
+    "input": 8,
+    "output": 4820,
+    "cache_read": 164711,
+    "cache_creation": 37149,
+    "total": 206688
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 20,
+      "output": 7778,
+      "cache_read": 227562,
+      "cache_creation": 84495,
+      "cost_usd": 0.36753720000000006
+    }
+  ],
+  "permission_denials": []
+}
