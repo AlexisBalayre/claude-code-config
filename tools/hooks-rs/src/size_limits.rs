@@ -2,8 +2,10 @@
 //!
 //! The shipped list holds them, one `limit <bytes> <target>` a line: the target is `skill` (each
 //! `SKILL.md`), `agent`, `description` (each description a model is shown) or a file's path from the
-//! root, whose own limit replaces its kind's. A line `limits-for <owner>/<name>` holds them to that
-//! repository, so a copy of it, which keeps its own files, is not held to them.
+//! root, whose own limit replaces its kind's. A line `limits-for <owner>/<name> <id>` holds them to
+//! that repository, so a copy of it, which keeps its own files, is not held to them. The id, which
+//! CI knows as `GITHUB_REPOSITORY_ID`, tells a renamed repository from a copy: where only it or
+//! only origin's name matches, the check fails.
 
 use crate::added_lines::git_loud;
 use crate::common::git;
@@ -33,17 +35,21 @@ pub fn check(
     let mut repository = None;
     for &line in &after {
         match line.split_whitespace().collect::<Vec<_>>()[..] {
-            ["limits-for", name] => {
-                if repository.replace(name).is_some() {
+            ["limits-for", name, id] => {
+                if repository.replace((name, id)).is_some() {
                     found.push("there is a second `limits-for` line".to_owned());
                 }
             }
             ["limit", bytes, target] => match bytes.parse() {
-                Ok(bytes) if ["skill", "agent", "description"].contains(&target) => {
-                    kinds.insert(target, bytes);
-                }
                 Ok(bytes) => {
-                    paths.insert(target, bytes);
+                    let limits = match target {
+                        "skill" | "agent" | "description" => &mut kinds,
+                        _ => &mut paths,
+                    };
+                    if limits.insert(target, bytes).is_some() {
+                        let target = target.escape_debug();
+                        found.push(format!("there is a second limit line for {target}"));
+                    }
                 }
                 Err(_) => found.push(format!(
                     "`{}`: {} is not a number of bytes",
@@ -52,7 +58,7 @@ pub fn check(
                 )),
             },
             _ => found.push(format!(
-                "`{}` is neither `limit <bytes> <target>` nor `limits-for <owner>/<name>`",
+                "`{}` is neither `limit <bytes> <target>` nor `limits-for <owner>/<name> <id>`",
                 line.escape_debug()
             )),
         }
@@ -60,10 +66,22 @@ pub fn check(
     if kinds.is_empty() && paths.is_empty() {
         return Ok(());
     }
-    if let Some(repository) = repository.filter(|repository| !origin_is(repository)) {
-        let repository = repository.escape_debug();
-        eprintln!("check-plugins: note: size limits skipped: origin is not {repository}");
-        return Ok(());
+    if let Some((name, id)) = repository {
+        let named = origin_is(name);
+        let current = std::env::var("GITHUB_REPOSITORY_ID").unwrap_or_default();
+        let same_id = (!current.is_empty()).then(|| current == id);
+        let shown = name.escape_debug();
+        if same_id.is_some_and(|same| same != named) {
+            let id = id.escape_debug();
+            found.push(format!(
+                "`limits-for {shown} {id}`: origin and GITHUB_REPOSITORY_ID disagree on it, so \
+                 write this repository's current name and id"
+            ));
+        }
+        if !named && same_id != Some(true) {
+            eprintln!("check-plugins: note: size limits skipped: origin is not {shown}");
+            return Ok(());
+        }
     }
 
     let listing = git_loud(&["ls-tree", "-r", "-l", "-z", "--full-tree", head])?;
@@ -82,6 +100,13 @@ pub fn check(
             None => kind.and_then(|kind| kinds.get(kind).copied()),
         };
         let shown_path = path.escape_debug().to_string();
+        // A linked folder is one entry, which hides the files behind it from `kind`.
+        if meta.starts_with("120000") && is_claude_folder(path) {
+            found.push(format!(
+                "{shown_path} is a link, which can hide files from their limits"
+            ));
+            continue;
+        }
         // A link's size is its target's path.
         if limit.is_some() && meta.starts_with("120000") {
             found.push(format!(
@@ -139,6 +164,16 @@ fn kind(path: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a link at `path` can stand for a folder of skills or agents. Under `plugins/`,
+/// `check-plugins` itself refuses one.
+fn is_claude_folder(path: &str) -> bool {
+    match path.split('/').collect::<Vec<_>>()[..] {
+        [".claude"] | [".claude", "skills"] | [".claude", "skills", _] => true,
+        [".claude", "agents", ..] => !path.ends_with(".md"),
+        _ => false,
+    }
+}
+
 /// Whether origin's URL ends in this `<owner>/<name>`, which GitHub reads in any case.
 fn origin_is(repository: &str) -> bool {
     let url = git(".", &["remote", "get-url", "origin"]).unwrap_or_default();
@@ -173,7 +208,10 @@ fn description(text: &str) -> Result<Option<&str>, &'static str> {
     let goes_on = from
         .find(|line| !line.trim().is_empty())
         .is_some_and(|line| line.starts_with([' ', '\t']));
-    if value.is_empty() || value.starts_with(['>', '|']) || goes_on {
+    // A quoted value left open goes on below, at any indent.
+    let left_open =
+        value.starts_with(['"', '\'']) && (value.len() < 2 || !value.ends_with(&value[..1]));
+    if value.is_empty() || value.starts_with(['>', '|']) || goes_on || left_open {
         return Err("needs a description on one line");
     }
     Ok(Some(value))
