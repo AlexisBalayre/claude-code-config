@@ -229,6 +229,11 @@ describe("the review's one summary comment", () => {
     expect(run.reviewCommits).toEqual([undefined]);
   });
 
+  it("comments on the checked-out commit when the run has no sha", () => {
+    const run = post({ REVIEW_COMMIT_SHA: "", REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks")])) });
+    expect(run.inline).toMatchObject([{ path: "a.ts", commit_id: run.head }]);
+  });
+
   it("lists a finding whose inline comment GitHub refused", () => {
     const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks")])) }, [], "pulls/1/comments");
     expect(run.created[0]).toContain("with no line in this diff to anchor to");
