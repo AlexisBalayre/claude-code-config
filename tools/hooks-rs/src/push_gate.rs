@@ -505,11 +505,17 @@ fn cd_stays_in_project(command: &str, cwd: &str) -> bool {
         command.first() == Some(&"cd")
             || worker_reads::file_operands(&command)
                 .iter()
-                .all(|(word, _)| {
+                .all(|(word, through)| {
                     [start, &entered].iter().all(|from| {
-                        // A word that names nothing, a pattern say, opens nothing.
-                        !from.join(word).exists()
-                            || worker_reads::inside(from, word, &root).is_some()
+                        let path = from.join(word);
+                        // Under /proc or /dev, this process cannot tell what the program opens.
+                        // diff reads the links in a directory it is given, which may lead out.
+                        // A recursive grep of one stays unasked.
+                        worker_reads::same_to_all(&path)
+                            && !(*through && command[0] == "diff" && path.is_dir())
+                            // A word that names nothing, a pattern say, opens nothing.
+                            && (!path.exists()
+                                || worker_reads::inside(from, word, &root).is_some())
                     })
                 })
     })

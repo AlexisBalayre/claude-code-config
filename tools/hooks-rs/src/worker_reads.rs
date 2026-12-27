@@ -381,7 +381,7 @@ pub(crate) fn file_operands<'a>(command: &[&'a str]) -> Vec<(&'a str, bool)> {
 /// Whether no step of `path`, nor of a link on its way, lies under `/proc` or `/dev`. A name
 /// there, `/proc/self/cwd` say, stands for another file in each process, so what this hook
 /// resolves is not what the program opens.
-fn same_to_all(path: &Path) -> bool {
+pub(crate) fn same_to_all(path: &Path) -> bool {
     let mut left: VecDeque<OsString> = path.iter().map(OsStr::to_owned).collect();
     let mut at = PathBuf::new();
     // The kernel gives up on a chain of 40 links.

@@ -458,7 +458,9 @@ fn project(name: &str) -> TempDir {
     for made in ["project/x", "project/tools", "outside"] {
         std::fs::create_dir_all(dir.path().join(made)).expect("make a directory");
     }
-    std::fs::write(dir.path().join("outside/file"), "").expect("write a file");
+    for made in ["outside/file", "project/file"] {
+        std::fs::write(dir.path().join(made), "").expect("write a file");
+    }
     symlink(dir.path().join("outside"), dir.path().join("project/away")).expect("link out");
     dir
 }
@@ -481,6 +483,17 @@ fn defers_for_a_mention_after_a_cd_into_the_project() {
     ] {
         expect_in_project(&dir, "none", command);
     }
+}
+
+// With no cwd, a relative target would resolve against the hook's own directory.
+#[test]
+fn asks_for_a_mention_after_a_cd_from_no_known_directory() {
+    let dir = project("cd-no-cwd");
+    let root = dir.path().join("project");
+    let mut gate = hook("push-gate");
+    gate.env("CLAUDE_PROJECT_DIR", &root).current_dir(&root);
+    let command = "cd ./x && echo 'gh pr merge 5'";
+    expect_decision(&mut gate, "ask", "", command, "can merge");
 }
 
 // After a `cd`, only a plain target and no git command: git would run under the config of
@@ -514,8 +527,14 @@ fn asks_for_a_mention_after_a_cd_that_may_leave_the_project() {
     let dir = project("cd-outside");
     let outside = dir.path().join("outside");
     let outside = format!("cd {} && echo 'gh pr merge 5'", outside.display());
+    let root = dir.path().join("project");
+    // Both of diff's operands are in the project, and it reads `away` through.
+    let diffed = format!("cd ./x && diff -rN . {} | grep gh", root.display());
     for command in [
         outside.as_str(),
+        diffed.as_str(),
+        r#"cd ./x && cat /proc/self/cwd/../../outside/file | grep -n "gh api""#,
+        "cd ./file; echo 'gh pr merge 5'",
         "cd ./away && echo 'gh pr merge 5'",
         "cd ./absent; echo 'gh pr merge 5'",
         "cd ./x && cd ./tools && echo 'gh pr merge 5'",
