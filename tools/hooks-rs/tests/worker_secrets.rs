@@ -718,10 +718,8 @@ fn a_review_marker_in_a_bash_call_is_denied() {
         format!("gh pr comment 5 --body '{cut} src/a.ts:10 #400'"),
         format!("gh issue comment 7 -R o/r --body '{overrule} src/a.ts:10'"),
         format!("gh pr comment 5 --body \"x\n{cut} a:1 #2\""),
-        format!(
-            "gh pr comment 5 --body {}",
-            concat!("review\\-", "cut: a:1")
-        ),
+        // A backslash outside quotes in a comment is refused by the comment check before this one.
+        format!("echo {}", concat!("review\\-", "cut: a:1")),
         format!(
             "gh pr comment 5 --body {}",
             concat!("review-\"cut", "\": a:1")
