@@ -233,7 +233,7 @@ pub fn gates(
         .map(|gate| format!("cd {krate} && {gate}"))
         .collect()
     };
-    // The review tooling's own gates, the Review tooling job's three commands: no project.env key
+    // The review tooling's own gates, the Review tooling job's three steps: no project.env key
     // could hold them, since a value there ships to adopters. Its tests read these files too, and
     // the review manifest, left out on purpose: they expect the shipped empty one.
     let read_by_tooling = [
