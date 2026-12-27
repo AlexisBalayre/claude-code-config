@@ -190,19 +190,22 @@ pub fn gates(
     // with only unread docs since also skips them (docs_only_since_stamp).
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings and the files
-    // tracked under .claude/, the guards plugin, the shipped list, the move-to-the-plugins page,
-    // the README's Quickstart, the Hooks, PR size, Quality, Template release and Plugin tag
-    // workflows, and compile in files of plugins/guards/worker/ and the review package's
-    // kept-verdict line and summary comment. They also read upstream-sync.sh and skeleton/. The
-    // Hooks workflow's paths add the docs skeleton/ holds a twin of, which the tests read only
-    // there. The plugin's pages are read by none of them.
+    // tracked under .claude/, .gitignore, the guards plugin, the marketplace, the shipped list,
+    // the move-to-the-plugins page, the README's Quickstart, the Hooks, PR size, Quality,
+    // Template release and Plugin tag workflows, and compile in files of plugins/guards/worker/
+    // and the review package's kept-verdict line and summary comment. They also read
+    // upstream-sync.sh and skeleton/. The Hooks workflow's Scope step adds the docs skeleton/
+    // holds a twin of, which the tests read only there. The plugin's pages are read by none of
+    // them.
     let read_by_crate = [
         krate,
         "setup.sh",
         "README.md",
         "plugins/guards",
         ":(exclude)plugins/guards/docs",
+        ".claude-plugin/marketplace.json",
         ".claude-plugin/shipped.txt",
+        ".gitignore",
         "docs/how-to/move-to-the-plugins.md",
         ".claude",
         ".github/workflows/hooks-rs.yml",
