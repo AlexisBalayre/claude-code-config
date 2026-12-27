@@ -797,6 +797,12 @@ fn refuses_frontmatter_the_limit_cannot_measure() {
             "  description: Reads it",
         ),
         ("list", "tools:\n  - Read", "tools:"),
+        (
+            "doubled",
+            "description: 'Reads ''\nit: x'",
+            "description: 'Reads ''",
+        ),
+        ("no-key", ": Reads", ": Reads"),
     ] {
         cases.push((case, front, refused(line)));
     }
@@ -839,6 +845,28 @@ fn measures_each_description_form_the_repository_uses() {
     repo.commit();
     let out = repo.check("HEAD");
     assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+#[test]
+fn measures_the_value_alone_and_lifts_its_limit_for_the_exact_switch() {
+    let repo = sized("limits-exact", "limit 10 description\n");
+    repo.write(
+        AGENT,
+        "---\nname: reader\ndescription:  \"Reads it\" \n---\n",
+    );
+    let cases = [("off", "false"), ("padded", "true ")];
+    for (case, value) in cases {
+        let front = format!("disable-model-invocation: {value}\ndescription: Reads all of it");
+        let path = format!(".claude/skills/{case}/SKILL.md");
+        repo.write(&path, &format!("---\n{front}\n---\n"));
+    }
+    repo.commit();
+    let out = repo.check("HEAD");
+    for (case, _) in cases {
+        let problem = format!("{case}/SKILL.md is 15 bytes, over its limit of 10");
+        assert!(out.stderr.contains(&problem), "{problem}: {}", out.text());
+    }
+    assert!(!out.stderr.contains(AGENT), "{}", out.stderr);
 }
 
 #[test]
