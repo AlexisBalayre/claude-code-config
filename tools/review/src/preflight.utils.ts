@@ -284,6 +284,17 @@ export function diffType(numstatZ: string): DiffType {
   return every(TEST) ? "tests-only" : "mixed";
 }
 
+/** The invocation's `Changed lines:` line, which the metrics step reads back with `changedSize`. */
+export function changedLine(lines: number, files: number): string {
+  return `Changed lines: ${lines} across ${files} reviewable files`;
+}
+
+/** The counts of a `changedLine`, or null when the preflight could not size the change. */
+export function changedSize(line: string): { lines: number; files: number } | null {
+  const match = /^Changed lines: (\d+) across (\d+) reviewable files$/.exec(line);
+  return match ? { lines: Number(match[1]), files: Number(match[2]) } : null;
+}
+
 // The line goes into every reviewer's brief, so a regenerated tree of thousands
 // of files would cost its paths once per reviewer.
 const SKIPPED_NAMED = 20;

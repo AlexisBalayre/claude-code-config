@@ -1,6 +1,6 @@
 mod common;
 
-use common::{git, hook, run, sandbox_refuses, write, Output, Refused, TempDir};
+use common::{git, hook, hooks_scope, run, sandbox_refuses, write, Output, Refused, TempDir};
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -27,7 +27,7 @@ echo \"${GATE_LOCK_HELD:+locked }$(basename \"$PWD\"): cargo $*\" >>\"$STUB_CALL
 ";
 // Stands in for the real pnpm, so a tooling gate installs nothing, and logs the same way.
 const PNPM: &str = "#!/bin/bash
-echo \"${GATE_LOCK_HELD:+locked }pnpm $*\" >>\"$STUB_CALLS\"
+echo \"${GATE_LOCK_HELD:+locked }$(basename \"$PWD\"): pnpm $*\" >>\"$STUB_CALLS\"
 [ \"pnpm $*\" != \"${STUB_FAIL:-}\" ]
 ";
 
@@ -340,59 +340,32 @@ fn assert_crate_input(test: &str, path: &str) {
     );
 
     assert!(
-        hooks_workflow_takes(path),
-        "the Hooks workflow's paths miss {path}"
+        hooks_workflow_takes(&repo),
+        "the Hooks workflow's Scope step misses {path}"
     );
 }
 
-/// Whether the Hooks workflow's paths filter takes `path`: the last entry matching it decides.
-fn hooks_workflow_takes(path: &str) -> bool {
-    let workflow = Path::new(CRATE).join("../../.github/workflows/hooks-rs.yml");
-    let workflow = fs::read_to_string(workflow).expect("read the Hooks workflow");
-    workflow
-        .lines()
-        .map(str::trim)
-        .skip_while(|line| *line != "paths:")
-        .skip(1)
-        .map_while(|line| line.strip_prefix("- "))
-        .fold(false, |taken, entry| {
-            let entry = entry.trim_matches('"');
-            let excluded = entry.strip_prefix('!');
-            let pattern = excluded.unwrap_or(entry);
-            let matches = match pattern.strip_suffix("**") {
-                Some(dir) => path.starts_with(dir),
-                None => path == pattern,
-            };
-            if matches {
-                excluded.is_none()
-            } else {
-                taken
-            }
-        })
+/// Whether the Hooks workflow's Scope step takes what `repo` adds to its trunk.
+fn hooks_workflow_takes(repo: &Repo) -> bool {
+    let (out, untouched) = hooks_scope(&repo.dir(), "refs/remotes/origin/main");
+    assert_eq!(out.code, 0, "{}", out.text());
+    !untouched
 }
 
-#[test]
-fn the_hooks_workflow_leaves_the_guards_pages_out() {
-    assert!(hooks_workflow_takes(
-        "plugins/guards/worker/worker-prompt.md"
-    ));
-    assert!(!hooks_workflow_takes(
-        "plugins/guards/docs/commands/verify.md"
-    ));
-}
-
-// The crate's tests run setup.sh, read the settings, the files tracked under .claude/, the shipped
-// list, the move-to-the-plugins page, the README's Quickstart and the Hooks, PR size, Quality,
-// Template release and Plugin tag workflows as they run, and compile in files of
-// plugins/guards/worker/ and the review package's kept-verdict line and summary comment, and
-// read upstream-sync.sh and skeleton/, so a change to one of these alone can turn them red.
+// The crate's tests run setup.sh, read the settings, the files tracked under .claude/, .gitignore,
+// the marketplace, the shipped list, the move-to-the-plugins page, the README's Quickstart and the
+// Hooks, PR size, Quality, Template release and Plugin tag workflows as they run, and compile in
+// files of plugins/guards/worker/ and the review package's kept-verdict line and summary comment,
+// and read upstream-sync.sh and skeleton/, so a change to one of these alone can turn them red.
 #[test]
 fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
     for path in [
         "setup.sh",
         "README.md",
         "plugins/guards/PIN",
+        ".claude-plugin/marketplace.json",
         ".claude-plugin/shipped.txt",
+        ".gitignore",
         "docs/how-to/move-to-the-plugins.md",
         ".claude/settings.json",
         ".claude/agents/new.md",
@@ -434,11 +407,12 @@ fn leaves_the_filled_docs_to_the_hooks_workflow() {
         "{:?}",
         repo.calls()
     );
+    // One commit each, so that no doc's entry answers for another's.
     for path in docs {
-        assert!(
-            hooks_workflow_takes(path),
-            "the Hooks workflow's paths miss {path}"
-        );
+        repo.commit(&[(path, "echo again\n")]);
+        let (out, untouched) = hooks_scope(&repo.dir(), "HEAD~1");
+        assert_eq!(out.code, 0, "{}", out.text());
+        assert!(!untouched, "the Hooks workflow's Scope step misses {path}");
     }
 }
 
@@ -523,10 +497,12 @@ fn runs_no_crate_gate_when_the_range_leaves_the_crate_alone() {
         (".claude-other/settings.json", "{}\n"),
         ("plugins/guards/docs/commands/verify.md", "text\n"),
         (".github/workflows/other.yml", "on: push\n"),
+        ("sub/.gitignore", "a\n"),
     ]);
     let out = repo.verify(&[]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(repo.calls(), ["typecheck", "test"]);
+    assert!(!hooks_workflow_takes(&repo));
 }
 
 /// A repo whose crate commit is stamped green, then one more commit of `files`, verified again:
@@ -608,9 +584,9 @@ fn names_a_red_crate_gate_and_stamps_nothing() {
 }
 
 const TOOLING_GATES: [&str; 3] = [
-    "locked pnpm install --dir tools/review --frozen-lockfile",
-    "locked pnpm --dir tools/review typecheck",
-    "locked pnpm --dir tools/review test",
+    "locked review: pnpm install --frozen-lockfile",
+    "locked review: pnpm typecheck",
+    "locked review: pnpm test",
 ];
 
 /// A repo whose trunk holds the review package, then one commit of `path`.
@@ -655,6 +631,7 @@ fn runs_the_tooling_gates_when_the_range_touches_one_file_the_tooling_tests_read
         "docs/how-to/use-the-ci-review.md",
         "plugins/review/skills/pr-ci-review/SKILL.md",
         "plugins/review/skills/pr-ci-review/LATER-ROUNDS.md",
+        "plugins/review/agents/review-correctness.md",
         "plugins/review/agents/review-validator.md",
         "plugins/review/agents/review-adjudicator.md",
     ] {
@@ -682,11 +659,11 @@ fn runs_no_tooling_gate_without_the_review_package() {
 #[test]
 fn names_a_red_tooling_gate_and_stamps_nothing() {
     let repo = tooling_repo("tooling-red", "tools/review/a.txt");
-    let out = repo.verify(&[("STUB_FAIL", "pnpm --dir tools/review typecheck")]);
+    let out = repo.verify(&[("STUB_FAIL", "pnpm typecheck")]);
     assert_eq!(out.code, 1);
     assert_eq!(
         last_line(&out),
-        "verify: red: pnpm --dir tools/review typecheck"
+        "verify: red: cd tools/review && pnpm typecheck"
     );
     assert!(
         !repo.calls().contains(&TOOLING_GATES[2].to_owned()),

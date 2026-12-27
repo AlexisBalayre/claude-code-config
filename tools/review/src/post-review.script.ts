@@ -393,7 +393,8 @@ function postEach(repository: string, prNumber: number, commitSha: string, comme
       gh(
         ["api", "--method", "POST", `repos/${repository}/pulls/${prNumber}/comments`, "--input", "-"],
         JSON.stringify({
-          commit_id: commitSha,
+          // A local run has no sha; the anchors are computed against HEAD.
+          commit_id: commitSha || checkoutGit(["rev-parse", "HEAD"]).trim(),
           path: comment.path,
           line: comment.line,
           side: comment.side,

@@ -1,5 +1,5 @@
 mod common;
-use common::{is_a_copy, is_the_template, origin_is_the_template_or_absent, TEMPLATE};
+use common::{git, is_a_copy, is_the_template, may_be_the_template, TempDir, TEMPLATE};
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
@@ -28,6 +28,17 @@ fn hooks_of(path: &str) -> Vec<(String, Option<String>, Value)> {
         }
     }
     found
+}
+
+/// A full copy checked out by commit id has no `origin`, and holds the template's files under
+/// `vendor/claude-code-config/`.
+#[test]
+fn a_vendored_copy_with_no_origin_is_not_the_template() {
+    let tmp = TempDir::new("copy-gate");
+    git(tmp.path(), &["init", "-q"]);
+    assert!(may_be_the_template(tmp.path()));
+    std::fs::create_dir_all(tmp.path().join("vendor/claude-code-config")).expect("vendor it");
+    assert!(!may_be_the_template(tmp.path()));
 }
 
 /// A reader installs what the Quickstart names, so it names what the settings enable.
@@ -98,8 +109,8 @@ fn this_repository_takes_its_hooks_from_the_guards_plugin() {
     if is_a_copy() {
         return;
     }
-    if !origin_is_the_template_or_absent() {
-        eprintln!("SKIPPED the settings check: origin is not {TEMPLATE}, so this is a copy");
+    if !may_be_the_template(root()) {
+        eprintln!("SKIPPED the settings check: this is a copy of {TEMPLATE}, not the template");
         return;
     }
     let json = |path: &str| -> Value { serde_json::from_str(&read(path)).expect("parse the JSON") };
@@ -163,10 +174,10 @@ fn each_guard_matches_the_tools_it_guards() {
 /// command table: a name in a comment or another match arm would pass too.
 #[test]
 fn the_plugin_names_only_commands_the_pinned_release_ships() {
-    if is_a_copy() {
+    // A copy's own tag of the same name would be read in place of the pinned release.
+    if is_a_copy() || !may_be_the_template(root()) {
         return;
     }
-    // A text match of each dispatch arm in main.rs at the tag, not a run of the binary.
     let pin = read("plugins/guards/PIN");
     let tag = pin.trim();
     let shown = Command::new("git")
@@ -175,8 +186,7 @@ fn the_plugin_names_only_commands_the_pinned_release_ships() {
         .output()
         .expect("run git");
     if !shown.status.success() {
-        // The template's CI fetches the pinned tag. A local verify checkout fetches none, and a copy's
-        // CI has none to fetch: both skip.
+        // The template's CI checks out every tag. A local verify checkout fetches none: it skips.
         let missing = format!(
             "the pinned tag {tag} (plugins/guards/PIN) is not in this checkout: fetch tags, or if {tag} is not a release, pick an existing one: {}",
             String::from_utf8_lossy(&shown.stderr)

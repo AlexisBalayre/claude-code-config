@@ -13,7 +13,8 @@ pub const TEMPLATE: &str = "AlexisBalayre/claude-code-config";
 /// - a tree with no `plugins/guards/PIN`, such as one that holds the plugins only under
 ///   `vendor/claude-code-config/`, has no plugin to check;
 /// - a "Use this template" copy holds the plugin but is no longer the template: its owner edits
-///   the settings and it has no release tags, which the `origin` remote tells;
+///   the settings, and a release tag of the same name there is the copy's own, which the
+///   `origin` remote tells, or with none the template's files under `vendor/claude-code-config/`;
 /// - the template itself, and the lead's verify checkout. That checkout is a worktree of a bare
 ///   store made by `git init`, fetched by URL with no `git remote add`, so it has no `origin` at
 ///   all and no tags.
@@ -23,15 +24,15 @@ pub fn is_a_copy() -> bool {
         .is_file()
 }
 
-/// Whether `origin` names the template, in its https or ssh form, or does not exist.
-pub fn origin_is_the_template_or_absent() -> bool {
-    let out = Command::new("git")
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+/// Whether the tree at `root` can be the template: its `origin` names the template, in its https or
+/// ssh form, or it has no `origin` and no `vendor/claude-code-config/`.
+pub fn may_be_the_template(root: &Path) -> bool {
+    let out = git_command(root)
         .args(["remote", "get-url", "origin"])
         .output()
         .expect("run git");
     if !out.status.success() {
-        return true;
+        return !root.join("vendor/claude-code-config").is_dir();
     }
     let url = String::from_utf8_lossy(&out.stdout);
     let url = url.trim().trim_end_matches('/');
@@ -41,14 +42,13 @@ pub fn origin_is_the_template_or_absent() -> bool {
 }
 
 /// Whether this tree is the template itself. A partial copy may take no `.claude-plugin/`, and
-/// `template-sync` puts `skeleton/` under `vendor/`: a full copy verified by commit id has no
-/// `origin` to tell it apart.
+/// `template-sync` puts `skeleton/` under `vendor/`.
 pub fn is_the_template() -> bool {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     !is_a_copy()
         && root.join(".claude-plugin").is_dir()
         && root.join("skeleton").is_dir()
-        && origin_is_the_template_or_absent()
+        && may_be_the_template(&root)
 }
 
 /// A child forked while a file is open for writing holds that descriptor until it execs, and
@@ -991,6 +991,54 @@ pub fn planted_submodule(tree: &Path) -> PathBuf {
     assert!(marker.exists(), "the planted fsmonitor did not run");
     std::fs::remove_file(&marker).expect("reset the marker");
     marker
+}
+
+/// The lines of the workflow step `name`, up to the next step.
+pub fn step(workflow: &str, name: &str) -> Vec<String> {
+    let header = format!("- name: {name}");
+    let lines: Vec<_> = workflow
+        .lines()
+        .skip_while(|line| line.trim() != header)
+        .skip(1)
+        .take_while(|line| !line.starts_with("      - "))
+        .map(str::to_owned)
+        .collect();
+    assert!(!lines.is_empty(), "no step named {name}");
+    lines
+}
+
+/// The script of the workflow step `name`.
+pub fn step_script(workflow: &str, name: &str) -> String {
+    let script: Vec<_> = step(workflow, name)
+        .into_iter()
+        .skip_while(|line| line.trim() != "run: |")
+        .skip(1)
+        .collect();
+    assert!(!script.is_empty(), "no script in the step {name}");
+    script.join("\n")
+}
+
+pub fn hooks_workflow() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/hooks-rs.yml");
+    std::fs::read_to_string(path).expect("read the Hooks workflow")
+}
+
+/// Run the Hooks workflow's Scope step on `base`..HEAD of `repo`, from the job's directory and
+/// with the runner's default shell flags, and say whether it found the PR untouched.
+pub fn hooks_scope(repo: &Path, base: &str) -> (Output, bool) {
+    let tmp = TempDir::new("hooks-scope");
+    let output = tmp.path().join("output");
+    let out = run(
+        isolated("bash")
+            .args(["-e", "-c", &step_script(&hooks_workflow(), "Scope")])
+            .current_dir(repo.join("tools/hooks-rs"))
+            .env("BASE", base)
+            .env("HEAD_SHA", "HEAD")
+            .env("GITHUB_OUTPUT", &output),
+        "",
+    );
+    let untouched = std::fs::read_to_string(output).is_ok_and(|text| text == "untouched=true\n");
+    (out, untouched)
 }
 
 /// Commit `file` with `text` in the checkout `dir`.

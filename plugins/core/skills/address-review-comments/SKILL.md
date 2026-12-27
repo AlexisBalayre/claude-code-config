@@ -14,7 +14,7 @@ Take the open review comments on a PR from "what is the reviewer really asking" 
 
 ### 1. Gather
 
-Resolve the PR (the argument, or the current branch's PR via `gh pr view`). Pull its open review threads through `gh` / the GraphQL API: each comment with its file, line, author, body, and thread state. Resolved threads are context, not work. Always read the **actual current code**, not your recollection of it; the user may have changed it.
+Resolve the PR (the argument, or the current branch's PR via `gh pr view`). Pull its open review threads through `gh` / the GraphQL API: each comment with its file, line, author, body, and thread state. Resolved threads are context, not work. Always read the **actual current code**, not your recollection of it: the user may change it at any point, so work from, and commit, the current state.
 
 Done when every open thread is listed with its file, line, author and the current code it points at.
 
@@ -60,7 +60,4 @@ In every session, a bot thread gets no reply: the one post is REVIEW.md §2's co
 
 ## Invariants
 
-- The user may change the code at any point; work from, and commit, the actual current state, not your recollection.
-- Only change what each comment asks for.
-- The human is the final authority on every thread; validators and grilling sessions inform, they do not decide.
 - A conceded challenge and a leave-as-is pushback are both signals the review retro will later read. Handle them per step 6, honestly; do not scrub the disagreement record (the open thread, the user's 👎).
