@@ -191,7 +191,7 @@ fn points_back(tree: &Path) -> bool {
     admin_of(tree).is_some()
 }
 
-/// That admin dir.
+/// The admin dir of the worktree at `tree`, where that dir names `tree` back.
 fn admin_of(tree: &Path) -> Option<PathBuf> {
     let dotgit = tree.join(".git");
     let text = read(dotgit.clone())?;
@@ -248,11 +248,10 @@ pub fn trust_path() {
 /// it. A step can leave one below a checkout, and its config names programs git runs.
 pub fn refuse_planted() {
     let cwd = std::env::current_dir().unwrap_or_default();
-    // The shell's `PWD` keeps the links the path went through. One that leaves its checkout
-    // hides it from the folder's own ancestors.
+    // The shell's `PWD` keeps the links the path went through. One that leaves the checkout that
+    // holds it hides that checkout from the folder's own ancestors.
     let pwd = std::env::var_os("PWD").map(PathBuf::from);
     let pwd = pwd.filter(|pwd| pwd.is_absolute() && same_place(pwd, &cwd));
-    let left = pwd.as_deref().and_then(checkout_above);
     // `.worktrees` may itself be a link, as `anchor_here` allows: what it leads to counts only
     // where it shares the repository.
     let holds = |left: &Path| {
@@ -260,7 +259,15 @@ pub fn refuse_planted() {
             || cwd.starts_with(real(left.join(".worktrees")))
                 && checkout_above(&cwd).is_some_and(|own| common_dir(own) == common_dir(left))
     };
-    if let Some(left) = left.filter(|left| !holds(left)) {
+    // Each link on the way, held by what its folder resolves to: an earlier link may have left
+    // the textual ancestors behind.
+    let left = pwd
+        .iter()
+        .flat_map(|pwd| pwd.ancestors())
+        .filter(|path| path.is_symlink())
+        .filter_map(|link| checkout_above(&real(link.parent()?)).map(Path::to_path_buf))
+        .find(|left| !holds(left));
+    if let Some(left) = left {
         eprintln!(
             "verify: red: this folder is reached through a link that leaves the checkout {}: run verify from the checkout.",
             left.display()
@@ -477,7 +484,8 @@ fn entries(folder: &Path) -> Result<Vec<(OsString, Metadata)>, String> {
 
 /// The secrets of a live checkout, which are the files of such a name that git does not track,
 /// and the other worktrees under a main checkout. A tree `verify` checked out itself holds none.
-fn live_secrets(checkout: &Path, deps: &str) -> Result<Vec<PathBuf>, String> {
+/// A tree in `whole` is hidden already, and nothing in it gets a rule of its own.
+fn live_secrets(checkout: &Path, deps: &str, whole: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     // Not git's list of the rest: it leaves out nested repositories and unreadable folders.
     let listed = git(checkout, &["ls-files", "-z", "--cached"])
         .ok_or("git cannot list this tree's tracked files")?;
@@ -501,6 +509,7 @@ fn live_secrets(checkout: &Path, deps: &str) -> Result<Vec<PathBuf>, String> {
                 .iter()
                 .any(|skipped| name == *skipped)
                 && !deps.split_whitespace().any(|dir| path == Path::new(dir))
+                && !whole.contains(&checkout.join(&path))
             {
                 folders.push((path, secret));
             }
@@ -674,11 +683,15 @@ fn rules(
         .collect();
     // `live_secrets` hides `.worktrees` whole.
     let kept = checkout.join(".worktrees");
-    hidden.extend(inside.into_iter().filter(|tree| !tree.starts_with(&kept)));
+    let whole: Vec<PathBuf> = inside
+        .into_iter()
+        .filter(|tree| !tree.starts_with(&kept))
+        .collect();
+    hidden.extend(whole.iter().cloned());
     if live {
         // A link here would reopen what it leads to, and an absent folder would stay writable.
         locked.push(own_dir(&checkout.join(".claude"), &checkout)?);
-        hidden.extend(live_secrets(&checkout, deps)?);
+        hidden.extend(live_secrets(&checkout, deps, &whole)?);
     }
     Ok(Rules {
         closed,
@@ -1051,11 +1064,59 @@ fn pins(rules: &Rules, inodes: bool) -> Vec<Pin> {
                 path: path.clone(),
                 leads: path.canonicalize().ok(),
                 inode: inodes.then_some(inode),
-                admin: admin_of(path)
-                    .filter(|admin| rules.locked.iter().any(|kept| admin.starts_with(kept))),
+                admin: kept_admin(path, rules),
             })
         })
         .collect()
+}
+
+/// The admin dir of the worktree at `path`, where no step can remove it.
+fn kept_admin(path: &Path, rules: &Rules) -> Option<PathBuf> {
+    admin_of(path).filter(|admin| rules.locked.iter().any(|kept| admin.starts_with(kept)))
+}
+
+/// A worktree gone with its admin dir was removed, not moved: no step can remove that dir.
+fn removed(path: &Path, admin: &Path) -> bool {
+    !path.exists() && !admin.exists()
+}
+
+/// The worktrees `rules` mounts over, each with its admin dir.
+fn mounted_trees(rules: &Rules) -> Vec<(PathBuf, PathBuf)> {
+    let paths = rules.closed.iter().chain(&rules.hidden);
+    paths
+        .filter_map(|path| Some((path.clone(), kept_admin(path, rules)?)))
+        .collect()
+}
+
+static TREES: OnceLock<Vec<(PathBuf, PathBuf)>> = OnceLock::new();
+
+/// `words` without the `bwrap` mounts on a tree of `trees` that git has removed since they were
+/// built: such a mount would make the folder again, or fail.
+fn unmounted(mut words: Vec<String>, trees: &[(PathBuf, PathBuf)]) -> Vec<String> {
+    let gone: Vec<&Path> = trees
+        .iter()
+        .filter(|(tree, admin)| removed(tree, admin))
+        .map(|(tree, _)| tree.as_path())
+        .collect();
+    let mut at = 0;
+    while at < words.len() {
+        // A mount's destination is its last word.
+        let len = match words[at].as_str() {
+            "--tmpfs" => 2,
+            "--bind" | "--ro-bind" => 3,
+            _ => 1,
+        };
+        let on_gone = len > 1
+            && words
+                .get(at + len - 1)
+                .is_some_and(|to| gone.iter().any(|tree| Path::new(to).starts_with(tree)));
+        if on_gone {
+            words.drain(at..at + len);
+        } else {
+            at += 1;
+        }
+    }
+    words
 }
 
 /// The pins of this system: only `bwrap` mounts over an inode, which a saved file changes.
@@ -1066,11 +1127,12 @@ fn run_pins(rules: &Rules) -> Vec<Pin> {
 /// The first of `pins` that is no longer the file it was, or no longer leads where it did: a mask
 /// by its path would miss it.
 fn moved(pins: &[Pin]) -> Option<&Path> {
-    // A worktree gone with its admin dir was removed, not moved: no step can remove that dir.
-    let removed =
-        |pin: &Pin| !pin.path.exists() && pin.admin.as_ref().is_some_and(|admin| !admin.exists());
+    let gone = |pin: &&Pin| {
+        let admin = pin.admin.as_ref();
+        admin.is_some_and(|admin| removed(&pin.path, admin))
+    };
     pins.iter()
-        .filter(|pin| !removed(pin))
+        .filter(|pin| !gone(pin))
         .find(|pin| {
             let same = pin.path.symlink_metadata().is_ok_and(|meta| {
                 pin.inode.is_none_or(|inode| meta.ino() == inode)
@@ -1134,6 +1196,7 @@ pub fn enter(
         // macOS denies the move of a hidden file, so there an editor's save, which changes the
         // inode, turns no run red. Neither system stops a link on the way from being repointed.
         let _ = PINS.set(run_pins(&rules));
+        let _ = TREES.set(mounted_trees(&rules));
         Ok(words)
     };
     match build() {
@@ -1169,9 +1232,10 @@ pub fn check_moved() {
 /// The words that run `program` in this run's sandbox: `program` alone outside one.
 pub fn wrap(program: &str) -> Vec<String> {
     check_moved();
-    let mut words = ACTIVE
+    let words = ACTIVE
         .get()
         .map_or_else(Vec::new, |active| active.prefix.clone());
+    let mut words = unmounted(words, TREES.get().map_or(&[], Vec::as_slice));
     words.push(program.into());
     words
 }

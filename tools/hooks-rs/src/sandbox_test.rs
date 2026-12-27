@@ -80,7 +80,7 @@ fn secrets_are_hidden_and_library_files_are_not() {
     symlink("conf/dev", dir.0.join(".env")).expect("link inside");
     symlink("/dev/null", dir.0.join(".env.none")).expect("link outside");
 
-    let hidden = live_secrets(&dir.0, "deps").expect("list the secrets");
+    let hidden = live_secrets(&dir.0, "deps", &[]).expect("list the secrets");
     for name in hidden_names.iter().chain(&[".env", ".env.none"]) {
         assert!(hidden.contains(&dir.0.join(name)), "{name}: {hidden:?}");
     }
@@ -117,7 +117,7 @@ fn a_secret_git_does_not_list_is_hidden() {
     let commit = "160000,1111111111111111111111111111111111111111,link";
     git_in(&dir.0, &["update-index", "--add", "--cacheinfo", commit]);
 
-    let hidden = live_secrets(&dir.0, "").expect("list the secrets");
+    let hidden = live_secrets(&dir.0, "", &[]).expect("list the secrets");
     for name in [
         "nested/.env",
         "link/.env",
@@ -136,7 +136,7 @@ fn a_secret_git_does_not_list_is_hidden() {
             fs::set_permissions(dir.0.join("shut"), mode).expect("chmod");
         };
         set(mode);
-        let listed = live_secrets(&dir.0, "");
+        let listed = live_secrets(&dir.0, "", &[]);
         set(0o755);
         assert!(listed.is_err(), "{mode:o}: {listed:?}");
     }
@@ -283,6 +283,50 @@ fn a_removed_worktree_has_not_moved_and_a_renamed_one_has() {
     fs::remove_dir_all(&fake).expect("remove");
     fs::rename(&tree, main.join("elsewhere")).expect("move");
     assert_eq!(moved(&pins), Some(tree.as_path()));
+}
+
+/// A tree hidden whole gets no pin inside, and `bwrap` makes no mount on a tree git has removed.
+#[test]
+fn a_worktree_removed_between_two_commands_leaves_no_mount_and_no_pin() {
+    let dir = Dir::new("unmounted");
+    git_in(&dir.0, &["init", "-q", "main"]);
+    let main = super::real(dir.0.join("main"));
+    git_in(&main, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    for tree in ["gone", "../outside"] {
+        git_in(&main, &["worktree", "add", "-q", tree]);
+    }
+    let (gone, outside) = (main.join("gone"), dir.0.join("outside"));
+    // Tracked on the worktree's branch, not in the index of the checkout.
+    fs::write(gone.join(".env.example"), "x\n").expect("write");
+    git_in(&gone, &["add", "-f", ".env.example"]);
+    git_in(&gone, &["commit", "-q", "-m", "example"]);
+
+    let rules = rules_of(&main, &main).expect("rules");
+    let (pins, trees) = (run_pins(&rules), mounted_trees(&rules));
+    let words = bwrap_args(&rules);
+    let mounts = |words: &[String], tree: &Path| {
+        let below = |word: &&String| Path::new(word).starts_with(tree);
+        words.iter().filter(below).count()
+    };
+    assert!(mounts(&words, &gone) > 0 && mounts(&words, &outside) > 0);
+    assert_eq!(unmounted(words.clone(), &trees), words);
+
+    // Missing for another reason: git still records it, and the run stops.
+    fs::rename(&gone, main.join("elsewhere")).expect("move");
+    assert_eq!(unmounted(words.clone(), &trees), words);
+    assert!(moved(&pins).is_some());
+    fs::rename(main.join("elsewhere"), &gone).expect("move back");
+
+    for tree in ["gone", "../outside"] {
+        git_in(&main, &["worktree", "remove", tree]);
+    }
+    assert_eq!(moved(&pins), None);
+    // As `bwrap_args` builds them now that both are gone.
+    assert_eq!(unmounted(words.clone(), &trees), bwrap_args(&rules));
+
+    // Something at its path again is mounted over, and looked at.
+    fs::create_dir(&gone).expect("make it again");
+    assert!(mounts(&unmounted(words.clone(), &trees), &gone) > 0);
 }
 
 /// Nothing was there to move away from, so a step that writes the target stops no run.
@@ -480,7 +524,7 @@ fn the_walk_skips_packages_everywhere_and_git_folders_at_the_top_only() {
     for name in skipped.iter().chain(&walked) {
         dir.write(name);
     }
-    let hidden = live_secrets(&dir.0, "").expect("list the secrets");
+    let hidden = live_secrets(&dir.0, "", &[]).expect("list the secrets");
     for name in skipped {
         assert!(!hidden.contains(&dir.0.join(name)), "{name}: {hidden:?}");
     }

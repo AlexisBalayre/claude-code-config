@@ -1204,6 +1204,32 @@ fn runs_no_program_of_a_repository_planted_below_the_checkout() {
     assert!(!marker.exists(), "{}", out.text());
     assert!(out.stderr.contains("leaves the checkout"), "{}", out.text());
 
+    // Entered through a link to a subfolder, the checkout is in no textual ancestor of `PWD`.
+    fs::create_dir_all(fixture.path("r/pkg/app")).expect("make the subfolder");
+    symlink(fixture.path("r/pkg/app"), fixture.path("app")).expect("link");
+    symlink(
+        fixture.path("outside/planted"),
+        fixture.path("r/pkg/app/sub"),
+    )
+    .expect("link");
+    // And a link to a worktree kept elsewhere leaves it: only `.worktrees` may.
+    symlink(fixture.path("wt"), fixture.path("r/wt-link")).expect("link");
+    for tree in ["app/sub", "r/wt-link"] {
+        let mut command = hook("verify");
+        command
+            .current_dir(fixture.path(tree))
+            .env("PWD", fixture.path(tree))
+            .env("HOME", fixture.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        let out = run(&mut command, "");
+        assert!(!marker.exists(), "{tree}: {}", out.text());
+        assert!(
+            out.stderr.contains("leaves the checkout"),
+            "{tree}: {}",
+            out.text()
+        );
+    }
+
     // A link named `.worktrees` leads out too, to what is no worktree of this repository.
     symlink(fixture.path("outside"), fixture.path("r/.worktrees")).expect("link");
     let mut command = hook("verify");
