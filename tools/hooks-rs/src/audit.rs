@@ -18,7 +18,8 @@ const LEAKS: [(&str, &str); 4] = [
 
 /// Whether `text` holds an address, less three exact shapes that are not one: the
 /// `noreply@anthropic.com` address ending a `Co-Authored-By:` trailer, a `git@<host>:` remote
-/// and `<name>@<version>`, whose domain is digits and dots. No domain is exempt.
+/// and `<name>@<version>`, whose domain is digits and dots after an optional `v`. No domain is
+/// exempt.
 fn email_hit(regex: &Regex, text: &str) -> bool {
     let body = text
         .trim_end()
@@ -32,10 +33,23 @@ fn email_hit(regex: &Regex, text: &str) -> bool {
     regex.find_iter(body).any(|found| {
         let address = found.as_str();
         let domain = address.split_once('@').map_or("", |(_, domain)| domain);
-        let version = domain.chars().all(|c| c.is_ascii_digit() || c == '.');
+        let version = domain
+            .strip_prefix('v')
+            .unwrap_or(domain)
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.');
         let remote = address.starts_with("git@") && body[found.end()..].starts_with(':');
         !version && !remote
     })
+}
+
+/// The first kind of leak `text` holds, a dash aside: `token`, `path` or `email`.
+pub fn leak_kind(text: &str) -> Option<&'static str> {
+    let mut audit = Audit::labelled(&[], false);
+    audit.text("", text);
+    ["token", "path", "email"]
+        .into_iter()
+        .find(|kind| audit.hits.iter().any(|hit| hit.starts_with(kind)))
 }
 
 /// The text to read, and what to read it for.

@@ -137,7 +137,7 @@ fn pattern(text: &str) -> Regex {
     Regex::new(text).unwrap_or_else(|_| deny("rule: hook pattern. a pattern did not build"))
 }
 
-fn basename(word: &str) -> &str {
+pub(crate) fn basename(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
@@ -170,7 +170,7 @@ pub(crate) fn fresh(file: &Path) -> bool {
 /// The words of a command the shell runs exactly as written: blank-separated, each made of
 /// plain characters and of quoted text that expands nothing. None for anything else, such as a
 /// separator, a redirect, a glob, a comment or an expansion.
-fn literal_words(command: &str) -> Option<Vec<String>> {
+pub(crate) fn literal_words(command: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut chars = command.chars();
@@ -715,6 +715,10 @@ fn is_sandboxed(input: &Value) -> bool {
 pub fn run_secrets() {
     let Some(payload) = payload() else { return };
     SUBAGENT.store(!payload["agent_id"].is_null(), Ordering::Relaxed);
+    if let Some(reason) = crate::comment_leak::refusal(&payload) {
+        secrets_deny(&reason, false);
+        return;
+    }
     // An MCP call has no shell, so only the user's own words and merges are looked for.
     if let Some(segment) = mcp_users_own(
         payload["tool_name"].as_str().unwrap_or_default(),

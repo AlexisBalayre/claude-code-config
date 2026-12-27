@@ -1,0 +1,155 @@
+mod common;
+
+use common::{hook, run, write, TempDir};
+use serde_json::{json, Value};
+
+// Put together at build time, so that no leak stands in this file.
+const HOME_PATH: &str = concat!("/Use", "rs/someone/x");
+const EMAIL: &str = concat!("someone", "@", "example.test");
+
+/// The reason `worker-secrets` gives for refusing the call, or None when it says nothing.
+fn refused(work: &TempDir, tool: &str, input: Value) -> Option<String> {
+    let payload = json!({"cwd": "/", "tool_name": tool, "tool_input": input});
+    let mut call = hook("worker-secrets");
+    call.env("AGENT_WORK", work.path());
+    let out = run(&mut call, &payload.to_string());
+    assert_eq!(out.code, 0, "{}", out.text());
+    if out.stdout.is_empty() {
+        return None;
+    }
+    let output: Value = serde_json::from_str(&out.stdout).expect("the decision is JSON");
+    let output = &output["hookSpecificOutput"];
+    assert_eq!(output["permissionDecision"], "deny", "{}", out.stdout);
+    output["permissionDecisionReason"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn bash(work: &TempDir, command: &str) -> Option<String> {
+    refused(work, "Bash", json!({"command": command}))
+}
+
+#[test]
+fn a_comment_holding_a_leak_is_refused_by_its_kind_and_never_repeated() {
+    let work = TempDir::new("leak-kinds");
+    let token = format!("ghp_{}", "a1".repeat(18));
+    for (kind, leak) in [("path", HOME_PATH), ("email", EMAIL), ("token", &token)] {
+        for command in [
+            format!("gh issue comment 5 -R o/r --body 'see {leak}'"),
+            format!("gh issue comment 5 -R o/r --body='see {leak}'"),
+            format!("gh pr comment 5 -b \"see {leak}\""),
+            format!("gh -R o/r pr comment 5 --body 'first\nthen {leak}'"),
+            format!("gh pr review 5 --comment --body '{leak}'"),
+            format!("gh issue close 5 --comment '{leak}'"),
+            format!("gh pr close 5 -c '{leak}'"),
+            format!("/opt/homebrew/bin/gh issue comment 5 --body '{leak}'"),
+            format!("gh api repos/o/r/issues/5/comments -f body='{leak}'"),
+            format!("gh api repos/o/r/pulls/5/comments/9/replies --raw-field 'body={leak}'"),
+            format!("gh api graphql -f query='mutation($b:String!){{addPullRequestReviewThreadReply(input:{{body:$b}}){{clientMutationId}}}}' -f b='{leak}'"),
+        ] {
+            let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
+            assert!(reason.contains(&format!("holding a {kind}")), "{reason}");
+            assert!(!reason.contains(leak), "{reason}");
+        }
+    }
+}
+
+#[test]
+fn a_clean_comment_and_every_other_call_pass() {
+    let work = TempDir::new("leak-clean");
+    for command in [
+        "gh issue comment 5 -R o/r --body 'bump `actions/checkout@v4.1.0` in ~/src, ask @someone'".to_owned(),
+        "gh pr comment 5 --body \"see repos/o/r/pulls/5 and git@github.com:o/r\"".to_owned(),
+        "gh api graphql -f query='{repository(owner:\"o\",name:\"r\"){pullRequest(number:5){reviewThreads(first:9){totalCount}}}}' | head".to_owned(),
+        // A PR body goes in a file, wherever it is.
+        format!("gh pr create --title t --body-file {HOME_PATH}"),
+        format!("gh pr edit 5 --body-file {HOME_PATH}"),
+        "gh pr view 5 --json comments,reviews | head".to_owned(),
+        format!("grep -r 'gh issue comment' {HOME_PATH}"),
+    ] {
+        assert_eq!(bash(&work, &command), None, "{command}");
+    }
+}
+
+#[test]
+fn a_comment_the_check_cannot_read_is_refused() {
+    let work = TempDir::new("leak-unread");
+    for command in [
+        "gh issue comment 5 --body \"$(cat notes)\"",
+        "gh issue comment 5 --body \"`cat notes`\"",
+        "gh issue comment 5 --body $NOTES",
+        "gh pr comment 5 --body ok | head",
+        "cd x && gh pr comment 5 --body ok",
+        "gh pr comment 5 --body ok > out",
+    ] {
+        let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
+        assert!(reason.contains("cannot read"), "{reason}");
+    }
+}
+
+#[test]
+fn a_comment_file_is_scanned_under_handoffs_and_refused_elsewhere() {
+    let work = TempDir::new("leak-files");
+    let at = |name: &str| work.path().join(name).display().to_string();
+    write(&work.path().join("handoffs/clean.md"), "all good\n");
+    write(
+        &work.path().join("handoffs/leak.md"),
+        &format!("see {HOME_PATH}\n"),
+    );
+    write(&work.path().join("outside.md"), "all good\n");
+    std::os::unix::fs::symlink(at("outside.md"), work.path().join("handoffs/link.md"))
+        .expect("a link");
+    let clean = at("handoffs/clean.md");
+    for command in [
+        format!("gh issue comment 5 --body-file {clean}"),
+        format!("gh pr comment 5 -F {clean}"),
+        format!("gh api repos/o/r/issues/5/comments -F body=@{clean}"),
+    ] {
+        assert_eq!(bash(&work, &command), None, "{command}");
+    }
+    let leak = at("handoffs/leak.md");
+    for command in [
+        format!("gh issue comment 5 --body-file={leak}"),
+        format!("gh pr comment 5 -F{leak}"),
+        format!("gh api repos/o/r/issues/5/comments --field body=@{leak}"),
+        format!("gh api repos/o/r/issues/5/comments --input {leak}"),
+    ] {
+        let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
+        assert!(reason.contains("holding a path"), "{reason}");
+    }
+    for file in [
+        at("outside.md"),
+        at("handoffs/link.md"),
+        at("handoffs/../outside.md"),
+        at("handoffs/missing.md"),
+        at("handoffs"),
+        "notes.md".to_owned(),
+        "-".to_owned(),
+    ] {
+        let command = format!("gh issue comment 5 --body-file {file}");
+        let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
+        assert!(reason.contains("handoffs/"), "{reason}");
+    }
+}
+
+#[test]
+fn an_mcp_body_or_comment_is_scanned_and_another_string_is_not() {
+    let work = TempDir::new("leak-mcp");
+    for input in [
+        json!({"body": HOME_PATH}),
+        json!({"comment": {"text": EMAIL}}),
+    ] {
+        assert!(
+            refused(&work, "mcp__t__save", input.clone()).is_some(),
+            "{input}"
+        );
+    }
+    assert_eq!(
+        refused(&work, "mcp__t__search", json!({"query": EMAIL})),
+        None
+    );
+    assert_eq!(
+        refused(&work, "mcp__t__save", json!({"body": "all good"})),
+        None
+    );
+}

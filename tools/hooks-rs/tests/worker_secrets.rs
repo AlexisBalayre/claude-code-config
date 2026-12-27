@@ -140,7 +140,7 @@ fn a_github_issue_write_asks_when_the_ticket_is_in_another_tracker() {
     let writes = [
         "gh issue comment 3 --body done",
         "gh -R o/r issue edit 3 --title t",
-        "ls && gh issue comment 3 -F body.md",
+        "ls && gh issue edit 3 -F body.md",
         "gh issue close 3",
         "gh issue reopen 3",
         "gh issue delete 3 --yes",

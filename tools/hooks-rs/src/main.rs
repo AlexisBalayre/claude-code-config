@@ -6,6 +6,7 @@ mod board;
 mod check_agent_config;
 mod check_dashes;
 mod check_plugins;
+mod comment_leak;
 mod comment_pruner;
 mod common;
 mod convention_spot_check;
