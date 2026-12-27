@@ -49,7 +49,11 @@ concurrency:
         (vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
           contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
-          github.event.comment.author_association || github.event.pull_request.author_association))
+          github.event.comment.author_association || github.event.pull_request.author_association)) ||
+        (github.event_name == 'pull_request' && github.event.action != 'synchronize' &&
+          github.actor == vars.REVIEW_APP_BOT &&
+          (github.triggering_actor == github.actor || github.triggering_actor == github.repository_owner) &&
+          github.event.pull_request.head.repo.full_name == github.repository)
       ) && (
         (github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
         (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@claude review'))
@@ -82,13 +86,20 @@ jobs:
     # anyone with write access: the payload's association gets the run this far,
     # and the first step asks the API before it admits them. Not a fork's push,
     # which gets no secret.
+    # REVIEW_APP_BOT, the `<slug>[bot]` login of the App the agents post as,
+    # also gets a same-repository PR it opens or marks ready reviewed, a re-run
+    # by itself or the owner included. Its comments and pushes start nothing.
     if: |
       (
         (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner) ||
         (vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
           contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
-          github.event.comment.author_association || github.event.pull_request.author_association))
+          github.event.comment.author_association || github.event.pull_request.author_association)) ||
+        (github.event_name == 'pull_request' && github.event.action != 'synchronize' &&
+          github.actor == vars.REVIEW_APP_BOT &&
+          (github.triggering_actor == github.actor || github.triggering_actor == github.repository_owner) &&
+          github.event.pull_request.head.repo.full_name == github.repository)
       ) && (
         (github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
         (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@claude review'))
@@ -143,12 +154,19 @@ jobs:
           ACTOR: ${{ github.actor }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
           OWNER: ${{ github.repository_owner }}
+          APP_BOT: ${{ vars.REVIEW_APP_BOT }}
         run: |
           # Only a run REVIEW_ALLOW_WRITE_ACTORS let in gets past the job's `if`
           # with someone else than the owner. An association is not write access,
           # so both actors need it. Only a 404 says they have none: any other
           # API error fails the run.
           if [ "$ACTOR" = "$OWNER" ] && [ "$TRIGGERING_ACTOR" = "$OWNER" ]; then
+            exit 0
+          fi
+          # The App bot is no collaborator, so the API has no permission to give.
+          if [ -n "$APP_BOT" ] && [ "$ACTOR" = "$APP_BOT" ] &&
+            { [ "$TRIGGERING_ACTOR" = "$APP_BOT" ] || [ "$TRIGGERING_ACTOR" = "$OWNER" ]; }; then
+            echo "admitted=$TRIGGERING_ACTOR" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           for login in "$ACTOR" "$TRIGGERING_ACTOR"; do
@@ -302,14 +320,16 @@ jobs:
       # The ticket crosses to the model job as a file, never a job output or an
       # env value, which the log of a public repository would print. A broken
       # script costs the ticket, not the review.
-      # Only for a PR the repository's own people opened: an outside author names
-      # the ticket through their PR, and the review quotes it in public.
+      # Only for a PR the repository's own people or its App bot opened: an
+      # outside author names the ticket through their PR, and the review quotes
+      # it in public.
       - name: Read the ticket
         id: ticket
         if: >-
           steps.pr-head.outputs.skip != 'true' && steps.preflight.outputs.skip != 'true' &&
-          contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
-          github.event.pull_request.author_association || github.event.issue.author_association)
+          (contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+          github.event.pull_request.author_association || github.event.issue.author_association) ||
+          (github.event.pull_request.user.login || github.event.issue.user.login) == vars.REVIEW_APP_BOT)
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -370,7 +390,7 @@ jobs:
     if: |
       needs.review-gate.outputs.skip != 'true' && (
         (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner) ||
-        (vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' &&
+        ((vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' || github.actor == vars.REVIEW_APP_BOT) &&
           (needs.review-gate.outputs.admitted == github.triggering_actor || github.triggering_actor == github.repository_owner))
       )
     # Pinned: on the ubuntu-26.04 image the Bash sandbox cannot create its nested
@@ -741,6 +761,8 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
+          # The action refuses a run a bot started unless it is named here.
+          allowed_bots: ${{ github.actor == vars.REVIEW_APP_BOT && vars.REVIEW_APP_BOT || '' }}
           # The probed launcher, which runs the pinned binary with git-guard on
           # PATH; without it the action installs its own.
           path_to_claude_code_executable: ${{ env.REVIEW_TOOLING }}/bin/claude-guarded.sh
@@ -844,7 +866,7 @@ jobs:
       needs.review-gate.result != 'skipped' &&
       needs.review-gate.outputs.skip != 'true' && (
         (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner) ||
-        (vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' &&
+        ((vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' || github.actor == vars.REVIEW_APP_BOT) &&
           (needs.review-gate.outputs.admitted == github.triggering_actor || github.triggering_actor == github.repository_owner))
       )
     runs-on: ubuntu-24.04
@@ -1026,7 +1048,7 @@ jobs:
       always() &&
       needs.post-review.result != 'skipped' && (
         (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner) ||
-        vars.REVIEW_ALLOW_WRITE_ACTORS == 'true'
+        vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' || github.actor == vars.REVIEW_APP_BOT
       )
     runs-on: ubuntu-latest
     timeout-minutes: 5

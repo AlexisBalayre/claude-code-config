@@ -64,6 +64,16 @@ The workflow then takes a run whose author GitHub names an owner, a member or a 
 - Re-running one job of a run another writer started is skipped: re-run all jobs.
 - The review cut and overrule comments count only from the repository's owner. GitHub may name no user as the owner in an organisation repository, and then they do nothing there.
 
+### A GitHub App the agents post as
+
+When agents open PRs as a GitHub App, name its bot in a repository variable:
+
+```bash
+gh variable set REVIEW_APP_BOT --body '<app slug>[bot]'
+```
+
+A PR from a branch of your repository that this bot opens or marks ready is then reviewed, billed to the token above, and no other bot's is. The bot's comments, `@claude review` included, and its pushes start nothing, and only the bot itself or the owner can re-run its review. Whoever holds a token of the App can therefore start a paid review by opening a PR from a pushed branch.
+
 ## Read the summary comment
 
 The comment opens with a confidence score out of 5, an impact tag, a merge verdict and the counts of important, minor and refuted findings. The score is the model's, held to 3 while an important finding blocks. A round that judged no score shows the last one as `carried from round N on <commit>`. After a round with no verdict, or a partial pass on a head no full round judged, the verdict reads `not reviewed at this head`. A head the review skips (held, or past the round limit) leaves the comment as it was, so check the commit the score names.

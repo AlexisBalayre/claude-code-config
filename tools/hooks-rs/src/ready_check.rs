@@ -307,6 +307,11 @@ fn human_approval(comments: &Value, head: &str) -> Result<String, Vec<String>> {
             refused.push(format!(
                 "{login} is no owner, member or collaborator ({association})"
             ));
+        } else if !comment["editor"].is_null() {
+            // Who can edit the comment can move an old approval onto a new head.
+            refused.push(format!(
+                "the /approve by {login} was edited; post a new comment"
+            ));
         } else if sha != head {
             refused.push(format!("{login} approved {sha}, not the head {head}"));
         } else {
