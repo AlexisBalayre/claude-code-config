@@ -14,7 +14,7 @@ pub const TEMPLATE: &str = "AlexisBalayre/claude-code-config";
 ///   `vendor/claude-code-config/`, has no plugin to check;
 /// - a "Use this template" copy holds the plugin but is no longer the template: its owner edits
 ///   the settings, and a release tag of the same name there is the copy's own, which the
-///   `origin` remote tells;
+///   `origin` remote tells, or with none the template's files under `vendor/claude-code-config/`;
 /// - the template itself, and the lead's verify checkout. That checkout is a worktree of a bare
 ///   store made by `git init`, fetched by URL with no `git remote add`, so it has no `origin` at
 ///   all and no tags.
@@ -24,15 +24,15 @@ pub fn is_a_copy() -> bool {
         .is_file()
 }
 
-/// Whether `origin` names the template, in its https or ssh form, or does not exist.
-pub fn origin_is_the_template_or_absent() -> bool {
-    let out = Command::new("git")
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+/// Whether the tree at `root` can be the template: its `origin` names the template, in its https or
+/// ssh form, or it has no `origin` and no `vendor/claude-code-config/`.
+pub fn may_be_the_template(root: &Path) -> bool {
+    let out = git_command(root)
         .args(["remote", "get-url", "origin"])
         .output()
         .expect("run git");
     if !out.status.success() {
-        return true;
+        return !root.join("vendor/claude-code-config").is_dir();
     }
     let url = String::from_utf8_lossy(&out.stdout);
     let url = url.trim().trim_end_matches('/');
@@ -42,14 +42,13 @@ pub fn origin_is_the_template_or_absent() -> bool {
 }
 
 /// Whether this tree is the template itself. A partial copy may take no `.claude-plugin/`, and
-/// `template-sync` puts `skeleton/` under `vendor/`: a full copy verified by commit id has no
-/// `origin` to tell it apart.
+/// `template-sync` puts `skeleton/` under `vendor/`.
 pub fn is_the_template() -> bool {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     !is_a_copy()
         && root.join(".claude-plugin").is_dir()
         && root.join("skeleton").is_dir()
-        && origin_is_the_template_or_absent()
+        && may_be_the_template(&root)
 }
 
 /// A child forked while a file is open for writing holds that descriptor until it execs, and
