@@ -6,7 +6,7 @@
 //! other action.
 
 use crate::common::{agent_work, write_nofollow, Config};
-use crate::pinned;
+use crate::{app_token, pinned};
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
@@ -127,14 +127,19 @@ fn run_within(command: &mut Command, limit: Duration) -> std::io::Result<Option<
     ended
 }
 
-/// One pass: `merge-poll`, then `board --changes --append`, each appending what it reports to the
+/// One pass: `app-token` with a GitHub App set, `merge-poll`, then `board --changes --append`, each appending what it reports to the
 /// inbox. The beat is written only when both commands succeeded, so a watch that fails every cycle
 /// shows as down. A command past `limit` ends the pass.
 fn cycle(exe: &Path, main: &Path, work: &Path, limit: Duration, log: &mut dyn Write) {
     let mut ok = true;
     // `--append` has board write the lines to the inbox itself, before it moves its record: a
     // line the record has passed is then always in the inbox.
-    for args in [&["merge-poll"][..], &["board", "--changes", "--append"]] {
+    let mut steps = vec![&["merge-poll"][..], &["board", "--changes", "--append"]];
+    // First, so a slow command does not delay the workers' token.
+    if app_token::app_id(&Config::load(main)).is_some() {
+        steps.insert(0, &["app-token"]);
+    }
+    for args in steps {
         let mut command = Command::new(exe);
         command.args(args).current_dir(main);
         match run_within(&mut command, limit) {

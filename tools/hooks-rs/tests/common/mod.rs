@@ -322,7 +322,8 @@ pub fn bash_payload(cwd: &str, command: &str) -> String {
     serde_json::json!({"tool_input": {"command": command}, "cwd": cwd}).to_string()
 }
 
-/// Name a PreToolUse decision: "none", "ask", or the exit code or output that is neither.
+/// Name a PreToolUse decision: "none", "ask", "deny", or the exit code or output that is none
+/// of them.
 pub fn decision(out: &Output) -> String {
     if out.code != 0 {
         return format!("exit {}", out.code);
@@ -331,10 +332,9 @@ pub fn decision(out: &Output) -> String {
         return "none".to_owned();
     }
     let output: serde_json::Value = serde_json::from_str(&out.stdout).unwrap_or_default();
-    if output["hookSpecificOutput"]["permissionDecision"] == "ask" {
-        "ask".to_owned()
-    } else {
-        format!("other: {}", out.stdout)
+    match output["hookSpecificOutput"]["permissionDecision"].as_str() {
+        Some(decision @ ("ask" | "deny")) => decision.to_owned(),
+        _ => format!("other: {}", out.stdout),
     }
 }
 

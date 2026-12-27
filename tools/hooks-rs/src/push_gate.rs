@@ -1,5 +1,5 @@
-use crate::common::{git, Config};
-use crate::worker_reads;
+use crate::common::{git, in_worker, Config};
+use crate::{app_token, post, worker_reads};
 use serde_json::Value;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
@@ -12,11 +12,21 @@ use std::time::{Duration, Instant};
 const BUDGET: Duration = Duration::from_secs(8);
 
 // No reason holds a `"` or `\`, so none needs JSON escaping.
-fn ask(reason: &str) -> ! {
+fn decide(decision: &str, reason: &str) -> ! {
     println!(
-        r#"{{"hookSpecificOutput":{{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"push-gate: {reason}"}}}}"#
+        r#"{{"hookSpecificOutput":{{"hookEventName":"PreToolUse","permissionDecision":"{decision}","permissionDecisionReason":"push-gate: {reason}"}}}}"#
     );
     exit(0)
+}
+
+fn ask(reason: &str) -> ! {
+    decide("ask", reason)
+}
+
+/// Whether the repository of the call's folder `cwd` sets a GitHub App.
+fn has_app(cwd: &str) -> bool {
+    let cwd = Path::new(if cwd.is_empty() { "." } else { cwd });
+    Config::main_checkout(cwd).is_some_and(|main| app_token::app_id(&Config::load(main)).is_some())
 }
 
 pub(crate) fn is_word(c: u8) -> bool {
@@ -370,7 +380,7 @@ fn starts_command(before: &[u8]) -> bool {
 /// also start a command. Quotes are paired only as far as that needs, so text the shell may
 /// pair another way fails. A merge the text does not show (a script file, `gh` held in a
 /// variable, another API client) passes: branch protection is the backstop.
-fn gh_calls_ok(command: &[u8]) -> bool {
+fn gh_scan(command: &[u8]) -> (bool, bool) {
     // A backslash-newline between two non-blank characters glues them in the join below, but a
     // comment, a quote or a quoted heredoc delimiter keeps the line break, so the call after it
     // would go unseen (`#x\<LF>gh`).
@@ -378,7 +388,7 @@ fn gh_calls_ok(command: &[u8]) -> bool {
         .windows(4)
         .any(|w| !is_space(w[0]) && w[1] == b'\\' && w[2] == b'\n' && !is_space(w[3]))
     {
-        return false;
+        return (false, false);
     }
     // Line continuations go, pairing escapes left to right: the newline after `\\` stays.
     let mut text = Vec::with_capacity(command.len());
@@ -403,13 +413,14 @@ fn gh_calls_ok(command: &[u8]) -> bool {
         let mut at = escape + 1;
         while text.get(at).is_some_and(|&c| is_word(c)) {
             if at > escape + 1 && is_g(at) && gh_end(text, at, b"").is_some() {
-                return false;
+                return (false, false);
             }
             at += 1;
         }
     }
 
-    (0..text.len()).all(|start| {
+    let mut posts = false;
+    let mut call_ok = |start: usize| {
         if !is_g(start)
             || start > 0 && (is_word(text[start - 1]) || b".-".contains(&text[start - 1]))
         {
@@ -436,11 +447,13 @@ fn gh_calls_ok(command: &[u8]) -> bool {
             word
         };
         let (group, sub) = (word(), word());
+        let starts = starts_command(&before_call(raw));
+        posts |= starts && post::writes(rest);
         // A backtick strips escapes from the call it holds, and a `;` inside `${` ends no command.
         if words.first().is_some_and(|c| b"(`<".contains(c))
             || raw.contains(&b'`')
             || after(raw, b"${").next().is_some()
-            || !starts_command(&before_call(raw))
+            || !starts
         {
             return false;
         }
@@ -476,16 +489,22 @@ fn gh_calls_ok(command: &[u8]) -> bool {
             ]
             .contains(&group),
         }
-    })
+    };
+    // Every call is read: a write after one that is not listed still counts.
+    let listed = (0..text.len()).fold(true, |listed, start| call_ok(start) && listed);
+    (listed, posts)
 }
 
-/// Whether every `gh` the command spells has a shape `gh_calls_ok` lists, or is text that
+/// Whether a `gh` of the command, run by it, writes an issue, a PR or a comment.
+fn gh_posts(command: &str) -> bool {
+    gh_spelt(command.as_bytes()) && gh_scan(format!("{command}\n").as_bytes()).1 && !inert(command)
+}
+
+/// Whether every `gh` the command spells has a shape `gh_scan` lists, or is text that
 /// nothing in an `inert` call runs.
 pub(crate) fn gh_listed(command: &str) -> bool {
     // The scan reads the command with the newline a here-string ends it with.
-    !gh_spelt(command.as_bytes())
-        || gh_calls_ok(format!("{command}\n").as_bytes())
-        || inert(command)
+    !gh_spelt(command.as_bytes()) || gh_scan(format!("{command}\n").as_bytes()).0 || inert(command)
 }
 
 /// Whether the call only reads, stages or commits: each command is a known read, a `git add` of
@@ -794,6 +813,11 @@ pub fn run() {
         ask("the hook payload names a push or gh and does not parse, so the gate cannot read the call.")
     };
     let (cwd, command) = (cwd.as_str(), command.trim_end_matches('\n'));
+
+    // A guard of the habit: the text shows the write, and a script or another client would not.
+    if gh_posts(command) && !in_worker() && has_app(cwd) {
+        decide("deny", "with a GitHub App set, comments, issues and PRs post as its bot: run `.claude/bin/claude-hooks post` followed by the same words without `gh`. An approving review is the user's own.");
+    }
 
     if !gh_listed(command) {
         ask("a gh call that can merge, write a ref or print the token needs the user's go, and so does a gh shape the gate does not list, a mention in text included unless every command only reads, stages or commits.");
