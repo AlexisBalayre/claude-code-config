@@ -851,6 +851,17 @@ fn refuses_a_link_where_a_kinds_limit_applies() {
 }
 
 #[test]
+fn passes_a_file_or_a_linked_agent_that_hides_no_folder() {
+    let repo = sized("limits-no-folder", "limit 90 skill\n");
+    repo.write("big.md", "text\n");
+    repo.write(".claude/skills/notes.md", "text\n");
+    let link = repo.dir().join(".claude/agents/local.md");
+    fs::create_dir_all(link.parent().expect("a folder")).expect("make the folder");
+    symlink("../../big.md", link).expect("link the agent");
+    repo.passes("a regular file and a linked agent under a skill limit");
+}
+
+#[test]
 fn prints_no_control_character_of_a_limit_line() {
     let repo = sized("limits-control", "");
     let lines = "limit 1\u{1b} skill\nlimit 5\r::error::x AGENTS.md\n";
