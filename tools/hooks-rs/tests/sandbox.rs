@@ -708,6 +708,37 @@ fn stops_when_the_last_step_deleted_a_linked_secret() {
     }
 }
 
+/// The gates' sandbox is made after the lint's: it mounts nothing on a worktree removed between
+/// them, which would make the folder again.
+#[test]
+fn a_worktree_removed_between_the_lint_and_the_gates_is_not_made_again() {
+    if nested() {
+        return;
+    }
+    let env = "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\": >started; until [ -e go ]; do sleep 0.1; done; true\"\nTEST_CMD=\"true\"\n";
+    let fixture = Fixture::new("removed-mid-run", env);
+    write(
+        &fixture.path("r/.gitignore"),
+        "out.log\nstarted\ngo\ninner\n",
+    );
+    write(&fixture.path("r/a.ts"), "let a\n");
+    fixture.commit();
+    let r = fixture.path("r");
+    git(&r, &["worktree", "add", "-q", "inner"]);
+    let out = std::thread::scope(|scope| {
+        let run = scope.spawn(|| fixture.verify(&[]));
+        while !r.join("started").exists() && !run.is_finished() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        git(&r, &["worktree", "remove", "inner"]);
+        write(&r.join("go"), "");
+        run.join().expect("verify")
+    });
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(r.join("started").exists(), "the lint did not run");
+    assert!(!r.join("inner").exists(), "{}", out.text());
+}
+
 /// Neither a move nor a repository planted over a secret shows it to a later run.
 #[test]
 fn a_secret_stays_hidden_on_the_next_run() {
@@ -1214,7 +1245,9 @@ fn runs_no_program_of_a_repository_planted_below_the_checkout() {
     .expect("link");
     // And a link to a worktree kept elsewhere leaves it: only `.worktrees` may.
     symlink(fixture.path("wt"), fixture.path("r/wt-link")).expect("link");
-    for tree in ["app/sub", "r/wt-link"] {
+    // A link that stays in the planted repository does not excuse the one that led there.
+    symlink(".", fixture.path("outside/planted/here")).expect("link");
+    for tree in ["app/sub", "r/wt-link", "r/out-link/here"] {
         let mut command = hook("verify");
         command
             .current_dir(fixture.path(tree))
@@ -1322,6 +1355,10 @@ fn verifies_from_a_subfolder_of_what_is_not_planted() {
     for tree in ["r/alias", "to-r/docs"] {
         verifies_as(tree, tree);
     }
+    // A repository that only holds the link, as a home folder of dotfiles does, is not left.
+    git(&fixture.path(""), &["init", "-q", "dots"]);
+    symlink(&r, fixture.path("dots/proj")).expect("link");
+    verifies_as("r", "dots/proj");
     // A `PWD` that does not name the folder is not read.
     verifies_as("wt", "r");
     // `.worktrees` may itself be a link.

@@ -280,6 +280,8 @@ fn a_removed_worktree_has_not_moved_and_a_renamed_one_has() {
     fs::write(tree.join(".git"), named).expect("point");
     let rules = super::rules(&main, &[], Some(&main), false, &[], "", "").expect("rules");
     let pins = run_pins(&rules);
+    let trees = mounted_trees(&rules);
+    assert!(!trees.iter().any(|(path, _)| *path == tree), "{trees:?}");
     fs::remove_dir_all(&fake).expect("remove");
     fs::rename(&tree, main.join("elsewhere")).expect("move");
     assert_eq!(moved(&pins), Some(tree.as_path()));
@@ -301,7 +303,9 @@ fn a_worktree_removed_between_two_commands_leaves_no_mount_and_no_pin() {
     git_in(&gone, &["add", "-f", ".env.example"]);
     git_in(&gone, &["commit", "-q", "-m", "example"]);
 
-    let rules = rules_of(&main, &main).expect("rules");
+    let mut rules = rules_of(&main, &main).expect("rules");
+    // As a path of `VERIFY_ALLOWED_READS` in another worktree is reopened.
+    rules.open.push(gone.join(".env.example"));
     let (pins, trees) = (run_pins(&rules), mounted_trees(&rules));
     let words = bwrap_args(&rules);
     let mounts = |words: &[String], tree: &Path| {

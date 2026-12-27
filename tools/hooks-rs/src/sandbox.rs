@@ -204,12 +204,17 @@ fn admin_of(tree: &Path) -> Option<PathBuf> {
 /// a linked worktree, else the outermost that holds `.git`. The outermost, since a planted
 /// repository may bring its own profile; a branch may delete the checkout's.
 fn checkout_above(dir: &Path) -> Option<&Path> {
-    let repository = |dir: &&Path| dir.join(".git").exists();
-    let ours = |dir: &&Path| {
-        repository(dir) && (dir.join(".claude/project.env").exists() || points_back(dir))
-    };
-    let outer = dir.ancestors().filter(ours).last();
-    outer.or_else(|| dir.ancestors().filter(repository).last())
+    let outer = dir.ancestors().filter(|dir| ours(dir)).last();
+    outer.or_else(|| {
+        dir.ancestors()
+            .filter(|dir| dir.join(".git").exists())
+            .last()
+    })
+}
+
+/// Whether `dir` holds `.git` and either a profile or is a linked worktree.
+fn ours(dir: &Path) -> bool {
+    dir.join(".git").exists() && (dir.join(".claude/project.env").exists() || points_back(dir))
 }
 
 /// Keep on `PATH` only what a command of this run may come from: no relative entry, and nothing
@@ -260,13 +265,15 @@ pub fn refuse_planted() {
                 && checkout_above(&cwd).is_some_and(|own| common_dir(own) == common_dir(left))
     };
     // Each link on the way, held by what its folder resolves to: an earlier link may have left
-    // the textual ancestors behind.
+    // the textual ancestors behind. A plain repository's link into a checkout of ours is no way
+    // out of one: a home folder of dotfiles holds such links.
+    let reached = checkout_above(&cwd).is_some_and(ours);
     let left = pwd
         .iter()
         .flat_map(|pwd| pwd.ancestors())
         .filter(|path| path.is_symlink())
         .filter_map(|link| checkout_above(&real(link.parent()?)).map(Path::to_path_buf))
-        .find(|left| !holds(left));
+        .find(|left| !holds(left) && (ours(left) || !reached));
     if let Some(left) = left {
         eprintln!(
             "verify: red: this folder is reached through a link that leaves the checkout {}: run verify from the checkout.",
