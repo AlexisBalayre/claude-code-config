@@ -1,6 +1,7 @@
 mod common;
 
-use common::{expect_decision, hook};
+use common::{expect_decision, hook, TempDir};
+use std::os::unix::fs::symlink;
 
 // No gh row reaches git, so none needs a repository.
 const CWD: &str = "/w";
@@ -448,6 +449,106 @@ fn defers_for_inert_calls_that_only_mention_gh() {
         "git commit --file=notes/gh-shapes.md",
         "git commit --file notes/gh-shapes.md",
     ]);
+}
+
+/// A project holding `x` and `tools`, and a link `away` that leads out of it, beside a directory
+/// outside the project.
+fn project(name: &str) -> TempDir {
+    let dir = TempDir::new(name);
+    for made in ["project/x", "project/tools/src", "outside"] {
+        std::fs::create_dir_all(dir.path().join(made)).expect("make a directory");
+    }
+    for made in ["outside/file", "project/file"] {
+        std::fs::write(dir.path().join(made), "").expect("write a file");
+    }
+    symlink(dir.path().join("outside"), dir.path().join("project/away")).expect("link out");
+    dir
+}
+
+fn expect_in_project(dir: &TempDir, want: &str, command: &str) {
+    let root = dir.path().join("project");
+    let mut gate = hook("push-gate");
+    gate.env("CLAUDE_PROJECT_DIR", &root);
+    let reason = if want == "ask" { "can merge" } else { "" };
+    let cwd = root.to_str().expect("utf-8");
+    expect_decision(&mut gate, want, cwd, command, reason);
+}
+
+#[test]
+fn defers_for_a_mention_after_a_cd_into_the_project() {
+    let dir = project("cd-inside");
+    for command in [
+        r#"cd ./tools && grep -rn "gh api" src"#,
+        "cd ./x; echo gh pr merge 5 | head -5",
+        "cd ./x && diff ../file ../file | grep gh",
+    ] {
+        expect_in_project(&dir, "none", command);
+    }
+}
+
+// With no cwd, a relative target would resolve against the hook's own directory.
+#[test]
+fn asks_for_a_mention_after_a_cd_from_no_known_directory() {
+    let dir = project("cd-no-cwd");
+    let root = dir.path().join("project");
+    let mut gate = hook("push-gate");
+    gate.env("CLAUDE_PROJECT_DIR", &root).current_dir(&root);
+    let command = "cd ./x && echo 'gh pr merge 5'";
+    expect_decision(&mut gate, "ask", "", command, "can merge");
+}
+
+// After a `cd`, only a plain target and no git command: git would run under the config of
+// whatever repository holds the directory.
+#[test]
+fn asks_for_a_mention_after_a_cd_that_is_not_plain_or_with_git() {
+    let dir = project("cd-shape");
+    for command in [
+        "cd - && echo 'gh pr merge 5'",
+        "cd && echo 'gh pr merge 5'",
+        "cd ./x ./tools && echo 'gh pr merge 5'",
+        "cd x && echo 'gh pr merge 5'",
+        "cd ./x/.. && echo 'gh pr merge 5'",
+        "cd -P ./x && echo 'gh pr merge 5'",
+        "cd -- ./x && echo 'gh pr merge 5'",
+        "command cd ./x && echo 'gh pr merge 5'",
+        "builtin cd ./x && echo 'gh pr merge 5'",
+        "cd ./x && git grep -n 'gh pr' -- a",
+        "git log --grep 'gh pr' && cd ./x",
+        "cd ./x && git add a && echo 'gh pr merge 5'",
+        "cd ./x && git commit -m 'gh pr merge 5'",
+        "cd ./x && echo 'gh pr merge 5' > run.sh",
+        r#"cd ./tools && grep -rn "gh api" src && gh api -X POST repos/o/r/merges"#,
+    ] {
+        expect_in_project(&dir, "ask", command);
+    }
+}
+
+#[test]
+fn asks_for_a_mention_after_a_cd_that_may_leave_the_project() {
+    let dir = project("cd-outside");
+    let outside = dir.path().join("outside");
+    let outside = format!("cd {} && echo 'gh pr merge 5'", outside.display());
+    let root = dir.path().join("project");
+    // Both of diff's operands are in the project, and it reads `away` through.
+    let diffed = format!("cd ./x && diff -rN . {} | grep gh", root.display());
+    for command in [
+        outside.as_str(),
+        diffed.as_str(),
+        r#"cd ./x && cat /proc/self/cwd/../../outside/file | grep -n "gh api""#,
+        "cd ./file; echo 'gh pr merge 5'",
+        "cd ./away && echo 'gh pr merge 5'",
+        "cd ./absent; echo 'gh pr merge 5'",
+        "cd ./x && cd ./tools && echo 'gh pr merge 5'",
+        r#"cd ./x && cat /etc/hosts | grep -n "gh api""#,
+        r#"cd ./x && grep -n "gh api" ../../outside/file"#,
+        // Outside only from the starting directory, where a skipped `cd` leaves the shell.
+        r#"false && cd ./x; grep -n "gh api" ../outside/file"#,
+        r#"cd ./x && grep -n "gh api" ../away/file"#,
+    ] {
+        expect_in_project(&dir, "ask", command);
+    }
+    // With no project named, no directory is known to be in it.
+    assert_asks(&["cd /tmp && echo 'gh pr merge 5'"]);
 }
 
 // The same text where something may run it: a shell, a program that takes commands, a file,
