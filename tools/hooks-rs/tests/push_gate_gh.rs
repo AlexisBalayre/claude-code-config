@@ -17,6 +17,20 @@ fn assert_defers(commands: &[&str]) {
     }
 }
 
+// The writes a GitHub App's setting turns into refusals: with none, each defers as before.
+#[test]
+fn defers_gh_writes_with_no_github_app() {
+    assert_defers(&[
+        "gh issue create --title t --body b",
+        "gh issue comment 5 --body b",
+        "gh issue close 5",
+        "gh pr create --fill",
+        "gh pr comment 5 --body b",
+        "gh pr edit 5 --body-file b.md",
+        "gh api repos/o/r/issues/5/comments -f body=b",
+    ]);
+}
+
 #[test]
 fn asks_for_gh_pr_merge_however_spelt() {
     assert_asks(&[

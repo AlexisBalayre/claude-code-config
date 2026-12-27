@@ -4702,6 +4702,49 @@ fn the_token_file_and_the_gh_config_are_write_denied() {
 }
 
 #[test]
+fn with_no_github_app_the_settings_window_and_prompt_are_unchanged() {
+    let fixture = Fixture::new("app-off");
+    fixture.worktree("issue-1");
+    recording_github(&fixture);
+    let launched = |project: &str| {
+        fixture.project_env(project);
+        let mut command = fixture.command(&["w5-1"]);
+        command
+            .env("GH_TOKEN", "ghp_inherited")
+            .env_remove("GH_CONFIG_DIR");
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 0, "{}", out.text());
+        let launch = |name: &str| fixture.record(&fixture.work.join("launch").join(name));
+        let window = fixture
+            .tmux_log()
+            .into_iter()
+            .rfind(|line| line.contains("new-window"));
+        (
+            launch("w5-1.settings.json"),
+            window.expect("a window"),
+            launch("w5-1.prompt.md"),
+            fixture.record(&fixture.root.join("github.env")),
+        )
+    };
+    let unset = launched("");
+    assert_eq!(launched("GITHUB_APP_ID=\"\"\n"), unset);
+    let (settings, window, prompt, github) = unset;
+    let settings: Value = serde_json::from_str(&settings).expect("settings JSON");
+    assert_eq!(settings["sandbox"]["credentials"], Value::Null);
+    for word in ["GH_CONFIG_DIR", "GH_TOKEN", "unset"] {
+        assert!(!window.contains(word), "{window}");
+    }
+    for verb in ["app-token", "post"] {
+        let rule = format!("Bash(claude-hooks {verb} *)");
+        assert!(!strings(&settings["permissions"]["deny"]).contains(&rule));
+    }
+    let ready = "ask the lead to mark it ready";
+    assert!(!prompt.contains(ready), "{prompt}");
+    assert_eq!(github, "ghp_inherited\n\n");
+    assert!(!fixture.work.join("gh-config").exists());
+}
+
+#[test]
 fn an_empty_token_file_key_leaves_the_launch_as_it_was() {
     let fixture = Fixture::new("token-unset");
     fixture.worktree("issue-1");
