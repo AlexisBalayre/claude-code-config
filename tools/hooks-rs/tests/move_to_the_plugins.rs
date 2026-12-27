@@ -21,12 +21,13 @@ fn is_a_copy() -> bool {
         || !root().join(".claude-plugin/shipped.txt").is_file()
 }
 
-/// The shipped list's component lines: a `held <plugin>` line names a plugin, not a component.
+/// The shipped list's component lines: a `held <plugin>` line names a plugin, not a component,
+/// and a `limit` or `limits-for` line holds a size.
 fn shipped_components() -> Vec<String> {
     read(".claude-plugin/shipped.txt")
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with("held "))
+        .filter(|line| !line.is_empty() && !line.starts_with("held ") && !line.starts_with("limit"))
         .map(str::to_owned)
         .collect()
 }

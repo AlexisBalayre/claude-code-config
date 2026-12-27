@@ -47,15 +47,7 @@ Then confirm the detected stack, the `project.env` values and the areas with the
 2. Set `SOURCE_EXTENSIONS` to the project's languages, and narrow the `paths:` glob of `docs/conventions/core.md` to match.
 3. `GENERATED_PATHS_REGEX` from the generated code found. `FILE_NAMING_*` only when the code already follows one rule consistently (count violations with `git ls-files`).
 4. `GIT_TRUNK` from `git symbolic-ref --short refs/remotes/origin/HEAD`, without `origin/`.
-5. `WORKER_TRACKER_*`, only when tickets live in a tracker reached by an MCP server (`WORKER_MCP_CONFIG`) and the user wants a worker to read and update its own with no grant. Take the tool names and argument keys from that server's tool list, never from memory. A tracker with ids such as `T-123` and tools `get_issue(id, fields)` and `update_issue(id, body)` on a server named `tracker`:
-   ```sh
-   WORKER_TRACKER_TOOL="mcp__tracker__update_issue"
-   WORKER_TRACKER_ID_PREFIX="T-"
-   WORKER_TRACKER_OWN_KEYS="id body"
-   WORKER_TRACKER_READ_TOOLS="mcp__tracker__get_issue"
-   WORKER_TRACKER_READ_KEYS="fields"
-   ```
-   Worker `<handle>-123` then owns ticket `T-123`. List no write key the user would not let a worker set unasked (a status, an assignee), and no read key that names another ticket or a project. The lead can name the worker's line in the `w` tree with `worker-launch --queue <handle>-123 --title '<title>'`: delete every `'` from the title first, since a ticket's text is untrusted and a `'` ends the shell quoting. For the CI review to judge a PR against such a ticket, set `REVIEW_TICKET_SCRIPT` as the comment above it in the [template's `project.env`](https://github.com/AlexisBalayre/claude-code-config/blob/main/.claude/project.env) says, and tell the user to run `gh secret set REVIEW_TICKET_TOKEN`.
+5. `WORKER_TRACKER_*`, only when tickets live in a tracker reached by an MCP server (`WORKER_MCP_CONFIG`) and the user wants a worker to read and update its own with no grant: follow [worker-tracker.md](worker-tracker.md).
 
 ### Conventions and `AGENTS.md`
 
@@ -70,7 +62,7 @@ Then confirm the detected stack, the `project.env` values and the areas with the
 
 - `docs/reference/architecture.md`, `docs/explanation/security-model.md` (unverified properties stay open questions) and `docs/glossary.md`, written from the survey.
 - `.github/CODEOWNERS`, with the owners the user named.
-- The CI review, set up as [Use the CI review from another repository](https://github.com/AlexisBalayre/claude-code-config/blob/main/docs/how-to/use-the-ci-review.md) says. Where the project has rules every reviewer must apply to every change, write them to `.claude/review-manifest.md`: a `# Review manifest` heading, then each rule as a short obligation.
+- The CI review, set up as [Use the CI review from another repository](https://github.com/AlexisBalayre/claude-code-config/blob/main/docs/how-to/use-the-ci-review.md) says. Where the project has rules every reviewer must apply to every change, write them to `.claude/review-manifest.md`: a `# Review manifest` heading, then each rule as a short obligation. For it to judge a PR against a ticket of another tracker, set `REVIEW_TICKET_SCRIPT` as the comment above it in the [template's `project.env`](https://github.com/AlexisBalayre/claude-code-config/blob/main/.claude/project.env) says, and tell the user to run `gh secret set REVIEW_TICKET_TOKEN`.
 - `.claude/settings.local.json` (add it to `.gitignore` unless `git check-ignore` already names it), from [the example](settings.local.json.example), with the `claudeMdExcludes` line `init` printed. Leave out the example's `Bash(docker …)`, `Bash(python3:*)` and `Bash(node -e:*)` approvals, which run any code unasked, unless the user asks for one.
 
 ## 4. Settings, last

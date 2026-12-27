@@ -190,19 +190,22 @@ pub fn gates(
     // with only unread docs since also skips them (docs_only_since_stamp).
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings and the files
-    // tracked under .claude/, the guards plugin, the shipped list, the move-to-the-plugins page,
-    // the README's Quickstart, the Hooks, PR size, Quality, Template release and Plugin tag
-    // workflows, and compile in files of plugins/guards/worker/ and the review package's
-    // kept-verdict line and summary comment. They also read upstream-sync.sh and skeleton/. The
-    // Hooks workflow's paths add the docs skeleton/ holds a twin of, which the tests read only
-    // there. The plugin's pages are read by none of them.
+    // tracked under .claude/, .gitignore, the guards plugin, the marketplace, the shipped list,
+    // the move-to-the-plugins page, the README's Quickstart, the Hooks, PR size, Quality,
+    // Template release and Plugin tag workflows, and compile in files of plugins/guards/worker/
+    // and the review package's kept-verdict line and summary comment. They also read
+    // upstream-sync.sh and skeleton/. The Hooks workflow's Scope step adds the docs skeleton/
+    // holds a twin of, which the tests read only there. The plugin's pages are read by none of
+    // them.
     let read_by_crate = [
         krate,
         "setup.sh",
         "README.md",
         "plugins/guards",
         ":(exclude)plugins/guards/docs",
+        ".claude-plugin/marketplace.json",
         ".claude-plugin/shipped.txt",
+        ".gitignore",
         "docs/how-to/move-to-the-plugins.md",
         ".claude",
         ".github/workflows/hooks-rs.yml",
@@ -230,7 +233,7 @@ pub fn gates(
         .map(|gate| format!("cd {krate} && {gate}"))
         .collect()
     };
-    // The review tooling's own gates, the Review tooling job's three commands: no project.env key
+    // The review tooling's own gates, the Review tooling job's three steps: no project.env key
     // could hold them, since a value there ships to adopters. Its tests read these files too, and
     // the review manifest, left out on purpose: they expect the shipped empty one.
     let read_by_tooling = [
@@ -243,11 +246,13 @@ pub fn gates(
         "plugins/review/agents/review-adjudicator.md",
     ];
     if Path::new("tools/review/package.json").is_file() && changed(base, &read_by_tooling) {
+        // Started there, not with `--dir`: Corepack reads the pinned pnpm from the starting folder,
+        // and the run's empty HOME holds no default to fall back on.
         steps.extend(
             [
-                "pnpm install --dir tools/review --frozen-lockfile",
-                "pnpm --dir tools/review typecheck",
-                "pnpm --dir tools/review test",
+                "cd tools/review && pnpm install --frozen-lockfile",
+                "cd tools/review && pnpm typecheck",
+                "cd tools/review && pnpm test",
             ]
             .map(String::from),
         );

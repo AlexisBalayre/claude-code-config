@@ -28,7 +28,7 @@ name: PR State Labels
 # would restore the write by handing a write token to fork-triggered runs, which
 # labels are not worth. Claude Review Base Change does take that trigger: it
 # keeps a stale success from letting a PR merge, runs nothing of the PR and
-# writes one status. Its runs' pull_requests are not read here, so they sweep.
+# writes one status. Where allowed, those runs name no PR here, so they sweep.
 on:
   pull_request:
     types:
