@@ -1,0 +1,159 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-27T22:50:27.605Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52183331459",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52183331459",
+  "actor": "AlexisBalayre",
+  "commit_sha": "283fb11748bf49dd793962c6cfeb87565ba1d8cf",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 646,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Logic change across 5 files, over the small-change limit for medium; carries the depth lens."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Source covered by a test suite changed, in a fix."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Agent instructions and review-script behaviour changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code and tests added on a small full review."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #639 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Two test-adequacy findings in CI review tooling."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/review/src/review-completeness.utils.ts",
+      "line": "220",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-mixed-diff-guard",
+      "description": "Test adequacy: no test fails if the `expected === \"mixed\"` guard is removed. The mutant `if (!size && onSize)` passes the suite, and would record the unchecked-size process issue on a docs-only or tests-only round, which has no floor. The unit tests `lifts the floor on a %s diff` and `takes the preflight's diff type over the model's, and mixed with none` use `lowered` tiers (sonnet/low), so `onSize` is false there. Every case with correctness on opus/medium and no readable size is mixed. I also checked the integration tests in reviewer-tiers-and-adjudicator.test.ts, the only test file that feeds `reviewer_tiers` to the script.",
+      "body": "**Test adequacy:** no test pins the `expected === \"mixed\"` guard on the new check ([source](https://github.com/AlexisBalayre/claude-code-config/blob/283fb11748bf49dd793962c6cfeb87565ba1d8cf/tools/review/src/review-completeness.utils.ts#L219-L222)).\n\nThe suite would still pass with this change:\n\n```ts\nif (!size && onSize) {\n```\n\nWith it, a docs-only or tests-only round with correctness on Opus at medium and no readable size would record a process issue, though no floor applies to it. `lifts the floor on a %s diff` uses sonnet/low tiers, so it never reaches the new branch.\n\nIn `tools/review/test/unit/review-completeness-utils.test.ts`, inside `describe(\"pipelineIssues\")`:\n\n```ts\nit.each([\"docs-only\", \"tests-only\"] as const)(\"asks no size of correctness at medium on a %s diff\", (diffType) => {\n  expect(said(round({ diff_type: diffType }), diffType, null)).toEqual([]);\n});\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/review-completeness.utils.ts",
+      "line": "219",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-correctness-area-filter",
+      "description": "Test adequacy: no test fails if `t.area === \"correctness\"` is dropped from `onSize`. The mutant `tiers.some((t) => t.model === \"opus\" && t.effort === \"medium\")` passes the suite, and would report `correctness at medium could not be checked` when only another area ran on opus/medium. The one unit case with another area on opus/medium, `lists security on opus at medium`, passes `smallLine`, so `!size` is false. In `asks no size of correctness at high` every tier is high. The integration tiers have only correctness and a sonnet validator.",
+      "body": "**Test adequacy:** no test pins the `correctness` area check in `onSize` ([source](https://github.com/AlexisBalayre/claude-code-config/blob/283fb11748bf49dd793962c6cfeb87565ba1d8cf/tools/review/src/review-completeness.utils.ts#L219)).\n\nThe suite would still pass with this change:\n\n```ts\nconst onSize = tiers.some((t) => t.model === \"opus\" && t.effort === \"medium\");\n```\n\nWith it, an unsized round with correctness on Opus at high and another reviewer on Opus at medium would say correctness ran at medium, which is false.\n\nExtend `asks no size of correctness at high` in `tools/review/test/unit/review-completeness-utils.test.ts` so that `qa` is on Opus at medium:\n\n```ts\nit(\"asks no size of correctness at high\", () => {\n  const tiers = [tier(\"correctness\", \"opus\", \"high\"), tier(\"security\", \"opus\", \"high\"), tier(\"qa\", \"opus\", \"medium\")];\n  expect(said(round({ reviewer_tiers: tiers }), \"mixed\", null)).toEqual([]);\n});\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/README.md",
+      "line": "46",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "readme-process-issue-list-incomplete",
+      "description": "The `review-metrics.script.ts` row lists the record's process issues as \"a reviewer under the model floor, a mismatched tier list or a skipped adjudicator call\". It does not name the one this change adds: correctness at medium on a mixed diff with no readable `Changed lines:` line, which `pipelineIssues` records as unchecked rather than as under the floor. Add that case to the row.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/reviewer-tiers-and-adjudicator.test.ts",
+      "line": "126-137",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test",
+      "description": "Delete `names the missing size of an unsized round without failing it`. The unit case at `review-completeness-utils.test.ts` 199-207 already pins the same message for `(\"\", \"\")`, and it satisfies #639's \"test for the missing-size issue\". The wiring from `REVIEW_CHANGED_LINE` to `pipelineIssues` is covered by `sizes the floor by the preflight's Changed lines line` (line 115). That a process issue leaves the round passing is covered by `lists a floor miss and a skipped adjudicator call without failing the round` (line 100). No production code changes.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7027392,
+  "duration_ms": 152823,
+  "num_turns": 17,
+  "tokens": {
+    "input": 12,
+    "output": 15462,
+    "cache_read": 284505,
+    "cache_creation": 50951,
+    "total": 350930
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 70,
+      "output": 34572,
+      "cache_read": 864571,
+      "cache_creation": 229438,
+      "cost_usd": 1.0823386
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 20,
+      "output": 6248,
+      "cache_read": 144378,
+      "cache_creation": 93297,
+      "cost_usd": 0.6204006000000001
+    }
+  ],
+  "permission_denials": []
+}
