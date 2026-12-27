@@ -1,0 +1,94 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-27T23:10:32.227Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52185837088",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52185837088",
+  "actor": "AlexisBalayre",
+  "commit_sha": "035e69a1fa81eeb911480497b5bd737e1f8d5db3",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 646,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "A 6-line tests-only delta that answers two test-adequacy findings."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "A 6-line tests-only delta to check against the testing convention."
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "283fb11748bf49dd793962c6cfeb87565ba1d8cf",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/review/src/review-completeness.utils.ts",
+      "line": "220",
+      "description": "Test adequacy: no test fails if the `expected === \"mixed\"` guard is removed. The mutant `if (!size && onSize)` passes the suite, and would record the unchecked-size process issue on a docs-only or tests-only round, which has no floor. The unit tests `lifts the floor on a %s diff` and `takes the preflight's diff type over the model's, and mixed with none` use `lowered` tiers (sonnet/low), so `onSize` is false there. Every case with correctness on opus/medium and no readable size is mixed. I also checked the integration tests in reviewer-tiers-and-adjudicator.test.ts, the only test file that feeds `reviewer_tiers` to the script.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/review/src/review-completeness.utils.ts",
+      "line": "219",
+      "description": "Test adequacy: no test fails if `t.area === \"correctness\"` is dropped from `onSize`. The mutant `tiers.some((t) => t.model === \"opus\" && t.effort === \"medium\")` passes the suite, and would report `correctness at medium could not be checked` when only another area ran on opus/medium. The one unit case with another area on opus/medium, `lists security on opus at medium`, passes `smallLine`, so `!size` is false. In `asks no size of correctness at high` every tier is high. The integration tiers have only correctness and a sonnet validator.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.4121026000000001,
+  "duration_ms": 42754,
+  "num_turns": 14,
+  "tokens": {
+    "input": 10,
+    "output": 4889,
+    "cache_read": 223893,
+    "cache_creation": 40876,
+    "total": 269668
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 26,
+      "output": 8808,
+      "cache_read": 323541,
+      "cache_creation": 92121,
+      "cost_usd": 0.4121026000000001
+    }
+  ],
+  "permission_denials": []
+}
