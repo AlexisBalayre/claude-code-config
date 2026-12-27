@@ -495,26 +495,79 @@ fn gh_scan(command: &[u8]) -> (bool, bool) {
     (listed, posts)
 }
 
-/// Whether a `gh` of the command, run by it, writes an issue, a PR or a comment.
+/// Whether a `gh` of the command, run by it, writes an issue, a PR or a comment. A `cd`
+/// followed by reads posts nothing wherever it goes.
 fn gh_posts(command: &str) -> bool {
-    gh_spelt(command.as_bytes()) && gh_scan(format!("{command}\n").as_bytes()).1 && !inert(command)
+    gh_spelt(command.as_bytes())
+        && gh_scan(format!("{command}\n").as_bytes()).1
+        && !inert(command, true)
+}
+
+/// Whether the call's one `cd` enters a directory of the project `CLAUDE_PROJECT_DIR` names, and
+/// no file a command names lies outside it, seen from there or from `cwd`, where a `cd` that is
+/// skipped or runs in a pipe leaves the shell. A sandboxed call that auto-allow runs reaches no
+/// other check of where it goes.
+fn cd_stays_in_project(command: &str, cwd: &str) -> bool {
+    let root = std::env::var("CLAUDE_PROJECT_DIR").unwrap_or_default();
+    let commands = worker_reads::parse(command).unwrap_or_default();
+    let mut moves = commands
+        .iter()
+        .filter(|words| words.first().is_some_and(|word| word == "cd"));
+    let (Some(words), None) = (moves.next(), moves.next()) else {
+        return false;
+    };
+    let start = Path::new(cwd);
+    let Some(entered) = words
+        .get(1)
+        .and_then(|target| worker_reads::inside(start, target, &root))
+        .filter(|dir| !cwd.is_empty() && dir.is_dir())
+    else {
+        return false;
+    };
+    commands.iter().all(|command| {
+        let command: Vec<&str> = command.iter().map(String::as_str).collect();
+        command.first() == Some(&"cd")
+            || worker_reads::file_operands(&command)
+                .iter()
+                .all(|(word, through)| {
+                    [start, &entered].iter().all(|from| {
+                        let path = from.join(word);
+                        // Under /proc or /dev, this process cannot tell what the program opens.
+                        // diff reads the links in a directory it is given, which may lead out.
+                        // A recursive grep of one stays unasked.
+                        worker_reads::same_to_all(&path)
+                            && !(*through && command[0] == "diff" && path.is_dir())
+                            // A word that names nothing, a pattern say, opens nothing.
+                            && (!path.exists()
+                                || worker_reads::inside(from, word, &root).is_some())
+                    })
+                })
+    })
 }
 
 /// Whether every `gh` the command spells has a shape `gh_scan` lists, or is text that
 /// nothing in an `inert` call runs.
-pub(crate) fn gh_listed(command: &str) -> bool {
+pub(crate) fn gh_listed(command: &str, cd: bool) -> bool {
     // The scan reads the command with the newline a here-string ends it with.
-    !gh_spelt(command.as_bytes()) || gh_scan(format!("{command}\n").as_bytes()).0 || inert(command)
+    !gh_spelt(command.as_bytes())
+        || gh_scan(format!("{command}\n").as_bytes()).0
+        || inert(command, cd)
 }
 
 /// Whether the call only reads, stages or commits: each command is a known read, a `git add` of
 /// plain paths or a listed `git commit`. A redirect, an expansion or a heredoc makes
-/// `worker_reads::parse` refuse the call.
-fn inert(command: &str) -> bool {
+/// `worker_reads::parse` refuse the call. With `cd`, the call may also `cd` to a `plain_target`,
+/// and then holds no git command, which would run under the config of that directory's repository.
+fn inert(command: &str, cd: bool) -> bool {
     worker_reads::parse(command).is_some_and(|commands| {
+        let moves = commands
+            .iter()
+            .any(|words| words.first().is_some_and(|word| word == "cd"));
         commands.iter().all(|words| {
             let words: Vec<&str> = words.iter().map(String::as_str).collect();
             match words.as_slice() {
+                ["cd", target] => cd && worker_reads::plain_target(target),
+                ["git", ..] if moves => false,
                 ["git", "add", paths @ ..] => paths
                     .iter()
                     .all(|path| *path == "--" || !path.starts_with('-')),
@@ -819,7 +872,7 @@ pub fn run() {
         decide("deny", "with a GitHub App set, comments, issues and PRs post as its bot: run `.claude/bin/claude-hooks post` followed by the same words without `gh`. An approving review, and a review request other than an inline `@claude review`, are the user's own.");
     }
 
-    if !gh_listed(command) {
+    if !gh_listed(command, cd_stays_in_project(command, cwd)) {
         ask("a gh call that can merge, write a ref or print the token needs the user's go, and so does a gh shape the gate does not list, a mention in text included unless every command only reads, stages or commits.");
     }
 
