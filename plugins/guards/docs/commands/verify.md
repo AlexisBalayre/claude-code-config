@@ -45,7 +45,7 @@ Where the tree holds `tools/review/package.json` and the branch changed `tools/r
 The files listed are the review and retro workflows, `docs/how-to/use-the-ci-review.md`, the files of `plugins/review/skills/pr-ci-review/`, `plugins/review/agents/review-validator.md` and `plugins/review/agents/review-adjudicator.md`.
 The tests also read `.claude/review-manifest.md`, which does not trigger the gates: an adopter fills it in, and the tests expect the shipped empty one.
 No `project.env` key sets or skips them.
-They need pnpm and the npm registry wherever they run.
+They need pnpm and the npm registry wherever they run. Each starts inside `tools/review` instead of using `--dir`: Corepack takes the pnpm version pinned in the folder it starts from, and the run's `HOME` holds no default.
 They add no network access to a worker's sandbox, which reaches no registry unless `WORKER_ALLOWED_DOMAINS` names one: a worker commits and asks the lead to run `verify <commit id>`.
 That run executes code the branch controls: the package's scripts and tests, and the shell those tests take from the review and retro workflows.
 [The sandbox](#the-sandbox) contains it, with the network open, so read the branch's whole diff first, not only `tools/review/`.
