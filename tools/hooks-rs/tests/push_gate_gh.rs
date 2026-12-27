@@ -455,7 +455,7 @@ fn defers_for_inert_calls_that_only_mention_gh() {
 /// outside the project.
 fn project(name: &str) -> TempDir {
     let dir = TempDir::new(name);
-    for made in ["project/x", "project/tools", "outside"] {
+    for made in ["project/x", "project/tools/src", "outside"] {
         std::fs::create_dir_all(dir.path().join(made)).expect("make a directory");
     }
     for made in ["outside/file", "project/file"] {
@@ -480,6 +480,7 @@ fn defers_for_a_mention_after_a_cd_into_the_project() {
     for command in [
         r#"cd ./tools && grep -rn "gh api" src"#,
         "cd ./x; echo gh pr merge 5 | head -5",
+        "cd ./x && diff ../file ../file | grep gh",
     ] {
         expect_in_project(&dir, "none", command);
     }
