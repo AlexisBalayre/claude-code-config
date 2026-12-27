@@ -1,0 +1,137 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-27T22:46:11.015Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52182837778",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52182837778",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1e431c36af9ce1050fd8e4f8d13851547d23d925",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 645,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New test logic on a mixed diff of 6 files; also carried the depth lens."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix whose ticket requires a test that fails on regression."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Agent and skill prose changed in two plugins."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with added test code, small diff."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #640 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One important about which gates run a test, settled by reading the code."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/setup_project.rs",
+      "line": "892-915",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "new-test-not-run-by-gates",
+      "description": "The new test reads every tracked file under `plugins/`, but both gates that run the crate's tests skip a branch whose only relevant changes are in `plugins/review`, `plugins/core`, `plugins/engineering`, `plugins/lead-board` or `plugins/guards/docs`. Of those paths, they list only `plugins/guards`, minus its `docs/` (`.github/workflows/hooks-rs.yml:61-90`, `tools/hooks-rs/src/verify.rs:200-222`). A PR that adds `AGENTS.md` §Altitude back to `plugins/review/agents/review-simplicity.md` passes `verify` and the required `Hooks` check without running the test. The ticket's \"A test fails when such a reference is added\" is therefore unmet for two of the three files this PR fixes. The next PR that touches the crate then goes red for a reference it did not add.",
+      "body": "**The new test does not run on most of the changes it is meant to catch.**\n\n[`shipped_files_name_only_agents_md_sections_init_writes`](https://github.com/AlexisBalayre/claude-code-config/blob/1e431c36af9ce1050fd8e4f8d13851547d23d925/tools/hooks-rs/tests/setup_project.rs#L892-L915) reads `git ls-files plugins`, so every plugin. The two gates that start `cargo test` decide from a hand-kept list of paths, and this PR extends neither:\n\n- The [`Scope` step of the Hooks workflow](https://github.com/AlexisBalayre/claude-code-config/blob/1e431c36af9ce1050fd8e4f8d13851547d23d925/.github/workflows/hooks-rs.yml#L61-L90) lists `plugins/guards` without `plugins/guards/docs`, and no other plugin. Otherwise the `Test` step is skipped and the `Hooks` check passes.\n- [`read_by_crate` in `verify`](https://github.com/AlexisBalayre/claude-code-config/blob/1e431c36af9ce1050fd8e4f8d13851547d23d925/tools/hooks-rs/src/verify.rs#L200-L222) has the same plugin entries. For `plugins/review`, `verify` runs only the `pnpm` review tooling gates.\n\nA plugin version bump does not trigger either one. So a PR that only edits `review-simplicity.md` or `pr-ci-review/SKILL.md` (two of the three files fixed here) can put `AGENTS.md` §Altitude back with everything green. The same holds for `plugins/core`, `plugins/engineering`, `plugins/lead-board` and `plugins/guards/docs`. The failure then shows up on a later, unrelated PR that does change a listed path.\n\n#640 asks that \"A test fails when such a reference is added.\"\n\n**Fix:** make the gates' lists match what the test reads.\n\n- Add the other plugins to both lists, and update the comments that describe them.\n- Add one path from each to `runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read` in `tools/hooks-rs/tests/verify.rs`, which checks both gates.\n- For `plugins/guards/docs`, either leave it out of the test's `ls-files`, or stop excluding it from the lists. The second also changes `runs_no_crate_gate_when_the_range_leaves_the_crate_alone`.\n\nIf building the crate on plugin-only PRs costs too much, move the check into a gate that already runs on every plugin change, such as `check-plugins`.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/skills/pr-ci-review/SKILL.md",
+      "line": "125",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-keep-test-reference",
+      "description": "Line 125 still calls it the \"§Altitude keep-test\", while this PR makes the keep-test `simplicity`'s own (line 104 and `review-simplicity.md:12`). Writing \"`simplicity`'s keep-test\" would match; the new test cannot catch this one because it has no `AGENTS.md` prefix.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.03521,
+  "duration_ms": 156154,
+  "num_turns": 18,
+  "tokens": {
+    "input": 12,
+    "output": 14727,
+    "cache_read": 285996,
+    "cache_creation": 51488,
+    "total": 352223
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 62,
+      "output": 32103,
+      "cache_read": 994425,
+      "cache_creation": 290499,
+      "cost_usd": 1.224076
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 22,
+      "output": 10231,
+      "cache_read": 252405,
+      "cache_creation": 111189,
+      "cost_usd": 0.8111340000000001
+    }
+  ],
+  "permission_denials": []
+}
