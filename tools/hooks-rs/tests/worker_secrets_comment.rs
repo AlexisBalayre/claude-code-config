@@ -11,7 +11,8 @@ const EMAIL: &str = concat!("someone", "@", "example.test");
 fn refused(work: &TempDir, tool: &str, input: Value) -> Option<String> {
     let payload = json!({"cwd": "/", "tool_name": tool, "tool_input": input});
     let mut call = hook("worker-secrets");
-    call.env("AGENT_WORK", work.path());
+    call.env("CLAUDE_PROJECT_DIR", work.path())
+        .env("AGENT_WORK", work.path());
     let out = run(&mut call, &payload.to_string());
     assert_eq!(out.code, 0, "{}", out.text());
     if out.stdout.is_empty() {
@@ -72,6 +73,8 @@ fn a_clean_comment_and_every_other_call_pass() {
         // A PR body goes in a file, wherever it is.
         format!("gh pr create --title t --body-file {HOME_PATH}"),
         format!("gh pr edit 5 --body-file {HOME_PATH}"),
+        format!("gh pr edit 5 --add-label review --body-file {HOME_PATH}"),
+        format!("gh -R o/r pr create --label comment --title t --body-file {HOME_PATH}"),
         "gh pr view 5 --json comments,reviews | head".to_owned(),
         "gh pr view 5 | grep review".to_owned(),
         "gh pr view 5\ngrep comment notes".to_owned(),

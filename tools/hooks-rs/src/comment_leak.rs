@@ -9,6 +9,9 @@ use std::path::Path;
 
 const UNREADABLE: &str = "a comment this check cannot read: post it as the whole call, one gh command with no pipe, redirect or expansion, the body in single quotes or in a file named by its full path under the state directory's handoffs/";
 
+/// The verbs of `gh issue` and `gh pr`.
+const VERBS: &str = "checkout checks close comment create delete develop diff edit list lock merge pin ready reopen review status transfer unlock unpin update-branch view";
+
 /// Why the call may not post its comment, or None for a clean one and for any other call. The
 /// reason names the kind of a leak, never its text.
 pub fn refusal(payload: &Value) -> Option<String> {
@@ -38,7 +41,10 @@ pub fn refusal(payload: &Value) -> Option<String> {
     // `shell_words` opens no `$(` inside double quotes.
     let substituted = joined.split("$(").skip(1).any(|inner| {
         let words: Vec<String> = inner.split_whitespace().map(str::to_owned).collect();
-        words.first().is_some_and(|word| basename(word) == "gh") && posts_comment(&words[1..])
+        words
+            .first()
+            .is_some_and(|word| basename(word).eq_ignore_ascii_case("gh"))
+            && posts_comment(&words[1..])
     });
     if !posts && !substituted {
         return None;
@@ -83,10 +89,16 @@ fn after_gh(words: &[String]) -> Option<&[String]> {
 
 /// Whether gh's arguments post a comment, a review or a thread reply.
 fn posts_comment(args: &[String]) -> bool {
+    // The verb is the first one gh knows after the group, so a label named `review` is none.
     let after = |group: &str, verbs: &[&str]| {
         args.iter()
             .position(|word| word == group)
-            .is_some_and(|at| args[at + 1..].iter().any(|w| verbs.contains(&w.as_str())))
+            .and_then(|at| {
+                args[at + 1..]
+                    .iter()
+                    .find(|word| VERBS.split(' ').any(|verb| verb == *word))
+            })
+            .is_some_and(|verb| verbs.contains(&verb.as_str()))
     };
     let closes_with_comment = || {
         (after("issue", &["close", "reopen"]) || after("pr", &["close", "reopen"]))
