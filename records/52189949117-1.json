@@ -1,0 +1,182 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-27T23:48:56.082Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52189949117",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52189949117",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a6ae48798825f9b0759ef2f5b23633e15836c39a",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 644,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff over 100 lines and 7 files; starts at the floor and carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "CI workflow config changed, and it decides which sandbox tests run."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Tests and a test-pinned workflow changed."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Workflow, docs prose and comments changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review of a small diff that adds code."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Issue 641 is linked and was read."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/setup_project.rs",
+      "line": "1313, 1324-1325",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "loosened-assertion-matches-non-refusal",
+      "description": "Test adequacy: with `why` set to `\"\"`, the `AGENTS.md/` case also matches the non-refusal gap `init: CLAUDE.md has no @AGENTS.md import ...` (`src/init.rs:503-505`), so it passes when the refusal it covers is gone. The surviving mutant is in `unfit_import` (`src/init.rs:171`): `.any(|name| to.as_os_str() == *name)` changed to `.any(|name| to == Path::new(name))`. The old `\"is \"` caught it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/conventions/testing.md",
+      "line": "49",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-ci-platform-statement",
+      "description": "The line reads \"A shell script or parser that runs on macOS and Linux: CI runs Linux only, so test the macOS case on a Mac.\" This PR makes that false for the crate. `.github/workflows/hooks-rs.yml` L172-176 now runs `cargo test --release --locked --no-fail-fast` on `macos-15` for every PR the `Scope` list takes. The rule is injected whenever a test file is read. It therefore keeps telling agents to check the macOS case by hand and hides that a macOS regression now turns `Sandbox (macOS)` red. The PR updated `docs/workflow.md` L117 but not this line. A grep for the same claim (\"CI runs\") under `skeleton/` finds none, so no twin needs the change.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "156",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unpinned-scope-step-id",
+      "description": "Test adequacy: deleting `id: scope` from the macOS `Scope` step leaves the suite green. `steps.scope.outputs.untouched` would then be empty, so every PR would take the Mac build the new step is there to skip. It fails open, so only runner time is lost. I checked `only_the_build_steps_wait_on_the_scope`, `the_macos_job_runs_the_whole_suite_on_the_hooks_jobs_list` and the `hooks_scope` callers in `hooks_workflow.rs` and `verify.rs`; none reads the id. To close it, add `assert!(has(job, \"Scope\", \"id: scope\"), \"the gates read no step\");` inside the `for (job, build)` loop of `only_the_build_steps_wait_on_the_scope` in `tools/hooks-rs/tests/hooks_workflow.rs`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "147-152",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicated-merge-script",
+      "description": "The macOS merge script is now identical to the `Hooks` job's, so it could be `run: &merge |` and `run: *merge`, as `Scope` is. `both_required_jobs_test_what_lands` in `hooks_workflow.rs` would then need to run the script once and assert the alias on the macOS job, because `step_script` panics on an alias.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/common/mod.rs",
+      "line": "1014-1018",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-predicate-branch",
+      "description": "The two-case predicate in `step_script` is one case, a `run: ` line ending in ` |`: `.skip_while(|line| !(line.trim().starts_with(\"run: \") && line.ends_with(\" |\")))`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/hooks_workflow.rs",
+      "line": "66-68, 109-111, 134-136",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "repeated-job-split",
+      "description": "`workflow.split_once(\"\\n  sandbox-macos:\").expect(\"the macOS job\")` now appears three times in the file; a `jobs(&workflow)` helper beside `has` would hold it once.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3802018,
+  "duration_ms": 178319,
+  "num_turns": 22,
+  "tokens": {
+    "input": 18,
+    "output": 17295,
+    "cache_read": 444065,
+    "cache_creation": 62704,
+    "total": 524082
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 70,
+      "output": 42130,
+      "cache_read": 1158292,
+      "cache_creation": 255754,
+      "cost_usd": 1.2707102
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 30,
+      "output": 14121,
+      "cache_read": 303933,
+      "cache_creation": 153233,
+      "cost_usd": 1.1094916
+    }
+  ],
+  "permission_denials": []
+}
