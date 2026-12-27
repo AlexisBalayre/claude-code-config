@@ -164,12 +164,33 @@ fn refused(args: &[String]) -> Option<&'static str> {
             || arg.starts_with("--approve=")
             || arg.starts_with('-') && !arg.starts_with("--") && arg.contains('a')
     };
+    // REST's merge paths, and GraphQL's merge and queue mutations.
+    let merges = |arg: &String| {
+        let arg = arg.to_ascii_lowercase();
+        [
+            "/merge",
+            "mergepullrequest",
+            "mergebranch",
+            "automerge",
+            "enqueuepullrequest",
+        ]
+        .iter()
+        .any(|part| arg.contains(part))
+    };
     let approving = match (group, sub) {
         ("pr", Some("review")) => args.iter().any(approves),
         ("api", _) => args.iter().any(|arg| arg.contains("APPROVE")),
         _ => false,
     };
-    approving.then_some("the bot approves no PR: an approval is the user's own")
+    if approving {
+        return Some("the bot approves no PR: an approval is the user's own");
+    }
+    let merging = match group {
+        "pr" => sub == Some("merge"),
+        "api" => args.iter().any(merges),
+        _ => false,
+    };
+    merging.then_some("the bot merges nothing: a merge uses the user's login")
 }
 
 pub fn run(args: &[String]) {

@@ -4992,6 +4992,18 @@ fn post_runs_gh_with_the_bots_token_alone() {
     ] {
         refused(args, "approves no PR");
     }
+    for args in [
+        &["pr", "merge", "5", "--squash"][..],
+        &["api", "-X", "PUT", "repos/o/r/pulls/5/merge"],
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation{enablePullRequestAutoMerge}",
+        ],
+    ] {
+        refused(args, "merges nothing");
+    }
     age(&fixture.work.join("gh-config/hosts.yml"), 56);
     refused(&comment, "claude-hooks workers");
     age(&fixture.work.join("gh-config/hosts.yml"), 54);

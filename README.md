@@ -179,7 +179,9 @@ for a day: on a public repository that publishes a private tracker's text.
 
 The review bills whoever's token `CLAUDE_CODE_OAUTH_TOKEN` holds, so the job runs **only when the actor is the
 repository owner**: the person who opened or pushed to the PR, or who commented `@claude review`.
-A PR from anyone else is skipped, spending nothing, and so is a re-run anyone else starts. The
+A PR from anyone else is skipped, spending nothing, and so is a re-run anyone else starts. One
+exception: a PR opened or marked ready by the bot that `REVIEW_APP_BOT` names
+([the App the agents post as](docs/how-to/use-the-ci-review.md#a-github-app-the-agents-post-as)). The
 repository variable `REVIEW_ALLOW_WRITE_ACTORS`, set to `true`, also lets anyone with write
 access trigger and bill it; an organization repo needs it, because its owner is the organization,
 which matches no user ([who can trigger it](docs/how-to/use-the-ci-review.md#who-can-trigger-it)).
