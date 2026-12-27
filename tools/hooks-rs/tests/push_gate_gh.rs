@@ -458,6 +458,7 @@ fn project(name: &str) -> TempDir {
     for made in ["project/x", "project/tools", "outside"] {
         std::fs::create_dir_all(dir.path().join(made)).expect("make a directory");
     }
+    std::fs::write(dir.path().join("outside/file"), "").expect("write a file");
     symlink(dir.path().join("outside"), dir.path().join("project/away")).expect("link out");
     dir
 }
@@ -494,6 +495,9 @@ fn asks_for_a_mention_after_a_cd_that_is_not_plain_or_with_git() {
         "cd x && echo 'gh pr merge 5'",
         "cd ./x/.. && echo 'gh pr merge 5'",
         "cd -P ./x && echo 'gh pr merge 5'",
+        "cd -- ./x && echo 'gh pr merge 5'",
+        "command cd ./x && echo 'gh pr merge 5'",
+        "builtin cd ./x && echo 'gh pr merge 5'",
         "cd ./x && git grep -n 'gh pr' -- a",
         "git log --grep 'gh pr' && cd ./x",
         "cd ./x && git add a && echo 'gh pr merge 5'",
@@ -515,6 +519,11 @@ fn asks_for_a_mention_after_a_cd_that_may_leave_the_project() {
         "cd ./away && echo 'gh pr merge 5'",
         "cd ./absent; echo 'gh pr merge 5'",
         "cd ./x && cd ./tools && echo 'gh pr merge 5'",
+        r#"cd ./x && cat /etc/hosts | grep -n "gh api""#,
+        r#"cd ./x && grep -n "gh api" ../../outside/file"#,
+        // Outside only from the starting directory, where a skipped `cd` leaves the shell.
+        r#"false && cd ./x; grep -n "gh api" ../outside/file"#,
+        r#"cd ./x && grep -n "gh api" ../away/file"#,
     ] {
         expect_in_project(&dir, "ask", command);
     }

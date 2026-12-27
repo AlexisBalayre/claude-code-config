@@ -479,9 +479,11 @@ fn gh_calls_ok(command: &[u8]) -> bool {
     })
 }
 
-/// Whether the call's one `cd` enters a directory of the project `CLAUDE_PROJECT_DIR` names. A
-/// sandboxed call that auto-allow runs reaches no other check of where it goes.
-fn cd_inside_project(command: &str, cwd: &str) -> bool {
+/// Whether the call's one `cd` enters a directory of the project `CLAUDE_PROJECT_DIR` names, and
+/// no file a command names lies outside it, seen from there or from `cwd`, where a `cd` that is
+/// skipped or runs in a pipe leaves the shell. A sandboxed call that auto-allow runs reaches no
+/// other check of where it goes.
+fn cd_stays_in_project(command: &str, cwd: &str) -> bool {
     let root = std::env::var("CLAUDE_PROJECT_DIR").unwrap_or_default();
     let commands = worker_reads::parse(command).unwrap_or_default();
     let mut moves = commands
@@ -490,10 +492,27 @@ fn cd_inside_project(command: &str, cwd: &str) -> bool {
     let (Some(words), None) = (moves.next(), moves.next()) else {
         return false;
     };
-    !cwd.is_empty()
-        && words.get(1).is_some_and(|target| {
-            worker_reads::inside(Path::new(cwd), target, &root).is_some_and(|dir| dir.is_dir())
-        })
+    let start = Path::new(cwd);
+    let Some(entered) = words
+        .get(1)
+        .and_then(|target| worker_reads::inside(start, target, &root))
+        .filter(|dir| !cwd.is_empty() && dir.is_dir())
+    else {
+        return false;
+    };
+    commands.iter().all(|command| {
+        let command: Vec<&str> = command.iter().map(String::as_str).collect();
+        command.first() == Some(&"cd")
+            || worker_reads::file_operands(&command)
+                .iter()
+                .all(|(word, _)| {
+                    [start, &entered].iter().all(|from| {
+                        // A word that names nothing, a pattern say, opens nothing.
+                        !from.join(word).exists()
+                            || worker_reads::inside(from, word, &root).is_some()
+                    })
+                })
+    })
 }
 
 /// Whether every `gh` the command spells has a shape `gh_calls_ok` lists, or is text that
@@ -818,7 +837,7 @@ pub fn run() {
     };
     let (cwd, command) = (cwd.as_str(), command.trim_end_matches('\n'));
 
-    if !gh_listed(command, cd_inside_project(command, cwd)) {
+    if !gh_listed(command, cd_stays_in_project(command, cwd)) {
         ask("a gh call that can merge, write a ref or print the token needs the user's go, and so does a gh shape the gate does not list, a mention in text included unless every command only reads, stages or commits.");
     }
 

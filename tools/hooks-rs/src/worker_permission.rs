@@ -17,10 +17,11 @@ const WINDOW: Duration = Duration::from_secs(30 * 60);
 
 const PUSH_SHAPE: &str = "a push is tied to HEAD only as the whole call, git push [-u|--set-upstream] <remote> <checked-out branch>, with no &&, cd, -C, path or env prefix, alias, refspec or other branch";
 
-/// Set for a call made inside a subagent, which every refusal then tells to report back.
+/// Set for a call made inside a subagent, which each refusal made from then on tells to report
+/// back.
 static SUBAGENT: AtomicBool = AtomicBool::new(false);
 
-/// The sentence every refusal of a subagent's call ends with, empty for the main session.
+/// The sentence a subagent's refusal ends with once `SUBAGENT` is set, empty for the main session.
 fn report_back() -> &'static str {
     if SUBAGENT.load(Ordering::Relaxed) {
         " This call is a subagent's: do not ask the lead for it. Use an allowed form, or report the refused call back to the session that started you."

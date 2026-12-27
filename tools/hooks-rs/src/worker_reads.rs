@@ -342,7 +342,7 @@ fn lists_named_only(command: &[&str]) -> bool {
 
 /// The words of a command that it could open as a file, the value of a `--name=value` option
 /// included, each marked when a directory there would be read through.
-fn file_operands<'a>(command: &[&'a str]) -> Vec<(&'a str, bool)> {
+pub(crate) fn file_operands<'a>(command: &[&'a str]) -> Vec<(&'a str, bool)> {
     let Some((&program, args)) = command.split_first() else {
         return Vec::new();
     };
