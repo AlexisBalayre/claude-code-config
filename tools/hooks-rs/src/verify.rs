@@ -233,7 +233,7 @@ pub fn gates(
         .map(|gate| format!("cd {krate} && {gate}"))
         .collect()
     };
-    // The review tooling's own gates, the Review tooling job's three commands: no project.env key
+    // The review tooling's own gates, the Review tooling job's three steps: no project.env key
     // could hold them, since a value there ships to adopters. Its tests read these files too, and
     // the review manifest, left out on purpose: they expect the shipped empty one.
     let read_by_tooling = [
@@ -246,11 +246,13 @@ pub fn gates(
         "plugins/review/agents/review-adjudicator.md",
     ];
     if Path::new("tools/review/package.json").is_file() && changed(base, &read_by_tooling) {
+        // Started there, not with `--dir`: Corepack reads the pinned pnpm from the starting folder,
+        // and the run's empty HOME holds no default to fall back on.
         steps.extend(
             [
-                "pnpm install --dir tools/review --frozen-lockfile",
-                "pnpm --dir tools/review typecheck",
-                "pnpm --dir tools/review test",
+                "cd tools/review && pnpm install --frozen-lockfile",
+                "cd tools/review && pnpm typecheck",
+                "cd tools/review && pnpm test",
             ]
             .map(String::from),
         );

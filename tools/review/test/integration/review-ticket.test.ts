@@ -36,6 +36,7 @@ function ticketStep(files: Record<string, string>, checkedOut: Record<string, st
     env: {
       PATH: process.env.PATH,
       HOME: root,
+      TMPDIR: process.env.TMPDIR,
       GH_TOKEN: "the-jobs-token",
       GITHUB_WORKSPACE: repo,
       GITHUB_OUTPUT: outputs,
