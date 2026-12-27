@@ -295,8 +295,10 @@ pub(crate) fn known_reads(
 fn searches(command: &[&str]) -> bool {
     match command {
         ["grep" | "egrep" | "fgrep", args @ ..] => args.iter().any(|arg| {
+            // ugrep also recurses for an `--include` glob that holds a `/`, given in the same
+            // word or the next, so every `--include` counts.
             if arg.starts_with("--") {
-                return arg.starts_with("--recursive");
+                return arg.starts_with("--recursive") || arg.starts_with("--include");
             }
             // A digit is a depth to ugrep, which then recurses.
             arg.strip_prefix('-').is_some_and(|cluster| {
