@@ -113,9 +113,13 @@ describe("the record of a round's tiers and adjudicator calls", () => {
   });
 
   it("sizes the floor by the preflight's Changed lines line", () => {
-    const written = record([result], { env: { REVIEW_CHANGED_LINE: "Changed lines: 101 across 1 reviewable files" } });
+    // Opus at medium passes a small change, so only the line's size can list it.
+    const written = record([result], {
+      summary: { reviewer_tiers: [{ ...tiers[0], model: "opus" }, tiers[1]] },
+      env: { REVIEW_CHANGED_LINE: "Changed lines: 101 across 1 reviewable files" },
+    });
     expect(descriptions(written.process_issues)).toContain(
-      "correctness ran on sonnet at medium, below the Opus high floor for a mixed diff: small",
+      "correctness ran on opus at medium, below the Opus high floor for a mixed diff: small",
     );
   });
 
