@@ -26,7 +26,7 @@ Left open, because no text shows them: a tool name built at run time (`eval "$x"
 
 ## A script no reviewer saw
 
-After every deny above, a Bash call that runs a shell script nobody reviewed gets `ask`, which `worker-permission` turns into a request for the lead's grant. It catches accidents. It is not a sandbox.
+After every deny above, a Bash call that runs a shell script nobody reviewed gets `ask`, which `worker-permission` turns into a request for the lead's grant, or, for a subagent's call, denies with no request. It catches accidents. It is not a sandbox.
 
 The call is split into commands at newlines, `;`, `&&`, `||`, `|` and `&`. A command runs a script when it is:
 
@@ -43,7 +43,7 @@ The check promises nothing for any other form, and a way past through one is by 
 
 ## A GitHub issue write under another tracker
 
-With a tracker recorded in the main checkout's `.claude/project.env` (`TRACKER_ID_PATTERN` or `WORKER_TRACKER_TOOL`, see [`worker-launch`](worker-launch.md)), the worker's ticket is not the GitHub issue of the same number, so after every deny a Bash call that holds either of these, with options anywhere before the verb or the path, gets `ask`, which `worker-permission` turns into a request for the lead's grant:
+With a tracker recorded in the main checkout's `.claude/project.env` (`TRACKER_ID_PATTERN` or `WORKER_TRACKER_TOOL`, see [`worker-launch`](worker-launch.md)), the worker's ticket is not the GitHub issue of the same number, so after every deny a Bash call that holds either of these, with options anywhere before the verb or the path, gets `ask`, which `worker-permission` turns into a request for the lead's grant, or, for a subagent's call, denies with no request:
 
 - `gh issue close`, `comment`, `delete`, `develop`, `edit`, `lock`, `pin`, `reopen`, `transfer`, `unlock` or `unpin`, on any number;
 - `gh api` with `issues/<N>` in a word, `<N>` the worker's own issue number (the digits of a tracker id such as `ENG-12`), whatever the method, so a read asks too.

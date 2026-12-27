@@ -17,10 +17,11 @@ const WINDOW: Duration = Duration::from_secs(30 * 60);
 
 const PUSH_SHAPE: &str = "a push is tied to HEAD only as the whole call, git push [-u|--set-upstream] <remote> <checked-out branch>, with no &&, cd, -C, path or env prefix, alias, refspec or other branch";
 
-/// Set for a call made inside a subagent, which every refusal then tells to report back.
+/// Set for a call made inside a subagent, which each refusal made from then on tells to report
+/// back.
 static SUBAGENT: AtomicBool = AtomicBool::new(false);
 
-/// The sentence every refusal of a subagent's call ends with, empty for the main session.
+/// The sentence a subagent's refusal ends with once `SUBAGENT` is set, empty for the main session.
 fn report_back() -> &'static str {
     if SUBAGENT.load(Ordering::Relaxed) {
         " This call is a subagent's: do not ask the lead for it. Use an allowed form, or report the refused call back to the session that started you."
@@ -954,7 +955,8 @@ pub fn run_secrets() {
         secrets_deny(&named("a secrets tool", &shown), true);
         return;
     }
-    // After every deny, which wins. The ask reaches `run`, which records it for the lead's grant.
+    // After every deny, which wins. The ask reaches `run`, which records it for the lead's grant,
+    // or denies it with no request in a subagent.
     let cwd = payload["cwd"].as_str().unwrap_or(".");
     if let Some(segment) = unreviewed_script(command, cwd) {
         pre_tool_use("ask", &named("a script no reviewer saw", &segment));
@@ -1248,11 +1250,13 @@ pub fn run() {
             // The words alone miss a `gh` the shell rewrites (`$(which gh)`, `gh${IFS}pr`,
             // `xargs gh`), so a shape the push gate does not list never reaches the lead.
             .or_else(|| {
-                (!gh_listed(command)).then(|| {
+                // A `cd` counts only where `known_reads` saw it land inside the worktree.
+                let cd = reads.is_some();
+                (!gh_listed(command, cd)).then(|| {
                     let segment = commands
                         .iter()
                         .map(|words| words.join(" "))
-                        .find(|segment| !gh_listed(segment))
+                        .find(|segment| !gh_listed(segment, cd))
                         .unwrap_or_else(|| command.to_owned());
                     ("gh in a shape the push gate does not list", segment)
                 })

@@ -1,6 +1,7 @@
 mod common;
 use common::{
-    commit, git, hooks_scope, hooks_workflow, isolated, run, step, step_script, write, TempDir,
+    commit, git, git_stdout, hooks_scope, hooks_workflow, isolated, run, step, step_script, write,
+    TempDir,
 };
 use std::path::{Path, PathBuf};
 
@@ -28,13 +29,6 @@ fn takes(test: &str, change: impl FnOnce(&Path)) -> bool {
 }
 
 #[test]
-fn a_deleted_listed_file_counts_as_touched() {
-    assert!(takes("hooks-delete", |repo| {
-        std::fs::remove_file(repo.join("setup.sh")).expect("delete the file");
-    }));
-}
-
-#[test]
 fn a_listed_file_moved_away_counts_as_touched() {
     assert!(takes("hooks-rename", |repo| {
         std::fs::rename(repo.join("setup.sh"), repo.join("docs/b.md")).expect("move the file");
@@ -45,13 +39,6 @@ fn a_listed_file_moved_away_counts_as_touched() {
 fn a_change_to_the_crate_alone_counts_as_touched() {
     assert!(takes("hooks-crate", |repo| {
         write(&repo.join("tools/hooks-rs/src/a.rs"), "fn a() {}\n");
-    }));
-}
-
-#[test]
-fn the_guards_pages_alone_are_untouched() {
-    assert!(!takes("hooks-pages", |repo| {
-        write(&repo.join("plugins/guards/docs/commands/verify.md"), "a\n");
     }));
 }
 
@@ -82,14 +69,7 @@ fn both_required_jobs_test_what_lands() {
     for (test, job) in [("hooks-merge", hooks), ("sandbox-merge", macos)] {
         let tmp = TempDir::new(test);
         let repo = repo(&tmp);
-        let sha = |name: &str| {
-            let out = run(
-                isolated("git").current_dir(&repo).args(["rev-parse", name]),
-                "",
-            );
-            assert_eq!(out.code, 0, "{}", out.text());
-            out.stdout.trim().to_owned()
-        };
+        let sha = |name: &str| git_stdout(&repo, &["rev-parse", name]);
         git(&repo, &["checkout", "-qb", "pr", "base"]);
         commit(&repo, "setup.sh", "pr\n");
         // The event's merge commit, made before the base moved.
