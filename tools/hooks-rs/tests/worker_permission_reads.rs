@@ -331,6 +331,22 @@ fn a_cd_that_can_leave_the_worktree_takes_the_grant_route() {
     ]);
 }
 
+// A mention of `gh` after a `cd` into the worktree is judged as the same call without the `cd`,
+// when neither holds a git command.
+#[test]
+fn a_gh_mention_after_a_cd_into_the_worktree_is_no_gh_call() {
+    let reads = Reads::new("wpk-cd-mention");
+    reads.assert_allowed(&[r#"cd ./src && grep -n "gh api" a.rs"#]);
+    reads.assert_users_own(&[
+        r#"cd /tmp && grep -rn "gh api" ."#,
+        r#"cd ./away && grep -n "gh api" b.rs"#,
+        r#"cd ./src && git log --grep "gh api""#,
+        r#"cd ./src && grep -n "gh api" a.rs > out"#,
+        r#"cd ./src && grep -rn "gh api" . && gh api -X POST repos/o/r/merges"#,
+    ]);
+    reads.assert_grant_route(&[r#"cd ./src && grep -rn "gh api" ."#]);
+}
+
 #[test]
 fn a_read_that_searches_for_files_takes_the_grant_route() {
     Reads::new("wpk-search").assert_grant_route(&[
@@ -341,6 +357,9 @@ fn a_read_that_searches_for_files_takes_the_grant_route() {
         "grep --recursive=x main",
         "egrep -r main",
         "grep -3 main",
+        "grep -n --include='*/*' main",
+        "grep -n --include '*/a.rs' main src/a.rs",
+        "grep -n --include=a.rs main src/a.rs",
         "grep main src",
         "cd ./src && grep main .",
         "git grep --untracked main",
@@ -1039,7 +1058,7 @@ fn a_read_of_a_file_in_the_worktree_or_an_own_handoff_is_allowed() {
         &format!("cat {root}/src/a.rs near.rs"),
         "cd ./src && cat a.rs",
         "cat src/../src/a.rs",
-        "grep -n -A2 -e main --include=a.rs --color=never src/a.rs",
+        "grep -n -A2 -e main --exclude=b.rs --color=never src/a.rs",
         "diff -u -U3 --brief src/a.rs near.rs",
         "git blame -L 1,1 src/a.rs",
         "git log -Smain --oneline",
