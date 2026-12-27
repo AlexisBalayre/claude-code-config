@@ -236,6 +236,14 @@ fn with_a_github_app_it_lists_the_bots_prs_too_or_says_they_are_not_read() {
         out.ends_with("- open PRs:\n    #7 the-users\n    #7 bots\n"),
         "{out}"
     );
+    // A worker's `gh` is the bot already: one list.
+    let mut command = fixture.hook_with_gh("");
+    command
+        .env("AGENT_WORK", &work)
+        .env("AGENT_WORKER", "w5-1")
+        .env_remove("GH_TOKEN");
+    let out = run(&mut command, "{}").stdout;
+    assert!(out.ends_with("- open PRs:\n    #7 the-users\n"), "{out}");
 }
 
 #[test]

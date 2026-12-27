@@ -25,8 +25,8 @@ fn ask(reason: &str) -> ! {
 
 /// Whether the repository of the call's folder `cwd` sets a GitHub App.
 fn has_app(cwd: &str) -> bool {
-    let cwd = Path::new(if cwd.is_empty() { "." } else { cwd });
-    Config::main_checkout(cwd).is_some_and(|main| app_token::app_id(&Config::load(main)).is_some())
+    Config::main_checkout(Path::new(cwd))
+        .is_some_and(|main| app_token::app_id(&Config::load(main)).is_some())
 }
 
 pub(crate) fn is_word(c: u8) -> bool {
@@ -816,7 +816,7 @@ pub fn run() {
 
     // A guard of the habit: the text shows the write, and a script or another client would not.
     if gh_posts(command) && !in_worker() && has_app(cwd) {
-        decide("deny", "with a GitHub App set, comments, issues and PRs post as its bot: run `.claude/bin/claude-hooks post` followed by the same words without `gh`. An approving review is the user's own.");
+        decide("deny", "with a GitHub App set, comments, issues and PRs post as its bot: run `.claude/bin/claude-hooks post` followed by the same words without `gh`. An approving review, and a review request other than an inline `@claude review`, are the user's own.");
     }
 
     if !gh_listed(command) {

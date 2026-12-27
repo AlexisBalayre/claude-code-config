@@ -19,7 +19,7 @@ Commits and pushes keep your name and key, and a merge you approve uses your log
    | Pull requests | read and write |
 
    Contents write would let the bot merge and push.
-3. Generate a private key, and move the downloaded file to `private/github-app.pem` in the state directory (`~/.agent-work/<repository folder name>/` unless `AGENT_WORK` says otherwise), with `chmod 600`. No worker can read that folder.
+3. Generate a private key, and move the downloaded file to `private/github-app.pem` in the state directory (`~/.agent-work/<repository folder name>/` unless `AGENT_WORK` says otherwise), with `chmod 600`. Every worker launch on your machine denies reads of `~/.agent-work/*/private`; a state directory moved elsewhere by `AGENT_WORK`, and a project on an older `claude-hooks`, are not covered.
 
 ## Turn it on
 
@@ -27,7 +27,7 @@ Commits and pushes keep your name and key, and a merge you approve uses your log
 2. Restart `.claude/bin/claude-hooks workers`: its `watch` window renews the token, which lasts an hour.
 3. Relaunch the running workers.
 
-A worker then holds no GitHub token of yours; the launch refuses an `allowRead` entry that would give it one.
+A worker then gets none of your GitHub tokens: the launch unsets the variables that hold one and refuses an `allowRead` entry that reopens a store of one. A token you keep in another readable file, such as a settings file or a shell profile, stays readable.
 The lead writes through [`claude-hooks post`](../../plugins/guards/docs/commands/post.md), and its `gh` writes are denied.
 `gh pr ready`, resolving a review thread, `@claude review`, approvals and merges stay yours.
 A write to another repository is yours too: run it in your own terminal.

@@ -6,7 +6,7 @@ Asks the user before a push that can create a branch on `origin`, unless the bra
 The lead's `merge-poll` drops a merged PR's line and `worktree-remove` a deleted branch's, each from the state directory's `approved-plans` and from another file `$AGENT_APPROVED_PLANS` names.
 Only a plain `git push origin <branch>`, alone in its call, can skip the prompt.
 
-With `GITHUB_APP_ID` set, outside a worker, a `gh` call that writes an issue, a PR or a comment under the user's login is denied, naming [`post`](post.md): `issue create`, `comment`, `edit` and `close`; `pr create`, `edit`, `review` and `comment` (but a lone `@claude review` or `@claude review full`); and the `gh api` writes of the same, REST or GraphQL.
+With `GITHUB_APP_ID` set, outside a worker, a `gh` call that writes an issue, a PR or a comment under the user's login is denied, naming [`post`](post.md): `issue create`, `comment`, `edit`, `close` and `reopen`; `pr create`, `edit`, `review`, `close`, `reopen` and `comment` (but a lone `@claude review` or `@claude review full`; any other review request is yours to post); and the `gh api` writes of the same, REST or GraphQL.
 `pr ready` and resolving a thread stay under the user's login.
 The deny reads command text: it guards a habit, not a lead set on writing.
 

@@ -98,8 +98,39 @@ fn with_a_github_app_denies_a_write_under_the_users_login() {
             r#"gh api graphql -f query='mutation{addComment(input:{subjectId:"x",body:"y"}){clientMutationId}}'"#,
             r#"gh api graphql -f query='mutation{addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:"x",body:"y"}){clientMutationId}}'"#,
             r#"gh api graphql -f query='mutation { createIssue (input:{repositoryId:"x",title:"y"}){clientMutationId}}'"#,
+            "gh issue reopen 5 --comment x",
+            "gh pr new --fill",
+            "gh pr $v 5",
+            "gh pr close 5 -c x",
+            "gh pr reopen 5 -c x",
+            // A write after a call the gate would only ask about.
+            "gh pr merge 5; gh issue comment 5 --body b",
+            // Each way `gh api` comes to send.
+            "gh api repos/o/r/issues --input body.json",
+            "gh api repos/o/r/issues --field title=t",
+            "gh api repos/o/r/issues --raw-field title=t",
+            "gh api repos/o/r/issues -F title=t",
+            "gh api --method DELETE repos/o/r/issues/comments/1",
+            "gh api https://api.github.com/repos/o/r/issues -f title=t",
+            "gh api -X PATCH repos/o/r/comments/1 -f body=b",
         ],
     );
+    for name in [
+        "updateIssue",
+        "closeIssue",
+        "reopenIssue",
+        "deleteIssue",
+        "createPullRequest",
+        "updatePullRequest",
+        "closePullRequest",
+        "reopenPullRequest",
+        "submitPullRequestReview",
+        "dismissPullRequestReview",
+    ] {
+        let command =
+            format!("gh api graphql -f query='mutation{{{name}(input:{{}}){{clientMutationId}}}}'");
+        assert_with_app(&cwd, "deny", &[&command]);
+    }
 }
 
 #[test]

@@ -296,9 +296,6 @@ pub fn run(args: &[String]) {
     };
     let work =
         agent_work(main).unwrap_or_else(|| fail("no state directory: set AGENT_WORK".into()));
-    if let Err(error) = std::fs::create_dir_all(&work) {
-        fail(format!("{}: {error}", work.display()))
-    }
     refresh(main, &work, &id).unwrap_or_else(|error| fail(error));
 }
 

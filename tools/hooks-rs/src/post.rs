@@ -132,17 +132,18 @@ pub(crate) fn writes(rest: &[u8]) -> bool {
     // A sub-command the shell has yet to expand may be any.
     match group {
         "issue" => {
-            ["create", "new", "comment", "edit", "close"].contains(&sub) || sub.contains('$')
+            ["create", "new", "comment", "edit", "close", "reopen"].contains(&sub)
+                || sub.contains('$')
         }
         "pr" if sub == "comment" => !asks_review(&words),
-        "pr" => ["create", "new", "edit", "review"].contains(&sub) || sub.contains('$'),
+        "pr" => {
+            ["create", "new", "edit", "review", "close", "reopen"].contains(&sub)
+                || sub.contains('$')
+        }
         "api" => api_writes(&words),
         _ => false,
     }
 }
-
-/// These print the token, or write the folder or the user's own `gh` setup.
-const REFUSED: [&str; 4] = ["auth", "alias", "config", "extension"];
 
 /// Why `args` do not run as the bot.
 fn refused(args: &[String]) -> Option<&'static str> {
@@ -156,7 +157,7 @@ fn refused(args: &[String]) -> Option<&'static str> {
         }
     };
     let (group, sub) = (plain().unwrap_or(""), plain());
-    if REFUSED.contains(&group) || group == "ext" {
+    if ["auth", "alias", "config", "extension", "ext"].contains(&group) {
         return Some("it can print the token or change gh's setup");
     }
     let approves = |arg: &String| {

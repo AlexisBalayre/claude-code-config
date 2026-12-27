@@ -128,7 +128,7 @@ fn run_within(command: &mut Command, limit: Duration) -> std::io::Result<Option<
 }
 
 /// One pass: `app-token` with a GitHub App set, `merge-poll`, then `board --changes --append`, each appending what it reports to the
-/// inbox. The beat is written only when both commands succeeded, so a watch that fails every cycle
+/// inbox. The beat is written only when every command succeeded, so a watch that fails every cycle
 /// shows as down. A command past `limit` ends the pass.
 fn cycle(exe: &Path, main: &Path, work: &Path, limit: Duration, log: &mut dyn Write) {
     let mut ok = true;
