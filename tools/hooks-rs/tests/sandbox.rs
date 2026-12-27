@@ -1204,6 +1204,19 @@ fn runs_no_program_of_a_repository_planted_below_the_checkout() {
     assert!(!marker.exists(), "{}", out.text());
     assert!(out.stderr.contains("leaves the checkout"), "{}", out.text());
 
+    // A link named `.worktrees` leads out too, to what is no worktree of this repository.
+    symlink(fixture.path("outside"), fixture.path("r/.worktrees")).expect("link");
+    let mut command = hook("verify");
+    command
+        .current_dir(fixture.path("r/.worktrees/planted"))
+        .env("PWD", fixture.path("r/.worktrees/planted"))
+        .env("HOME", fixture.path("home"))
+        .env("VERIFY_SANDBOX", "off");
+    let out = run(&mut command, "");
+    assert!(!marker.exists(), "{}", out.text());
+    assert!(out.stderr.contains("leaves the checkout"), "{}", out.text());
+    fs::remove_file(fixture.path("r/.worktrees")).expect("unlink");
+
     // With no profile anywhere above, the outermost repository counts.
     fs::remove_file(fixture.path("r/.claude/project.env")).expect("remove");
     plant("r/plain");

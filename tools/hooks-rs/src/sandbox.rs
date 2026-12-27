@@ -253,9 +253,13 @@ pub fn refuse_planted() {
     let pwd = std::env::var_os("PWD").map(PathBuf::from);
     let pwd = pwd.filter(|pwd| pwd.is_absolute() && same_place(pwd, &cwd));
     let left = pwd.as_deref().and_then(checkout_above);
-    // `.worktrees` may itself be a link, as `anchor_here` allows.
-    let holds =
-        |left: &Path| cwd.starts_with(real(left)) || cwd.starts_with(real(left.join(".worktrees")));
+    // `.worktrees` may itself be a link, as `anchor_here` allows: what it leads to counts only
+    // where it shares the repository.
+    let holds = |left: &Path| {
+        cwd.starts_with(real(left))
+            || cwd.starts_with(real(left.join(".worktrees")))
+                && checkout_above(&cwd).is_some_and(|own| common_dir(own) == common_dir(left))
+    };
     if let Some(left) = left.filter(|left| !holds(left)) {
         eprintln!(
             "verify: red: this folder is reached through a link that leaves the checkout {}: run verify from the checkout.",
