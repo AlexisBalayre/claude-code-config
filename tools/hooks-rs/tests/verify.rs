@@ -27,7 +27,7 @@ echo \"${GATE_LOCK_HELD:+locked }$(basename \"$PWD\"): cargo $*\" >>\"$STUB_CALL
 ";
 // Stands in for the real pnpm, so a tooling gate installs nothing, and logs the same way.
 const PNPM: &str = "#!/bin/bash
-echo \"${GATE_LOCK_HELD:+locked }pnpm $*\" >>\"$STUB_CALLS\"
+echo \"${GATE_LOCK_HELD:+locked }$(basename \"$PWD\"): pnpm $*\" >>\"$STUB_CALLS\"
 [ \"pnpm $*\" != \"${STUB_FAIL:-}\" ]
 ";
 
@@ -584,9 +584,9 @@ fn names_a_red_crate_gate_and_stamps_nothing() {
 }
 
 const TOOLING_GATES: [&str; 3] = [
-    "locked pnpm install --dir tools/review --frozen-lockfile",
-    "locked pnpm --dir tools/review typecheck",
-    "locked pnpm --dir tools/review test",
+    "locked review: pnpm install --frozen-lockfile",
+    "locked review: pnpm typecheck",
+    "locked review: pnpm test",
 ];
 
 /// A repo whose trunk holds the review package, then one commit of `path`.
@@ -658,11 +658,11 @@ fn runs_no_tooling_gate_without_the_review_package() {
 #[test]
 fn names_a_red_tooling_gate_and_stamps_nothing() {
     let repo = tooling_repo("tooling-red", "tools/review/a.txt");
-    let out = repo.verify(&[("STUB_FAIL", "pnpm --dir tools/review typecheck")]);
+    let out = repo.verify(&[("STUB_FAIL", "pnpm typecheck")]);
     assert_eq!(out.code, 1);
     assert_eq!(
         last_line(&out),
-        "verify: red: pnpm --dir tools/review typecheck"
+        "verify: red: cd tools/review && pnpm typecheck"
     );
     assert!(
         !repo.calls().contains(&TOOLING_GATES[2].to_owned()),
