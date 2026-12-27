@@ -217,13 +217,28 @@ fn a_link_left_in_the_main_checkout_reopens_nothing() {
     symlink(dir.0.join("other"), main.join("bin")).expect("link");
     let path = std::env::join_paths([main.join("bin"), main.join("tools/bin")]);
     let closed = [dir.0.clone()];
-    let open = toolchain(&path.expect("join"), &closed, &[], Some(&main));
+    let open = toolchain(&path.expect("join"), &closed, &[], &[main.clone()]);
     assert!(open.contains(&main.join("tools/bin")), "{open:?}");
     assert!(!open.contains(&dir.0.join("other")), "{open:?}");
 }
 
 fn rules_of(checkout: &Path, main: &Path) -> Result<Rules, String> {
     rules(checkout, &[], Some(main), true, &[], "", "")
+}
+
+#[test]
+fn the_rules_follow_no_link_of_the_main_checkout() {
+    let dir = Dir::new("main-read");
+    dir.write("main/secret/key");
+    dir.write("out/file");
+    let main = dir.0.join("main");
+    symlink("secret", main.join("notes")).expect("link");
+    git_in(&dir.0, &["init", "-q", "out"]);
+    let reads = main.join("notes").display().to_string();
+    let out = dir.0.join("out");
+    let rules = rules(&out, &[], Some(&main), false, &[], &reads, "").expect("rules");
+    let secret = main.join("secret");
+    assert!(!rules.open.contains(&secret), "{:?}", rules.open);
 }
 
 #[test]
@@ -255,7 +270,7 @@ fn a_path_entry_a_branch_writes_reopens_nothing() {
     symlink(dir.0.join("other"), dir.0.join("co/bin")).expect("link");
     let path = std::env::join_paths([dir.0.join("co/bin"), dir.0.join("tools/bin")]);
     let closed = [dir.0.clone()];
-    let open = toolchain(&path.expect("join"), &closed, &[dir.0.join("co")], None);
+    let open = toolchain(&path.expect("join"), &closed, &[dir.0.join("co")], &[]);
     assert!(open.contains(&dir.0.join("tools/bin")), "{open:?}");
     assert!(!open.contains(&dir.0.join("other")), "{open:?}");
 }
@@ -288,7 +303,7 @@ fn a_hidden_file_that_moved_is_seen() {
         locked: Vec::new(),
         hidden: vec![dir.0.join("cfg/.env"), PathBuf::from("/dev/null")],
     };
-    let pins = pins(&rules);
+    let pins = pins(&rules, true);
     assert_eq!(pins.len(), 1, "{pins:?}");
     assert_eq!(moved(&pins), None);
     fs::rename(dir.0.join("cfg"), dir.0.join("cfg2")).expect("move");
@@ -344,4 +359,49 @@ fn a_signal_from_before_the_command_reaches_it() {
     let status = child.wait().expect("wait");
     GROUP.store(0, Ordering::SeqCst);
     assert_eq!(status.signal(), Some(libc::SIGTERM));
+}
+
+#[test]
+fn the_walk_skips_packages_everywhere_and_git_folders_at_the_top_only() {
+    let dir = Dir::new("skips");
+    git_in(&dir.0, &["init", "-q"]);
+    let skipped = [
+        "node_modules/.env",
+        "a/node_modules/.env",
+        "target/.env",
+        "a/target/.env",
+        ".git/.env",
+        ".worktrees/x/.env",
+    ];
+    let walked = ["a/.git/.env", "a/.worktrees/x/.env"];
+    for name in skipped.iter().chain(&walked) {
+        dir.write(name);
+    }
+    let hidden = live_secrets(&dir.0, "").expect("list the secrets");
+    for name in skipped {
+        assert!(!hidden.contains(&dir.0.join(name)), "{name}: {hidden:?}");
+    }
+    for name in walked {
+        assert!(hidden.contains(&dir.0.join(name)), "{name}: {hidden:?}");
+    }
+}
+
+#[test]
+fn a_worktree_kept_elsewhere_is_closed_and_one_inside_hidden() {
+    let dir = Dir::new("elsewhere");
+    let main = dir.0.join("main");
+    git_in(&dir.0, &["init", "-q", "main"]);
+    git_in(&main, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    git_in(&main, &["worktree", "add", "-q", "../out"]);
+    git_in(&main, &["worktree", "add", "-q", "inner"]);
+    // A worker writes `.git`, so an entry may name a folder that holds the checkout.
+    let planted = main.join(".git/worktrees/planted/gitdir");
+    dir.write("main/.git/worktrees/planted/gitdir");
+    fs::write(planted, format!("{}/.git\n", dir.0.display())).expect("plant an entry");
+
+    let rules = rules_of(&main, &main).expect("rules");
+    let (out, inner) = (dir.0.join("out"), main.join("inner"));
+    assert!(rules.closed.contains(&out), "{:?}", rules.closed);
+    assert!(rules.hidden.contains(&inner), "{:?}", rules.hidden);
+    assert!(!rules.closed.contains(&dir.0), "{:?}", rules.closed);
 }

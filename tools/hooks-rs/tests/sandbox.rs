@@ -1012,6 +1012,88 @@ fn a_path_entry_of_a_worktree_kept_elsewhere_stays_closed() {
     assert_eq!(out.code, 0, "{}", out.text());
 }
 
+/// An earlier run's gate can leave a repository below the checkout, whose config names programs.
+/// The refusal comes before any sandbox, so this needs none.
+#[test]
+fn runs_no_program_of_a_repository_planted_below_the_checkout() {
+    let fixture = Fixture::new("planted-repo", "TEST_CMD=\"true\"\n");
+    write(&fixture.path("r/.gitignore"), "out.log\nsub/\nbare/\n");
+    fixture.commit();
+    let (marker, monitor) = (fixture.path("ran"), fixture.path("monitor"));
+    let script = format!("#!/bin/sh\n: >'{}'\n", marker.display());
+    executable(&monitor, &script);
+    let monitor = monitor.display().to_string();
+    for name in ["r/sub", "r/bare"] {
+        write(&fixture.path(name).join("file"), "x\n");
+        // A gate can plant a profile beside its repository.
+        write(&fixture.path(name).join(".claude/project.env"), "");
+    }
+
+    let sub = fixture.path("r/sub");
+    git(&sub, &["init", "-q"]);
+    git(&sub, &["add", "-A"]);
+    git(&sub, &["commit", "-qm", "planted"]);
+    git(&sub, &["config", "core.fsmonitor", &monitor]);
+    // A bare layout with no `.git`, which git takes as a repository too.
+    let bare = fixture.path("r/bare");
+    git(&bare, &["init", "-q", "--bare"]);
+    git(&bare, &["config", "core.bare", "false"]);
+    git(&bare, &["config", "core.worktree", "."]);
+    git(&bare, &["add", "file"]);
+    git(&bare, &["config", "core.fsmonitor", &monitor]);
+
+    for tree in ["r/sub", "r/bare"] {
+        let _ = fs::remove_file(&marker);
+        let mut command = hook("verify");
+        command
+            .current_dir(fixture.path(tree))
+            .env("HOME", fixture.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        let out = run(&mut command, "");
+        assert!(!marker.exists(), "{tree}: {}", out.text());
+        assert_ne!(out.code, 0, "{tree}: {}", out.text());
+    }
+}
+
+/// What shares the repository of the checkout above it, or is above none, verifies as before.
+#[test]
+fn verifies_from_a_subfolder_of_what_is_not_planted() {
+    let fixture = Fixture::new("subfolders", "TEST_CMD=\"true\"\n");
+    write(&fixture.path("r/docs/page"), "x\n");
+    write(&fixture.path("r/.gitignore"), "out.log\n.worktrees/\n");
+    fixture.commit();
+    let r = fixture.path("r");
+    git(&fixture.path(""), &["init", "-q", "lib"]);
+    write(&fixture.path("lib/docs/page"), "x\n");
+    git(&fixture.path("lib"), &["add", "-A"]);
+    git(&fixture.path("lib"), &["commit", "-qm", "lib"]);
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    git(&r, &[&add[..], &["../lib", "mod"]].concat());
+    fixture.commit();
+    git(&r, &["worktree", "add", "-q", ".worktrees/x"]);
+    git(&r, &["worktree", "add", "-q", "../wt"]);
+    git(
+        &fixture.path(""),
+        &["clone", "-q", "--separate-git-dir=store", "r", "sep"],
+    );
+
+    for tree in [
+        "r/docs",
+        "r/.worktrees/x/docs",
+        "wt/docs",
+        "r/mod/docs",
+        "sep/docs",
+    ] {
+        let mut command = hook("verify");
+        command
+            .current_dir(fixture.path(tree))
+            .env("HOME", fixture.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 0, "{tree}: {}", out.text());
+    }
+}
+
 /// Each canary refuses a tool that contains all but what that canary tries.
 #[test]
 fn every_canary_decides() {

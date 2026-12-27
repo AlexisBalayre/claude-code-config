@@ -91,6 +91,33 @@ fn under(path: &Path, roots: &[PathBuf]) -> bool {
         .iter()
         .flat_map(|root| [root.clone(), real(root)])
         .collect();
+    walk(path, |at, _| {
+        // Resolved too: that gives the name the disk holds, on one that folds case.
+        let led = real(at);
+        roots
+            .iter()
+            .any(|root| at.starts_with(root) || led.starts_with(root))
+    })
+}
+
+/// Whether the absolute `path` goes through a link kept below one of `roots`, folders a branch
+/// writes or an earlier run wrote: that link leads wherever its writer chose.
+fn linked(path: &Path, roots: &[PathBuf]) -> bool {
+    let roots: Vec<PathBuf> = roots.iter().map(real).collect();
+    walk(path, |at, link| {
+        let (true, Some(parent), Some(name)) = (link, at.parent(), at.file_name()) else {
+            return false;
+        };
+        let here = real(parent).join(name);
+        roots
+            .iter()
+            .any(|root| here.starts_with(root) && here != *root)
+    })
+}
+
+/// Go through the absolute `path`, following links, until `stop` takes one of its steps, which it
+/// is told to be a link or not.
+fn walk(path: &Path, stop: impl Fn(&Path, bool) -> bool) -> bool {
     let parts = |path: &Path| {
         let parts = path.components().rev();
         parts
@@ -106,15 +133,11 @@ fn under(path: &Path, roots: &[PathBuf]) -> bool {
         } else {
             at.push(part);
         }
-        // Resolved too: that gives the name the disk holds, on one that folds case.
-        let led = real(&at);
-        if roots
-            .iter()
-            .any(|root| at.starts_with(root) || led.starts_with(root))
-        {
+        let link = std::fs::read_link(&at);
+        if stop(&at, link.is_ok()) {
             return true;
         }
-        if let Ok(target) = std::fs::read_link(&at) {
+        if let Ok(target) = link {
             links += 1;
             // A loop of links is nothing to run or open.
             if links > 40 {
@@ -127,17 +150,25 @@ fn under(path: &Path, roots: &[PathBuf]) -> bool {
     false
 }
 
-/// The main checkout of `tree`'s repository and its worktrees, wherever kept, read from git's
-/// files: no `git` on `PATH` is trusted yet.
-fn checkouts(tree: &Path) -> Vec<PathBuf> {
-    let read = |file: PathBuf| std::fs::read_to_string(file).ok();
+fn read(file: PathBuf) -> Option<String> {
+    std::fs::read_to_string(file).ok()
+}
+
+/// The git directory `tree`'s repository shares among its worktrees, read from git's files.
+fn common_dir(tree: &Path) -> PathBuf {
     let dotgit = tree.join(".git");
     let git_dir = read(dotgit.clone())
         .and_then(|text| Some(tree.join(text.strip_prefix("gitdir: ")?.trim_end())))
         .unwrap_or(dotgit);
     let common = read(git_dir.join("commondir"))
         .map_or_else(|| git_dir.clone(), |dir| git_dir.join(dir.trim_end()));
-    let common = real(common);
+    real(common)
+}
+
+/// The main checkout of `tree`'s repository and its worktrees, wherever kept, read from git's
+/// files: no `git` on `PATH` is trusted yet.
+fn checkouts(tree: &Path) -> Vec<PathBuf> {
+    let common = common_dir(tree);
     let main = common.parent().filter(|_| common.ends_with(".git"));
     let entries = std::fs::read_dir(common.join("worktrees"));
     let others = entries.into_iter().flatten().flatten().filter_map(|entry| {
@@ -181,6 +212,37 @@ pub fn trust_path() {
     }
     if let Ok(trusted) = std::env::join_paths(trusted) {
         std::env::set_var("PATH", trusted);
+    }
+}
+
+/// Stop where git takes, for this folder, a repository other than the one of the checkout around
+/// it. A step can leave one below a checkout, and its config names programs git runs.
+pub fn refuse_planted() {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let ours = |dir: &&Path| dir.join(".git").exists() && dir.join(".claude/project.env").exists();
+    // The outermost: a planted repository may bring its own project.env.
+    let Some(outer) = cwd.ancestors().filter(ours).last() else {
+        return;
+    };
+    let common = common_dir(outer);
+    for flag in ["--git-dir", "--git-common-dir"] {
+        // Not this run's pin: what git finds here by itself.
+        let out = Command::new("git")
+            .args(["rev-parse", "--path-format=absolute", flag])
+            .output();
+        let Some(out) = out.ok().filter(|out| out.status.success()) else {
+            continue;
+        };
+        let found = String::from_utf8_lossy(&out.stdout);
+        let found = Path::new(found.trim_end_matches('\n'));
+        if !real(found).starts_with(&common) {
+            eprintln!(
+                "verify: red: git takes {} as this folder's repository, not the one of {}: delete it if a run left it there, or run verify from the checkout.",
+                found.display(),
+                outer.display()
+            );
+            exit(1);
+        }
     }
 }
 
@@ -249,13 +311,30 @@ fn rustup_home() -> Option<PathBuf> {
         .or_else(|| home().map(|home| home.join(".rustup")))
 }
 
+/// Where `path`, which is to be reopened, leads. Nothing where it goes through a link of `links`,
+/// and a word on it where that leaves something closed.
+fn reopened(path: PathBuf, closed: &[PathBuf], links: &[PathBuf]) -> Option<PathBuf> {
+    if !linked(&path, links) {
+        return Some(real(path));
+    }
+    let target = real(&path);
+    if target.exists() && closed.iter().any(|root| target.starts_with(root)) {
+        eprintln!(
+            "verify: {} goes through a link of a checkout, so it is not reopened: name {} in VERIFY_ALLOWED_READS.",
+            path.display(),
+            target.display()
+        );
+    }
+    None
+}
+
 /// The toolchain folders of `PATH` that lie in a closed folder. A `bin` brings its `lib`,
 /// `libexec` and `include`, never its parent, which may hold credentials.
 fn toolchain(
     path: &OsStr,
     closed: &[PathBuf],
     branches: &[PathBuf],
-    main: Option<&Path>,
+    links: &[PathBuf],
 ) -> Vec<PathBuf> {
     let mut open = Vec::new();
     for entry in std::env::split_paths(path).filter(|entry| entry.is_absolute()) {
@@ -263,14 +342,9 @@ fn toolchain(
         if under(&entry, branches) {
             continue;
         }
-        // An earlier run in the main checkout may have left a link there: what goes through it
-        // reopens only what stays there.
-        if main.is_some_and(|main| {
-            under(&entry, &[main.to_path_buf()]) && !real(&entry).starts_with(real(main))
-        }) {
+        let Some(entry) = reopened(entry, closed, links) else {
             continue;
-        }
-        let entry = real(entry);
+        };
         // A folder that holds a closed one would reopen it whole.
         if !closed.iter().any(|root| entry.starts_with(root))
             || closed.iter().any(|root| root.starts_with(&entry))
@@ -279,7 +353,9 @@ fn toolchain(
         }
         if entry.ends_with("bin") {
             if let Some(parent) = entry.parent() {
-                open.extend(["lib", "libexec", "include"].map(|name| parent.join(name)));
+                let beside = ["lib", "libexec", "include"].map(|name| parent.join(name));
+                // `bwrap` binds what a linked one leads to.
+                open.extend(beside.into_iter().filter(|dir| !linked(dir, links)));
             }
         }
         open.push(entry);
@@ -475,6 +551,27 @@ fn rules(
         .chain(state)
         .chain(main.map(real))
         .collect();
+    // Every other worktree, wherever kept: other branches write them. `.git` is writable to a
+    // worker, so none of its entries closes a folder that holds this checkout or the main one.
+    let main = main.map(real);
+    let held: Vec<&PathBuf> = [Some(&checkout), main.as_ref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut others: Vec<PathBuf> = held
+        .iter()
+        .flat_map(|tree| checkouts(tree))
+        .map(real)
+        .filter(|tree| tree.is_dir() && !held.iter().any(|ours| ours.starts_with(tree)))
+        .collect();
+    others.sort();
+    others.dedup();
+    // One inside the checkout is hidden: what is closed there is reopened with the checkout.
+    let (inside, outside): (Vec<PathBuf>, Vec<PathBuf>) = others
+        .iter()
+        .cloned()
+        .partition(|tree| tree.starts_with(&checkout));
+    closed.extend(outside);
     closed.sort();
     closed.dedup();
     let mut writable = vec![checkout.clone()];
@@ -482,16 +579,22 @@ fn rules(
     if let Some(target) = std::env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty()) {
         writable.push(own_dir(&checkout.join(target), &checkout)?);
     }
-    // Other branches write the worktrees.
     let mut branches = writable.clone();
-    branches.extend(main.map(|main| main.join(".worktrees")));
-    let mut open = toolchain(&gate_path(), &closed, &branches, main);
+    branches.extend(main.as_ref().map(|main| main.join(".worktrees")));
+    branches.extend(others);
+    // An earlier run in the main checkout may have left a link anywhere in it.
+    let links: Vec<PathBuf> = branches.iter().cloned().chain(main).collect();
+    let mut open = toolchain(&gate_path(), &closed, &branches, &links);
     if cfg!(target_os = "linux") {
         open.extend(resolvers(Path::new("/etc/resolv.conf")));
     }
     open.extend(rustup_home().map(real));
     open.extend(git_dirs.iter().map(real));
-    open.extend(reads.split_whitespace().map(expand));
+    open.extend(
+        reads
+            .split_whitespace()
+            .filter_map(|path| reopened(checkout.join(from_home(path)), &closed, &links)),
+    );
     let mut locked = vec![checkout.join(".git")];
     locked.extend(git_dirs.iter().map(real));
     // The globs among them name files of a checkout, which `live_secrets` finds.
@@ -500,6 +603,9 @@ fn rules(
         .filter(|path| !path.contains('*'))
         .map(|path| expand(path))
         .collect();
+    // `live_secrets` hides `.worktrees` whole.
+    let kept = checkout.join(".worktrees");
+    hidden.extend(inside.into_iter().filter(|tree| !tree.starts_with(&kept)));
     if live {
         // A link here would reopen what it leads to, and an absent folder would stay writable.
         locked.push(own_dir(&checkout.join(".claude"), &checkout)?);
@@ -514,11 +620,16 @@ fn rules(
     })
 }
 
-fn expand(path: &str) -> PathBuf {
+/// `path` with a leading `~/` taken from the home folder.
+fn from_home(path: &str) -> PathBuf {
     match (path.strip_prefix("~/"), home()) {
-        (Some(rest), Some(home)) => real(home.join(rest)),
-        _ => real(path),
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(path),
     }
+}
+
+fn expand(path: &str) -> PathBuf {
+    real(from_home(path))
 }
 
 /// `path` as a string of a seatbelt profile.
@@ -847,27 +958,45 @@ fn keys(config: &Config, own: bool) -> [String; 3] {
     })
 }
 
-/// The hidden files that the code could move with a folder above them, each with its inode.
-static PINS: OnceLock<Vec<(PathBuf, u64)>> = OnceLock::new();
+/// A hidden file the code could move or lead elsewhere: its path, where that resolves, and its
+/// inode where one is kept.
+#[derive(Debug)]
+struct Pin {
+    path: PathBuf,
+    leads: Option<PathBuf>,
+    inode: Option<u64>,
+}
 
-fn pins(rules: &Rules) -> Vec<(PathBuf, u64)> {
+static PINS: OnceLock<Vec<Pin>> = OnceLock::new();
+
+fn pins(rules: &Rules, inodes: bool) -> Vec<Pin> {
     rules
         .hidden
         .iter()
         .filter(|path| rules.writable.iter().any(|root| path.starts_with(root)))
-        .filter_map(|path| Some((path.clone(), path.symlink_metadata().ok()?.ino())))
+        .filter_map(|path| {
+            let inode = path.symlink_metadata().ok()?.ino();
+            Some(Pin {
+                path: path.clone(),
+                leads: path.canonicalize().ok(),
+                inode: inodes.then_some(inode),
+            })
+        })
         .collect()
 }
 
-/// The first of `pins` that is no longer the file it was: a mask by its path would miss it.
-fn moved(pins: &[(PathBuf, u64)]) -> Option<&Path> {
+/// The first of `pins` that is no longer the file it was, or no longer leads where it did: a mask
+/// by its path would miss it.
+fn moved(pins: &[Pin]) -> Option<&Path> {
     pins.iter()
-        .find(|(path, inode)| {
-            !path
-                .symlink_metadata()
-                .is_ok_and(|meta| meta.ino() == *inode)
+        .find(|pin| {
+            let same = pin.path.symlink_metadata().is_ok_and(|meta| {
+                pin.inode.is_none_or(|inode| meta.ino() == inode)
+                    && pin.path.canonicalize().ok() == pin.leads
+            });
+            !same
         })
-        .map(|(path, _)| path.as_path())
+        .map(|pin| pin.path.as_path())
 }
 
 /// Make the sandbox for the branch's code in `checkout`, which `command` and `wrap` then apply.
@@ -919,10 +1048,9 @@ pub fn enter(
         let rules = rules(checkout, git_dirs, main, live, &folders, &reads, &deps)?;
         let words = prefix(tool, &rules, &scratch, &cargo, data.as_deref())?;
         canaries(&words, &scratch)?;
-        // macOS denies the move itself.
-        if cfg!(target_os = "linux") {
-            let _ = PINS.set(pins(&rules));
-        }
+        // macOS denies the move of a hidden file, so there an editor's save, which changes the
+        // inode, turns no run red. Neither system stops a link on the way from being repointed.
+        let _ = PINS.set(pins(&rules, cfg!(target_os = "linux")));
         Ok(words)
     };
     match build() {
