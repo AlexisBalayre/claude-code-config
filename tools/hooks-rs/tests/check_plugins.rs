@@ -838,6 +838,7 @@ fn measures_each_description_form_the_repository_uses() {
              allowed-tools: Bash(git *), Read\nargument-hint: \"[e.g. 'x']\"\n---\n",
         ),
         ("quoted", "---\ndescription: \"Reads it\"\n---\n"),
+        ("single-quoted", "---\ndescription: 'Reads it'\n---\n"),
         ("crlf", "---\r\ndescription: Reads it\r\n---\r\n"),
     ] {
         repo.write(&format!(".claude/agents/{case}.md"), text);
