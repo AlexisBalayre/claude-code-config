@@ -1,0 +1,166 @@
+{
+  "schema_version": 18,
+  "timestamp": "2026-12-27T21:01:02.585Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52170133630",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52170133630",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e4d30970d61f8b818ce0032023ad414462ce385d",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 637,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Permission-hook logic changed on a mixed diff; carried the depth lens (10 files)."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Hooks that guard hostile worker input let more calls pass unasked."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix to source covered by the test suite."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, worker prompt and plugin version changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "PR closes ticket #628."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Importants sit in a permission hook at a trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "506-514",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "cd-containment-bypass",
+      "description": "The new containment check is a looser copy of the one in `known_reads`. It ignores `file_operands`' \"read through\" flag, and it tests `exists()` before `inside()`, so the `/proc` check never runs for a path that is missing from the hook's own process. A `cd` call that mentions `gh` can therefore read files outside the project without the prompt this function is meant to keep.",
+      "body": "**`cd_stays_in_project` lets two kinds of read outside the project through**\n\n`push-gate.md` says such a call \"names no file outside that project\", and #628 says the same shape with \"a path outside the worktree\" is still asked about or refused. These calls asked before this PR and now pass.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/e4d30970d61f8b818ce0032023ad414462ce385d/tools/hooks-rs/src/push_gate.rs#L506-L514>\n\n**1. A `/proc/self` path is judged in the wrong process (Linux).** `!from.join(word).exists()` runs before `inside()`, so its `/proc` check is skipped for a path the hook's own process cannot find. From the project root:\n```\ncd ./x && cat /proc/self/cwd/../../outside/file | grep -n \"gh api\"\n```\nThe hook resolves this from its own directory and finds nothing. `cat`, running in `x`, opens the file outside the project.\n\n**2. A directory given to `diff` is read through its links.** `.all(|(word, _)|` drops the read-through flag that `known_reads` applies. With a link `away -> ../outside` in the project:\n```\ncd ./x && diff -rN . <absolute project path> | grep -n \"gh api\"\n```\nBoth operands are inside the project, and `diff -r` follows `away`.\n\nThis gives no new read capability: the same read without the `cd` already gets no prompt from `push-gate`.\n\n**Fix:** refuse `/proc` and `/dev` words before the `exists()` shortcut, and refuse a directory operand for `diff` only. Applying the flag to `grep` too would make `cd ./tools && grep -rn \"gh api\" src` ask again, which #628 requires to pass.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "499",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy",
+      "description": "`Test adequacy:` no test fails if `!cwd.is_empty() &&` is removed. The mutant `.filter(|dir| dir.is_dir())` still passes the suite.",
+      "body": "**Test adequacy: neither condition of `.filter(|dir| !cwd.is_empty() && dir.is_dir())` is pinned by a test.** This PR is a `fix`, and both conditions are new.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/e4d30970d61f8b818ce0032023ad414462ce385d/tools/hooks-rs/src/push_gate.rs#L496-L502>\n\n- **Without `!cwd.is_empty()`** the suite still passes. An empty `cwd` would make `./x` resolve against the hook's own directory. Every test that sets `CLAUDE_PROJECT_DIR` also sends the project root as `cwd`.\n- **Without `dir.is_dir()`** the suite still passes. No test does a `cd` to a regular file inside the project; `cd ./absent` already fails inside `inside()`.\n\nAdd to `tests/push_gate_gh.rs`:\n```rust\n// With no cwd, a relative target would resolve against the hook's own directory.\n#[test]\nfn asks_for_a_mention_after_a_cd_from_no_known_directory() {\n    let dir = project(\"cd-no-cwd\");\n    let root = dir.path().join(\"project\");\n    let mut gate = hook(\"push-gate\");\n    gate.env(\"CLAUDE_PROJECT_DIR\", &root).current_dir(&root);\n    let command = \"cd ./x && echo 'gh pr merge 5'\";\n    expect_decision(&mut gate, \"ask\", \"\", command, \"can merge\");\n}\n```\nAlso create `project/file` in `project()`, and add `\"cd ./file; echo 'gh pr merge 5'\"` to `asks_for_a_mention_after_a_cd_that_may_leave_the_project`.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/worker/worker-prompt.md",
+      "line": "22",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "ticket-done-item-unmet",
+      "description": "Done item not met: \"For the shapes that stay refused, the worker prompt names the form that passes, within its size limit.\" The PR body says \"`for` stays refused\" and lists \"loop or `if` words (21 `cd`)\" among the main reasons reads are refused. The rewritten \"Refused calls\" line names no passing form for a `for` or `while` loop or for `if` words, and nothing else in the prompt does.",
+      "body": "**The prompt names no passing form for loops or `if`**\n\n#628, Done when: \"For the shapes that stay refused, the worker prompt names the form that passes, within its size limit.\" The PR checks this item off.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/e4d30970d61f8b818ce0032023ad414462ce385d/plugins/guards/worker/worker-prompt.md#L22>\n\nThe \"Refused calls\" line covers `VAR=`, globs, a `cd` out of the worktree, `$(...)`, folder search and `===`. It says nothing about `for`, `while` or `if`, although the PR body counts \"loop or `if` words (21 `cd`)\" among the main reasons reads are refused.\n\n`for` is not always refused: `for x in <plain words>; do ...; done`, with a one-letter name, is expanded and judged. The prompt could name that form and say to write other loops and `if` as separate commands. The body puts the prompt at 11143 of 11200 bytes, so this may need a trim elsewhere.",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/worker-permission.md",
+      "line": "43",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "imprecise-prose",
+      "description": "\"A `cd` counts here only when the whole call is known reads as above\" reads as requiring the path containment rules too, but the code only needs each command to be a known read with each `cd` landing in the worktree, so `cd ./src && grep -rn \"gh api\" .` goes to the grant route instead of being refused.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.5789067000000006,
+  "duration_ms": 256391,
+  "num_turns": 19,
+  "tokens": {
+    "input": 12,
+    "output": 16501,
+    "cache_read": 337454,
+    "cache_creation": 71179,
+    "total": 425146
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 78,
+      "output": 52258,
+      "cache_read": 1371468,
+      "cache_creation": 443122,
+      "cost_usd": 1.8744563
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 32,
+      "output": 20391,
+      "cache_read": 338112,
+      "cache_creation": 245776,
+      "cost_usd": 1.7044504000000003
+    }
+  ],
+  "permission_denials": []
+}
