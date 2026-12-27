@@ -1,0 +1,171 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-27T21:47:42.334Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52175912694",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52175912694",
+  "actor": "AlexisBalayre",
+  "commit_sha": "6423d3a3836ba874ac565e1a9287db7ffbcacbcc",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 637,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Permission-hook logic changed on a mixed diff; carried the depth lens (10 files)."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "A hook that guards hostile worker input lets more calls pass unasked."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix to source covered by the test suite."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, worker prompt and plugin version changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The PR closes ticket #628."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "506-514",
+      "description": "The new containment check is a looser copy of the one in `known_reads`. It ignores `file_operands`' \"read through\" flag, and it tests `exists()` before `inside()`, so the `/proc` check never runs for a path that is missing from the hook's own process. A `cd` call that mentions `gh` can therefore read files outside the project without the prompt this function is meant to keep.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "499",
+      "description": "`Test adequacy:` no test fails if `!cwd.is_empty() &&` is removed. The mutant `.filter(|dir| dir.is_dir())` still passes the suite.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "plugins/guards/worker/worker-prompt.md",
+      "line": "22",
+      "description": "Done item not met: \"For the shapes that stay refused, the worker prompt names the form that passes, within its size limit.\" The PR body says \"`for` stays refused\" and lists \"loop or `if` words (21 `cd`)\" among the main reasons reads are refused. The rewritten \"Refused calls\" line names no passing form for a `for` or `while` loop or for `if` words, and nothing else in the prompt does.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "517-518",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "exists-error-fails-open",
+      "description": "`!path.exists()` treats every stat error as \"names nothing, opens nothing\", so the containment check fails open. `Path::exists` is false for ENAMETOOLONG too. The hook stats `<cwd>/<word>`, while the program opens only `<word>`, relative to its own directory. A relative word just under PATH_MAX (4096 on Linux) is therefore too long for the hook and valid for the program. Example from the project root: `cd ./x && cat ../../outside/./././(padded to about 4090 bytes)/file | grep -n \"gh api\"`. Both joins (from `start` and from `entered`) exceed the limit, `same_to_all` passes because it walks normalised components, `inside()` is never reached, and `cat` prints the file outside the project with no ask. This is the same early exit that let `/proc/self` through. The fix for that added a check before it but left the exit open to other errors. No new read capability: the same read without the `cd` already gets no prompt from push-gate. Fix: skip `inside()` only when the error proves absence, e.g. `path.metadata().is_err_and(|e| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)) || worker_reads::inside(from, word, &root).is_some()`. Any other error then asks; an over-long grep pattern would only cost a prompt. Sibling with the same root cause, in code this PR did not change (medium confidence, by reading): tools/hooks-rs/src/worker_reads.rs line 247, `if from.join(target).is_dir()` in `known_reads`, silently drops a directory the shell may be in when that join is too long. With `LONG/d` a link out of the worktree and `d` a real directory in its root, `cd ./LONG; test -n \"\" && cd <root>; cd ./<./ padding>/d; cat secret` resolves from the root but not from `LONG`. The outside directory never enters `dirs`, and `secret` is judged as a missing path inside the worktree, so the call counts as contained. There too, only a not-found or not-a-directory error should skip the directory. `readable()` in the same file already fails closed on this input and needs no change.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "512-515",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "ls-walks-links-after-cd",
+      "description": "The directory-link guard covers `diff` only, but `ls` also follows links out of a directory it is given. `read_only` accepts `ls` with any option, and `file_operands` marks its operands `through = false`. With a link `away -> ../outside` in the project (a worker can create one), `cd ./x && ls -RL <absolute project path> | grep gh` passes unasked: the operand is inside the project, and `ls -R -L` descends through `away` and lists names outside it (with `-l`, sizes, owners and dates too). It exposes names and metadata, not contents, and the same `ls` without the `cd` already passes push-gate, so the impact is low. `known_reads` handles this case with `lists_named_only`, whose comment names `-R`, `-L`, `-T` and `--tree` (for eza and lsd aliases), but it applies that only to read roots. `cd_stays_in_project` does not call it. Closed rule: after a `cd`, also require `worker_reads::lists_named_only(&command)` (made `pub(crate)`) for every command. That allow-lists the non-walking `ls` options rather than adding another program to the `diff` condition. Of the other programs `read_only` lists, none walks a directory through links: `cat`, `head`, `tail`, `wc`, `sort`, `uniq`, `cut`, `jq`, `sed` and `awk` open only operands, which are canonicalised, and `grep` allows `-r` but not `-R` or `-S`. A recursive grep is a declared exception and is not part of this finding.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "487",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "missing-edge-case-test",
+      "description": "No push-gate test starts a `cd` call from a cwd below the project root: every `expect_in_project` call sends the root as `cwd`, and the only deferring targets start with `./`. A mutant that contains the `cd` target in `cwd` instead of `CLAUDE_PROJECT_DIR` (`inside(start, target, cwd)`) passes the suite, although a session left in a subdirectory by an earlier `cd` would then be asked again. Add to tools/hooks-rs/tests/push_gate_gh.rs:\n#[test]\nfn defers_for_a_mention_after_a_cd_from_below_the_project_root() {\n    let dir = project(\"cd-below\");\n    let root = dir.path().join(\"project\");\n    let mut gate = hook(\"push-gate\");\n    gate.env(\"CLAUDE_PROJECT_DIR\", &root);\n    let cwd = root.join(\"x\");\n    let command = format!(\"cd {} && echo 'gh pr merge 5'\", root.join(\"tools\").display());\n    expect_decision(&mut gate, \"none\", cwd.to_str().expect(\"utf-8\"), &command, \"\");\n}",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.8601086000000002,
+  "duration_ms": 161216,
+  "num_turns": 21,
+  "tokens": {
+    "input": 10,
+    "output": 16856,
+    "cache_read": 278997,
+    "cache_creation": 77735,
+    "total": 373598
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 60,
+      "output": 44300,
+      "cache_read": 933627,
+      "cache_creation": 319034,
+      "cost_usd": 1.4506702
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 20,
+      "output": 18315,
+      "cache_read": 266467,
+      "cache_creation": 197953,
+      "cost_usd": 1.4094384
+    }
+  ],
+  "permission_denials": []
+}
