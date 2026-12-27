@@ -1,25 +1,11 @@
 mod common;
-use common::{commit, git, isolated, run, write, TempDir};
+use common::{commit, git, isolated, run, step, step_script, write, TempDir};
 use std::path::Path;
 
 fn workflow() -> String {
     let workflow =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/quality.yml");
     std::fs::read_to_string(workflow).expect("read the Quality workflow")
-}
-
-/// The lines of the step `name`, up to the next step.
-fn step(workflow: &str, name: &str) -> Vec<String> {
-    let header = format!("- name: {name}");
-    let lines: Vec<_> = workflow
-        .lines()
-        .skip_while(|line| line.trim() != header)
-        .skip(1)
-        .take_while(|line| !line.starts_with("      - "))
-        .map(str::to_owned)
-        .collect();
-    assert!(!lines.is_empty(), "no step named {name}");
-    lines
 }
 
 /// Run the scope step on a PR that `change` makes, and say whether it found it docs-only.
@@ -33,16 +19,10 @@ fn docs_only(test: &str, change: impl FnOnce(&Path)) -> bool {
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "pr"]);
 
-    let script: Vec<_> = step(&workflow(), "Scope")
-        .into_iter()
-        .skip_while(|line| line.trim() != "run: |")
-        .skip(1)
-        .collect();
-    assert!(!script.is_empty(), "no script in the scope step");
     let output = tmp.path().join("output");
     let out = run(
         isolated("bash")
-            .args(["-eo", "pipefail", "-c", &script.join("\n")])
+            .args(["-eo", "pipefail", "-c", &step_script(&workflow(), "Scope")])
             .current_dir(&repo)
             .env("BASE", "base")
             .env("HEAD_SHA", "HEAD")

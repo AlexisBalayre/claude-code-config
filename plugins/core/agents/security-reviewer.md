@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Use PROACTIVELY after editing authentication or authorization code, new API endpoints or request handlers, realtime/socket handlers, user-facing forms, secret handling, or anything touching external input validation. MUST BE USED before committing changes in sensitive areas. Reviews for injection vulnerabilities, auth/authz flaws, secrets exposure, and OWASP Top 10 issues against `docs/explanation/security-model.md`.
+description: Use PROACTIVELY after editing authentication or authorization code, new API endpoints or request handlers, realtime/socket handlers, user-facing forms, secret handling, or anything touching external input validation. MUST BE USED before committing changes in sensitive areas.
 tools: Read, Glob, Grep, Bash
 model: opus
 effort: high
