@@ -889,6 +889,31 @@ fn the_templates_name_nothing_a_new_project_lacks() {
     }
 }
 
+/// A shipped file names only `AGENTS.md` sections `init` writes. Missed: `§X of AGENTS.md`, the
+/// second of `§A and §B`, a reference split over lines and prose without `§`.
+#[test]
+fn shipped_files_name_only_agents_md_sections_init_writes() {
+    if common::is_a_copy() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let template = read(&root, "tools/hooks-rs/src/init/agents-template.md");
+    let reference = regex_lite::Regex::new(r"AGENTS\.md.{0,6}§(\w+)").expect("a pattern");
+    let files = common::git_command(&root)
+        .args(["ls-files", "plugins"])
+        .output()
+        .expect("run git");
+    let mut seen = 0;
+    for file in String::from_utf8_lossy(&files.stdout).lines() {
+        for found in reference.captures_iter(&read(&root, file)) {
+            let heading = format!("\n## {}", &found[1]);
+            assert!(template.contains(&heading), "{file}: {}", &found[0]);
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "no reference found under plugins/");
+}
+
 /// Both runs fail and say `why` of `path`, and neither calls it kept.
 fn refused(dir: &Path, path: &str, why: &str) {
     for out in [init(dir), init_with(dir, "--check")] {
