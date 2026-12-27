@@ -3,7 +3,7 @@
 //! only the checkout, its build directory and a scratch folder of the run. The network is open.
 // setsid, the descriptor flags and signal forwarding have no safe std form.
 #![allow(unsafe_code)]
-use crate::common::{agent_work, anchor_here, git, refuse_worktree_config, Config};
+use crate::common::{agent_work, anchor_here, git, main_pin, refuse_worktree_config, Config};
 use crate::worker_launch::denied_reads;
 use crate::worker_merge::fresh_dir;
 use std::collections::{BTreeSet, HashSet};
@@ -231,15 +231,26 @@ pub fn trust_path() {
 /// it. A step can leave one below a checkout, and its config names programs git runs.
 pub fn refuse_planted() {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let ours = |dir: &&Path| dir.join(".git").exists() && dir.join(".claude/project.env").exists();
+    let repository = |dir: &&Path| dir.join(".git").exists();
+    // A branch may delete its profile; a linked worktree is a checkout without one.
+    let ours = |dir: &&Path| {
+        repository(dir) && (dir.join(".claude/project.env").exists() || points_back(dir))
+    };
     // The outermost: a planted repository may bring its own project.env.
-    let Some(outer) = cwd.ancestors().filter(ours).last() else {
+    let outer = cwd.ancestors().filter(ours).last();
+    let Some(outer) = outer.or_else(|| cwd.ancestors().filter(repository).last()) else {
         return;
     };
     let common = common_dir(outer);
-    // A `.git` file is not pinned, and a folder it names below the common dir holds the config
-    // git reads per worktree.
-    if let Err(reason) = refuse_worktree_config(&common) {
+    // A `.git` folder can still hold a `commondir` a step wrote, which `main_pin` refuses. A
+    // `.git` file is not pinned, and a folder it names below the common dir holds the config git
+    // reads per worktree.
+    let checked = if outer.join(".git").is_dir() {
+        main_pin(outer).map(drop)
+    } else {
+        refuse_worktree_config(&common)
+    };
+    if let Err(reason) = checked {
         eprintln!("verify: red: {reason}");
         exit(1);
     }
@@ -253,7 +264,11 @@ pub fn refuse_planted() {
             .env_remove("GIT_WORK_TREE")
             .output();
         let Some(out) = out.ok().filter(|out| out.status.success()) else {
-            continue;
+            eprintln!(
+                "verify: red: git finds no repository for this folder, though {} holds one",
+                outer.display()
+            );
+            exit(1);
         };
         let found = String::from_utf8_lossy(&out.stdout);
         let found = Path::new(found.trim_end_matches('\n'));

@@ -1113,6 +1113,55 @@ fn runs_no_program_of_a_repository_planted_below_the_checkout() {
     let out = run(&mut command, "");
     assert!(!marker.exists(), "{}", out.text());
     assert!(out.stderr.contains("worktreeConfig"), "{}", out.text());
+    git(
+        &fixture.path("r"),
+        &["config", "--unset", "extensions.worktreeConfig"],
+    );
+
+    let refused = |tree: &str, said: &str| {
+        let _ = fs::remove_file(&marker);
+        let mut command = hook("verify");
+        command
+            .current_dir(fixture.path(tree))
+            .env("HOME", fixture.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        let out = run(&mut command, "");
+        assert!(!marker.exists(), "{tree}: {}", out.text());
+        assert!(out.stderr.contains(said), "{tree}: {}", out.text());
+    };
+    let plant = |tree: &str| {
+        let dir = fixture.path(tree);
+        write(&dir.join("file"), "x\n");
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-qm", "planted"]);
+        git(&dir, &["config", "core.fsmonitor", &monitor]);
+    };
+    write(&fixture.path("r/broken/.git"), "gitdir: nowhere\n");
+    refused("r/broken", "git finds no repository");
+
+    // A worktree kept elsewhere is a checkout with no profile too, whatever was planted in it.
+    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+    let profile = fixture.path("wt/.claude/project.env");
+    let _ = fs::remove_file(&profile);
+    write(&fixture.path("wt/sub/.claude/project.env"), "");
+    plant("wt/sub");
+    refused("wt/sub", "git takes");
+
+    // With no profile anywhere above, the outermost repository counts.
+    fs::remove_file(fixture.path("r/.claude/project.env")).expect("remove");
+    plant("r/plain");
+    refused("r/plain", "git takes");
+
+    // git follows a `commondir` even in a `.git` folder, where it writes none.
+    write(&fixture.path("r/.claude/project.env"), "");
+    let other = fixture.path("r/.git/x");
+    git(&fixture.path(""), &["init", "-q", "--bare", "r/.git/x"]);
+    git(&other, &["config", "core.bare", "false"]);
+    git(&other, &["config", "core.fsmonitor", &monitor]);
+    write(&fixture.path("r/redirected/.git"), "gitdir: ../.git/x\n");
+    write(&fixture.path("r/.git/commondir"), "x\n");
+    refused("r/redirected", "commondir");
 }
 
 /// What shares the repository of the checkout above it, or is above none, verifies as before.
