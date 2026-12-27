@@ -1,6 +1,6 @@
 mod common;
 
-use common::{hook, run, write, TempDir};
+use common::{git, hook, run, write, TempDir};
 use serde_json::{json, Value};
 
 // Put together at build time, so that no leak stands in this file.
@@ -43,6 +43,14 @@ fn a_comment_holding_a_leak_is_refused_by_its_kind_and_never_repeated() {
             format!("gh issue close 5 --comment '{leak}'"),
             format!("gh pr close 5 -c '{leak}'"),
             format!("/opt/homebrew/bin/gh issue comment 5 --body '{leak}'"),
+            format!("GH issue comment 5 --body '{leak}'"),
+            format!("gh issue \\\ncomment 5 --body '{leak}'"),
+            format!("gh issue reopen 5 --comment '{leak}'"),
+            format!("gh pr reopen 5 -c '{leak}'"),
+            format!("gh api repos/o/r/pulls/5/reviews -f body='{leak}'"),
+            format!("gh api repos/o/r/pulls/5/reviews -f 'comments[][body]={leak}'"),
+            format!("gh api -X PUT repos/o/r/pulls/5/reviews/9/dismissals -f message='{leak}'"),
+            format!("gh api graphql -f query='mutation{{addDiscussionReply(input:{{}}){{id}}}}' -f b='{leak}'"),
             format!("gh api repos/o/r/issues/5/comments -f body='{leak}'"),
             format!("gh api repos/o/r/pulls/5/comments/9/replies --raw-field 'body={leak}'"),
             format!("gh api graphql -f query='mutation($b:String!){{addPullRequestReviewThreadReply(input:{{body:$b}}){{clientMutationId}}}}' -f b='{leak}'"),
@@ -65,6 +73,12 @@ fn a_clean_comment_and_every_other_call_pass() {
         format!("gh pr create --title t --body-file {HOME_PATH}"),
         format!("gh pr edit 5 --body-file {HOME_PATH}"),
         "gh pr view 5 --json comments,reviews | head".to_owned(),
+        "gh pr view 5 | grep review".to_owned(),
+        "gh pr view 5\ngrep comment notes".to_owned(),
+        "gh api repos/o/r/pulls/5/comments --jq '.[] | select(.body==null)' | head".to_owned(),
+        "echo \"$(gh pr view 5 --json url)\"".to_owned(),
+        "gh issue comment 5 \\\n --body ok\n".to_owned(),
+        "gh issue comment 5 --body 'a \u{2014} b'".to_owned(),
         format!("grep -r 'gh issue comment' {HOME_PATH}"),
     ] {
         assert_eq!(bash(&work, &command), None, "{command}");
@@ -81,6 +95,8 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "gh pr comment 5 --body ok | head",
         "cd x && gh pr comment 5 --body ok",
         "gh pr comment 5 --body ok > out",
+        "url=\"$(gh pr comment 5 --body 'ok')\"",
+        "echo \"$(gh issue comment 5 --body ok)\"",
     ] {
         let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("cannot read"), "{reason}");
@@ -99,6 +115,10 @@ fn a_comment_file_is_scanned_under_handoffs_and_refused_elsewhere() {
     write(&work.path().join("outside.md"), "all good\n");
     std::os::unix::fs::symlink(at("outside.md"), work.path().join("handoffs/link.md"))
         .expect("a link");
+    let made = std::process::Command::new("mkfifo")
+        .arg(at("handoffs/pipe"))
+        .status();
+    assert!(made.is_ok_and(|status| status.success()), "mkfifo");
     let clean = at("handoffs/clean.md");
     for command in [
         format!("gh issue comment 5 --body-file {clean}"),
@@ -112,6 +132,9 @@ fn a_comment_file_is_scanned_under_handoffs_and_refused_elsewhere() {
         format!("gh issue comment 5 --body-file={leak}"),
         format!("gh pr comment 5 -F{leak}"),
         format!("gh api repos/o/r/issues/5/comments --field body=@{leak}"),
+        format!("gh api repos/o/r/issues/5/comments -F body=@{leak}"),
+        format!("gh api repos/o/r/issues/5/comments -Fbody=@{leak}"),
+        format!("gh api repos/o/r/issues/5/comments --field=body=@{leak}"),
         format!("gh api repos/o/r/issues/5/comments --input {leak}"),
     ] {
         let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
@@ -123,6 +146,7 @@ fn a_comment_file_is_scanned_under_handoffs_and_refused_elsewhere() {
         at("handoffs/../outside.md"),
         at("handoffs/missing.md"),
         at("handoffs"),
+        at("handoffs/pipe"),
         "notes.md".to_owned(),
         "-".to_owned(),
     ] {
@@ -130,6 +154,13 @@ fn a_comment_file_is_scanned_under_handoffs_and_refused_elsewhere() {
         let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("handoffs/"), "{reason}");
     }
+    // A relative path is the command's, not the hook's, even where the hook would find it.
+    let command = "gh issue comment 5 --body-file handoffs/clean.md";
+    let payload = json!({"cwd": "/", "tool_name": "Bash", "tool_input": {"command": command}});
+    let mut call = hook("worker-secrets");
+    call.env("AGENT_WORK", work.path()).current_dir(work.path());
+    let out = run(&mut call, &payload.to_string());
+    assert!(out.stdout.contains("deny"), "{}", out.text());
 }
 
 #[test]
@@ -138,6 +169,8 @@ fn an_mcp_body_or_comment_is_scanned_and_another_string_is_not() {
     for input in [
         json!({"body": HOME_PATH}),
         json!({"comment": {"text": EMAIL}}),
+        json!({"comments": [{"body": HOME_PATH}]}),
+        json!({"comment": [EMAIL]}),
     ] {
         assert!(
             refused(&work, "mcp__t__save", input.clone()).is_some(),
@@ -152,4 +185,23 @@ fn an_mcp_body_or_comment_is_scanned_and_another_string_is_not() {
         refused(&work, "mcp__t__save", json!({"body": "all good"})),
         None
     );
+}
+
+#[test]
+fn a_tracker_write_key_is_scanned_and_its_ticket_key_is_not() {
+    let work = TempDir::new("leak-tracker");
+    git(work.path(), &["init", "--quiet"]);
+    write(
+        &work.path().join(".claude/project.env"),
+        "WORKER_TRACKER_OWN_KEYS='id commentBody'\n",
+    );
+    let denied = |input: Value| {
+        let payload = json!({"cwd": "/", "tool_name": "mcp__t__save", "tool_input": input});
+        let mut call = hook("worker-secrets");
+        call.env("CLAUDE_PROJECT_DIR", work.path())
+            .env("AGENT_WORK", work.path());
+        run(&mut call, &payload.to_string()).stdout.contains("deny")
+    };
+    assert!(denied(json!({"id": "5", "commentBody": HOME_PATH})));
+    assert!(!denied(json!({"id": EMAIL})));
 }

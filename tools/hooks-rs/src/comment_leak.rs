@@ -2,20 +2,27 @@
 //! token. It reads the command's text, so it guards a habit and is no boundary.
 
 use crate::audit::leak_kind;
-use crate::common::agent_work;
+use crate::common::{agent_work, project_dir, Config};
 use crate::worker_permission::{basename, literal_words, shell_words};
 use serde_json::Value;
-use std::path::{Component, Path};
+use std::path::Path;
 
-const UNREADABLE: &str = "a comment this check cannot read: post it as the whole call, one gh command with no pipe, redirect or expansion, the body in single quotes or in a file under the state directory's handoffs/";
+const UNREADABLE: &str = "a comment this check cannot read: post it as the whole call, one gh command with no pipe, redirect or expansion, the body in single quotes or in a file named by its full path under the state directory's handoffs/";
 
 /// Why the call may not post its comment, or None for a clean one and for any other call. The
 /// reason names the kind of a leak, never its text.
 pub fn refusal(payload: &Value) -> Option<String> {
     let tool = payload["tool_name"].as_str().unwrap_or_default();
     if tool.starts_with("mcp__") {
+        // The tracker's write keys count too, all but the first, which names the ticket.
+        let own = Config::load_main(project_dir()).get("WORKER_TRACKER_OWN_KEYS");
+        let keys: Vec<&str> = own
+            .split_whitespace()
+            .skip(1)
+            .chain(["body", "comment"])
+            .collect();
         let mut texts = Vec::new();
-        bodies(&payload["tool_input"], false, &mut texts);
+        bodies(&payload["tool_input"], &keys, false, &mut texts);
         return texts.iter().find_map(|text| leak(text));
     }
     if tool != "Bash" {
@@ -25,21 +32,26 @@ pub fn refusal(payload: &Value) -> Option<String> {
     let joined = command.replace("\\\n", " ");
     let words = shell_words(&joined.replace('\n', " ; "))?;
     let separator = |word: &String| word.chars().all(|c| "();<>|&".contains(c));
-    words
+    let posts = words
         .split(separator)
-        .find(|segment| after_gh(segment).is_some_and(posts_comment))?;
-    let Some(words) = literal_words(joined.trim_matches([' ', '\t', '\n'])) else {
+        .any(|segment| after_gh(segment).is_some_and(posts_comment));
+    // `shell_words` opens no `$(` inside double quotes.
+    let substituted = joined.split("$(").skip(1).any(|inner| {
+        let words: Vec<String> = inner.split_whitespace().map(str::to_owned).collect();
+        words.first().is_some_and(|word| basename(word) == "gh") && posts_comment(&words[1..])
+    });
+    if !posts && !substituted {
+        return None;
+    }
+    let words = literal_words(joined.trim_matches([' ', '\t', '\n']));
+    let Some(args) = words.as_deref().and_then(after_gh) else {
         return Some(UNREADABLE.to_owned());
     };
-    let Some(args) = after_gh(&words) else {
-        return Some(UNREADABLE.to_owned());
-    };
-    let cwd = payload["cwd"].as_str().unwrap_or(".");
     let (texts, files) = read_apart(args);
     texts.iter().find_map(|text| leak(text)).or_else(|| {
-        files.iter().find_map(|file| match handoff(cwd, file) {
+        files.iter().find_map(|file| match handoff(file) {
             Some(text) => leak(&text),
-            None => Some("a comment read from a file that is not under the state directory's handoffs/: write it there, or pass it inline".to_owned()),
+            None => Some("a comment read from a file that is not named by its full path under the state directory's handoffs/: write it there, or pass it inline".to_owned()),
         })
     })
 }
@@ -50,13 +62,13 @@ fn leak(text: &str) -> Option<String> {
     })
 }
 
-/// The strings an MCP input holds under a `body` or `comment` key, at any depth.
-fn bodies<'a>(value: &'a Value, under: bool, out: &mut Vec<&'a str>) {
+/// The strings an MCP input holds under one of `keys`, at any depth.
+fn bodies<'a>(value: &'a Value, keys: &[&str], under: bool, out: &mut Vec<&'a str>) {
     match value {
         Value::String(text) if under => out.push(text),
-        Value::Array(items) => items.iter().for_each(|item| bodies(item, under, out)),
+        Value::Array(items) => items.iter().for_each(|item| bodies(item, keys, under, out)),
         Value::Object(map) => map.iter().for_each(|(key, item)| {
-            bodies(item, under || key == "body" || key == "comment", out);
+            bodies(item, keys, under || keys.contains(&key.as_str()), out);
         }),
         _ => {}
     }
@@ -82,13 +94,23 @@ fn posts_comment(args: &[String]) -> bool {
                 .iter()
                 .any(|word| word.starts_with("-c") || word.starts_with("--comment"))
     };
+    // Over REST any field publishes, under whatever key; a graphql read has fields too.
     let api = || {
         let text = args.join(" ").to_ascii_lowercase();
-        args.iter().any(|word| word == "api")
+        let writes = if args.iter().any(|word| word == "graphql") {
+            text.contains("mutation") || text.contains("--input")
+        } else {
+            args.iter().any(|word| {
+                ["-f", "-F", "--field", "--raw-field", "--input"]
+                    .iter()
+                    .any(|option| word.starts_with(option))
+            })
+        };
+        writes
+            && args.iter().any(|word| word == "api")
             && ["comment", "repl", "review"]
                 .iter()
                 .any(|name| text.contains(name))
-            && (text.contains("body=") || text.contains("mutation") || text.contains("--input"))
     };
     after("issue", &["comment"])
         || after("pr", &["comment", "review"])
@@ -97,7 +119,7 @@ fn posts_comment(args: &[String]) -> bool {
 }
 
 /// The arguments as text to scan, and the files gh would read the comment from: `--body-file`
-/// and `-F`, and under `api` also `--input` and a `key=@file` field.
+/// and `-F`; under `api`, `--input` and a `-F`/`--field` `key=@file` instead.
 fn read_apart(args: &[String]) -> (Vec<&str>, Vec<&str>) {
     let api = args.iter().any(|word| word == "api");
     let (mut texts, mut files) = (Vec::new(), Vec::new());
@@ -134,12 +156,15 @@ fn read_apart(args: &[String]) -> (Vec<&str>, Vec<&str>) {
 }
 
 /// The text of `file`, if it is an existing file under `handoffs/`, links followed.
-fn handoff(cwd: &str, file: &str) -> Option<String> {
+fn handoff(file: &str) -> Option<String> {
     let path = Path::new(file);
-    if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+    if !path.is_absolute() {
         return None;
     }
-    let handoffs = agent_work(cwd)?.join("handoffs").canonicalize().ok()?;
+    let handoffs = agent_work(project_dir())?
+        .join("handoffs")
+        .canonicalize()
+        .ok()?;
     let path = path.canonicalize().ok()?;
     // A regular file only: reading a FIFO would hang the hook.
     (path.starts_with(handoffs) && path.is_file())
