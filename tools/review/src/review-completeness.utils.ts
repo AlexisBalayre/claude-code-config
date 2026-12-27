@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
+import { changedSize } from "./preflight.utils";
 import type { ProcessIssue, ReviewSummary } from "./review-metrics.schemas";
 
 /**
@@ -172,16 +173,29 @@ export function noVerdictReason(
 /** The least a reviewer of a diff that is not docs-only or tests-only may run on. */
 const FLOORS = {
   security: { efforts: ["high"], says: "Opus high" },
-  correctness: { efforts: ["medium", "high"], says: "Opus medium" },
+  correctness: { efforts: ["high"], says: "Opus high" },
 };
+
+// `correctness` on a small change: SKILL.md §4's "~100 changed lines and fewer than 3 files", the 100 taken as exact.
+const SMALL_CORRECTNESS = { efforts: ["medium", "high"], says: "Opus medium" };
+const SMALL = { lines: 100, files: 2 };
 
 /**
  * Where the orchestrator left the tier and adjudicator rules (SKILL.md §4 and §6).
  * The record lists them as process issues and the round keeps its verdict: the
  * review is billed and its findings hold. `diffType` is the preflight's, since
- * the floor cannot rest on the model's own reading of the diff.
+ * the floor cannot rest on the model's own reading of the diff. `sizeLine` is
+ * the preflight's `Changed lines:` line; with none the orchestrator sized the
+ * diff itself, so the change counts as small rather than risk a false issue.
  */
-export function pipelineIssues(summary: ReviewSummary, diffType: string, adjudicatorCalls: number | null): ProcessIssue[] {
+export function pipelineIssues(
+  summary: ReviewSummary,
+  diffType: string,
+  adjudicatorCalls: number | null,
+  sizeLine = "",
+): ProcessIssue[] {
+  const size = changedSize(sizeLine);
+  const small = !size || (size.lines <= SMALL.lines && size.files <= SMALL.files);
   const found: string[] = [];
   if (summary.reviewers_spawned.length > 0) {
     const expected = diffType || "mixed";
@@ -195,7 +209,7 @@ export function pipelineIssues(summary: ReviewSummary, diffType: string, adjudic
     else if (listed !== spawned) found.push(`reviewer_tiers lists [${listed}] where reviewers_spawned lists [${spawned}]`);
     for (const { area, model, effort, reason } of expected === "mixed" ? tiers : []) {
       if (area !== "security" && area !== "correctness") continue;
-      const floor = FLOORS[area];
+      const floor = area === "correctness" && small ? SMALL_CORRECTNESS : FLOORS[area];
       if (model !== "opus" || !floor.efforts.includes(effort)) {
         found.push(`${area} ran on ${model} at ${effort}, below the ${floor.says} floor for a mixed diff: ${reason}`);
       }

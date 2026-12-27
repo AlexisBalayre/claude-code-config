@@ -1,5 +1,7 @@
 import {
   budgetDecision,
+  changedLine,
+  changedSize,
   decideMode,
   diffType,
   generatedPathsRegex,
@@ -254,6 +256,19 @@ describe("generatedPathsRegex", () => {
   it("yields nothing when the variable is empty or absent", () => {
     expect(generatedPathsRegex('GENERATED_PATHS_REGEX=""')).toBe("");
     expect(generatedPathsRegex("OTHER=1")).toBe("");
+  });
+});
+
+describe("changedSize", () => {
+  it.each([
+    [0, 0],
+    [101, 3],
+  ])("reads back the %i lines and %i files changedLine writes", (lines, files) => {
+    expect(changedSize(changedLine(lines, files))).toEqual({ lines, files });
+  });
+
+  it("reads nothing from a missing line", () => {
+    expect(changedSize("")).toBeNull();
   });
 });
 

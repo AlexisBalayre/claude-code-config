@@ -1020,6 +1020,7 @@ jobs:
           REVIEW_POSTED_INPUT: ${{ runner.temp }}/posted.json
           REVIEW_COMMENT: ${{ github.event.comment.body }}
           REVIEW_DIFF_TYPE: ${{ needs.review-gate.outputs.diff_type }}
+          REVIEW_CHANGED_LINE: ${{ needs.review-gate.outputs.changed_line }}
           REVIEW_METRICS_OUTPUT: ${{ runner.temp }}/review-metrics.json
         working-directory: ${{ env.REVIEW_TOOLING }}
         run: node node_modules/tsx/dist/cli.mjs src/review-metrics.script.ts
