@@ -1127,8 +1127,18 @@ fn verifies_from_a_subfolder_of_what_is_not_planted() {
     write(&fixture.path("lib/docs/page"), "x\n");
     git(&fixture.path("lib"), &["add", "-A"]);
     git(&fixture.path("lib"), &["commit", "-qm", "lib"]);
-    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
-    git(&r, &[&add[..], &["../lib", "mod"]].concat());
+    // Laid out by hand: `git submodule` is a script, which verify's sandbox does not give git.
+    fs::create_dir(r.join(".git/modules")).expect("modules");
+    let separate = "--separate-git-dir=r/.git/modules/mod";
+    git(
+        &fixture.path(""),
+        &["clone", "-q", separate, "lib", "r/mod"],
+    );
+    git(&r.join("mod"), &["config", "core.worktree", "../../../mod"]);
+    write(
+        &fixture.path("r/.gitmodules"),
+        "[submodule \"mod\"]\n\tpath = mod\n\turl = ../lib\n",
+    );
     fixture.commit();
     git(&r, &["worktree", "add", "-q", ".worktrees/x"]);
     git(&r, &["worktree", "add", "-q", "../wt"]);
