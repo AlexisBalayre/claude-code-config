@@ -331,7 +331,8 @@ fn a_cd_that_can_leave_the_worktree_takes_the_grant_route() {
     ]);
 }
 
-// A mention of `gh` after a `cd` into the worktree is judged as the same call without the `cd`.
+// A mention of `gh` after a `cd` into the worktree is judged as the same call without the `cd`,
+// when neither holds a git command.
 #[test]
 fn a_gh_mention_after_a_cd_into_the_worktree_is_no_gh_call() {
     let reads = Reads::new("wpk-cd-mention");

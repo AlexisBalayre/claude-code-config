@@ -479,6 +479,23 @@ fn gh_calls_ok(command: &[u8]) -> bool {
     })
 }
 
+/// Whether the call's one `cd` enters a directory of the project `CLAUDE_PROJECT_DIR` names. A
+/// sandboxed call that auto-allow runs reaches no other check of where it goes.
+fn cd_inside_project(command: &str, cwd: &str) -> bool {
+    let root = std::env::var("CLAUDE_PROJECT_DIR").unwrap_or_default();
+    let commands = worker_reads::parse(command).unwrap_or_default();
+    let mut moves = commands
+        .iter()
+        .filter(|words| words.first().is_some_and(|word| word == "cd"));
+    let (Some(words), None) = (moves.next(), moves.next()) else {
+        return false;
+    };
+    !cwd.is_empty()
+        && words.get(1).is_some_and(|target| {
+            worker_reads::inside(Path::new(cwd), target, &root).is_some_and(|dir| dir.is_dir())
+        })
+}
+
 /// Whether every `gh` the command spells has a shape `gh_calls_ok` lists, or is text that
 /// nothing in an `inert` call runs.
 pub(crate) fn gh_listed(command: &str, cd: bool) -> bool {
@@ -801,7 +818,7 @@ pub fn run() {
     };
     let (cwd, command) = (cwd.as_str(), command.trim_end_matches('\n'));
 
-    if !gh_listed(command, true) {
+    if !gh_listed(command, cd_inside_project(command, cwd)) {
         ask("a gh call that can merge, write a ref or print the token needs the user's go, and so does a gh shape the gate does not list, a mention in text included unless every command only reads, stages or commits.");
     }
 

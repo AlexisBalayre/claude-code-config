@@ -1,6 +1,7 @@
 mod common;
 
-use common::{expect_decision, hook};
+use common::{expect_decision, hook, TempDir};
+use std::os::unix::fs::symlink;
 
 // No gh row reaches git, so none needs a repository.
 const CWD: &str = "/w";
@@ -437,8 +438,6 @@ fn defers_for_inert_calls_that_only_mention_gh() {
         r#"echo "see (gh pr view 5)""#,
         r#"grep -rn "gh pr merge\|gh api" tools 2>/dev/null | head -5"#,
         r#"git grep -n "gh in a shape" origin/main -- tools"#,
-        r#"cd ./tools && grep -rn "gh api" src"#,
-        "cd /tmp/x; echo gh pr merge 5 | head -5",
         r#"git commit -m "a gh pr merge is the user's""#,
         "git commit -m 'fix: gh shapes' -m 'the gh call\nsecond line'",
         "git add src/a.rs docs/b.md && git commit -qam 'the gh call'",
@@ -452,14 +451,46 @@ fn defers_for_inert_calls_that_only_mention_gh() {
     ]);
 }
 
+/// A project holding `x` and `tools`, and a link `away` that leads out of it, beside a directory
+/// outside the project.
+fn project(name: &str) -> TempDir {
+    let dir = TempDir::new(name);
+    for made in ["project/x", "project/tools", "outside"] {
+        std::fs::create_dir_all(dir.path().join(made)).expect("make a directory");
+    }
+    symlink(dir.path().join("outside"), dir.path().join("project/away")).expect("link out");
+    dir
+}
+
+fn expect_in_project(dir: &TempDir, want: &str, command: &str) {
+    let root = dir.path().join("project");
+    let mut gate = hook("push-gate");
+    gate.env("CLAUDE_PROJECT_DIR", &root);
+    let reason = if want == "ask" { "can merge" } else { "" };
+    let cwd = root.to_str().expect("utf-8");
+    expect_decision(&mut gate, want, cwd, command, reason);
+}
+
+#[test]
+fn defers_for_a_mention_after_a_cd_into_the_project() {
+    let dir = project("cd-inside");
+    for command in [
+        r#"cd ./tools && grep -rn "gh api" src"#,
+        "cd ./x; echo gh pr merge 5 | head -5",
+    ] {
+        expect_in_project(&dir, "none", command);
+    }
+}
+
 // After a `cd`, only a plain target and no git command: git would run under the config of
 // whatever repository holds the directory.
 #[test]
 fn asks_for_a_mention_after_a_cd_that_is_not_plain_or_with_git() {
-    assert_asks(&[
+    let dir = project("cd-shape");
+    for command in [
         "cd - && echo 'gh pr merge 5'",
         "cd && echo 'gh pr merge 5'",
-        "cd ./a ./b && echo 'gh pr merge 5'",
+        "cd ./x ./tools && echo 'gh pr merge 5'",
         "cd x && echo 'gh pr merge 5'",
         "cd ./x/.. && echo 'gh pr merge 5'",
         "cd -P ./x && echo 'gh pr merge 5'",
@@ -469,7 +500,26 @@ fn asks_for_a_mention_after_a_cd_that_is_not_plain_or_with_git() {
         "cd ./x && git commit -m 'gh pr merge 5'",
         "cd ./x && echo 'gh pr merge 5' > run.sh",
         r#"cd ./tools && grep -rn "gh api" src && gh api -X POST repos/o/r/merges"#,
-    ]);
+    ] {
+        expect_in_project(&dir, "ask", command);
+    }
+}
+
+#[test]
+fn asks_for_a_mention_after_a_cd_that_may_leave_the_project() {
+    let dir = project("cd-outside");
+    let outside = dir.path().join("outside");
+    let outside = format!("cd {} && echo 'gh pr merge 5'", outside.display());
+    for command in [
+        outside.as_str(),
+        "cd ./away && echo 'gh pr merge 5'",
+        "cd ./absent; echo 'gh pr merge 5'",
+        "cd ./x && cd ./tools && echo 'gh pr merge 5'",
+    ] {
+        expect_in_project(&dir, "ask", command);
+    }
+    // With no project named, no directory is known to be in it.
+    assert_asks(&["cd /tmp && echo 'gh pr merge 5'"]);
 }
 
 // The same text where something may run it: a shell, a program that takes commands, a file,

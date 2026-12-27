@@ -519,7 +519,7 @@ pub(crate) fn plain_target(target: &str) -> bool {
 }
 
 /// The real path of `target`, seen from `dir`, when it lies in the worktree `root`.
-fn inside(dir: &Path, target: &str, root: &str) -> Option<PathBuf> {
+pub(crate) fn inside(dir: &Path, target: &str, root: &str) -> Option<PathBuf> {
     let named = dir.join(target);
     let path = named.canonicalize().ok()?;
     (same_to_all(&named) && path.starts_with(Path::new(root).canonicalize().ok()?)).then_some(path)
