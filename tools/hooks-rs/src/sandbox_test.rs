@@ -226,6 +226,47 @@ fn a_saved_hidden_file_has_not_moved() {
     assert_eq!(moved(&pins), None);
 }
 
+/// `bwrap` mounts over an inode, which another file at the path does not have.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_saved_hidden_file_has_moved() {
+    let dir = Dir::new("replaced");
+    dir.write("cfg/.env");
+    let pins = run_pins(&Rules {
+        closed: Vec::new(),
+        open: Vec::new(),
+        writable: vec![dir.0.clone()],
+        locked: Vec::new(),
+        hidden: vec![dir.0.join("cfg/.env")],
+    });
+    dir.write("cfg/new");
+    fs::rename(dir.0.join("cfg/new"), dir.0.join("cfg/.env")).expect("save");
+    assert!(moved(&pins).is_some());
+}
+
+/// `git worktree remove` takes the admin dir, which no step can write: a rename leaves it.
+#[test]
+fn a_removed_worktree_has_not_moved_and_a_renamed_one_has() {
+    let dir = Dir::new("removed");
+    git_in(&dir.0, &["init", "-q", "main"]);
+    let main = super::real(dir.0.join("main"));
+    git_in(&main, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    for tree in ["gone", "inner", "holder/deep"] {
+        git_in(&main, &["worktree", "add", "-q", tree]);
+    }
+    let rules = rules(&main, &[], Some(&main), false, &[], "", "").expect("rules");
+    let pins = run_pins(&rules);
+    assert_eq!(pins.len(), 3, "{pins:?}");
+
+    git_in(&main, &["worktree", "remove", "gone"]);
+    assert_eq!(moved(&pins), None);
+    for (from, pinned) in [("inner", "inner"), ("holder", "holder/deep")] {
+        fs::rename(main.join(from), main.join("elsewhere")).expect("move");
+        assert_eq!(moved(&pins), Some(main.join(pinned).as_path()));
+        fs::rename(main.join("elsewhere"), main.join(from)).expect("move back");
+    }
+}
+
 /// Nothing was there to move away from, so a step that writes the target stops no run.
 #[test]
 fn a_hidden_link_that_led_nowhere_has_not_moved() {
@@ -277,6 +318,11 @@ fn the_rules_follow_no_link_of_the_main_checkout() {
     let out = dir.0.join("out");
     let rules = rules(&out, &[], Some(&main), false, &[], &reads, "").expect("rules");
     let secret = main.join("secret");
+    assert!(!rules.open.contains(&secret), "{:?}", rules.open);
+
+    // Nor through a link of the checkout under test, for a read relative to it.
+    symlink("../main/secret", out.join("notes")).expect("link");
+    let rules = super::rules(&out, &[], Some(&main), false, &[], "notes", "").expect("rules");
     assert!(!rules.open.contains(&secret), "{:?}", rules.open);
 }
 
@@ -437,6 +483,10 @@ fn a_worktree_kept_elsewhere_is_closed_and_one_inside_hidden() {
     let planted = main.join(".git/worktrees/planted/gitdir");
     dir.write("main/.git/worktrees/planted/gitdir");
     fs::write(planted, format!("{}/.git\n", dir.0.display())).expect("plant an entry");
+    // Even pointing back: the folder holds the checkout.
+    let admin = main.join(".git/worktrees/planted");
+    fs::write(dir.0.join(".git"), format!("gitdir: {}\n", admin.display())).expect("point back");
+    git_in(&main, &["worktree", "add", "-q", ".worktrees/y"]);
 
     // Nor does an entry naming a folder that does not point back make it a worktree.
     let forged = main.join(".git/worktrees/forged/gitdir");
@@ -455,6 +505,9 @@ fn a_worktree_kept_elsewhere_is_closed_and_one_inside_hidden() {
     let (out, inner) = (dir.0.join("out"), main.join("inner"));
     assert!(rules.closed.contains(&out), "{:?}", rules.closed);
     assert!(rules.hidden.contains(&inner), "{:?}", rules.hidden);
+    // `.worktrees` is hidden whole.
+    let kept = main.join(".worktrees/y");
+    assert!(!rules.hidden.contains(&kept), "{:?}", rules.hidden);
     assert!(!rules.closed.contains(&dir.0), "{:?}", rules.closed);
     assert!(
         !rules.hidden.contains(&main.join("tests")),
@@ -471,4 +524,8 @@ fn a_worktree_kept_elsewhere_is_closed_and_one_inside_hidden() {
     let tree = super::real(dir.0.join("tree"));
     let rules = super::rules(&tree, &[], Some(&main), false, &[], "", "").expect("rules");
     assert!(rules.closed.contains(&out), "{:?}", rules.closed);
+
+    // With no main checkout named, one inside it is closed like any other.
+    let rules = super::rules(&out, &[], None, false, &[], "", "").expect("rules");
+    assert!(rules.closed.contains(&inner), "{:?}", rules.closed);
 }

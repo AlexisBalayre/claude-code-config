@@ -3,7 +3,9 @@
 //! only the checkout, its build directory and a scratch folder of the run. The network is open.
 // setsid, the descriptor flags and signal forwarding have no safe std form.
 #![allow(unsafe_code)]
-use crate::common::{agent_work, anchor_here, git, main_pin, refuse_worktree_config, Config};
+use crate::common::{
+    agent_work, anchor_here, git, main_pin, refuse_worktree_config, same_place, Config,
+};
 use crate::worker_launch::denied_reads;
 use crate::worker_merge::fresh_dir;
 use std::collections::{BTreeSet, HashSet};
@@ -186,13 +188,28 @@ fn checkouts(tree: &Path) -> Vec<PathBuf> {
 /// Whether `tree`'s own `.git` file names an admin dir that names it back. A worker can add an
 /// entry to `.git/worktrees` that names any folder.
 fn points_back(tree: &Path) -> bool {
+    admin_of(tree).is_some()
+}
+
+/// That admin dir.
+fn admin_of(tree: &Path) -> Option<PathBuf> {
     let dotgit = tree.join(".git");
-    let named = read(dotgit.clone())
-        .and_then(|text| Some(tree.join(text.strip_prefix("gitdir: ")?.trim_end())));
-    named.is_some_and(|admin| {
-        read(admin.join("gitdir"))
-            .is_some_and(|back| real(admin.join(back.trim_end())) == real(&dotgit))
-    })
+    let text = read(dotgit.clone())?;
+    let admin = tree.join(text.strip_prefix("gitdir: ")?.trim_end());
+    let back = read(admin.join("gitdir"))?;
+    (real(admin.join(back.trim_end())) == real(&dotgit)).then(|| real(admin))
+}
+
+/// The checkout around `dir`: the outermost folder that holds `.git` and either a profile or is
+/// a linked worktree, else the outermost that holds `.git`. The outermost, since a planted
+/// repository may bring its own profile; a branch may delete the checkout's.
+fn checkout_above(dir: &Path) -> Option<&Path> {
+    let repository = |dir: &&Path| dir.join(".git").exists();
+    let ours = |dir: &&Path| {
+        repository(dir) && (dir.join(".claude/project.env").exists() || points_back(dir))
+    };
+    let outer = dir.ancestors().filter(ours).last();
+    outer.or_else(|| dir.ancestors().filter(repository).last())
 }
 
 /// Keep on `PATH` only what a command of this run may come from: no relative entry, and nothing
@@ -231,14 +248,19 @@ pub fn trust_path() {
 /// it. A step can leave one below a checkout, and its config names programs git runs.
 pub fn refuse_planted() {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let repository = |dir: &&Path| dir.join(".git").exists();
-    // A branch may delete its profile; a linked worktree is a checkout without one.
-    let ours = |dir: &&Path| {
-        repository(dir) && (dir.join(".claude/project.env").exists() || points_back(dir))
-    };
-    // The outermost: a planted repository may bring its own project.env.
-    let outer = cwd.ancestors().filter(ours).last();
-    let Some(outer) = outer.or_else(|| cwd.ancestors().filter(repository).last()) else {
+    // The shell's `PWD` keeps the links the path went through. One that leaves its checkout
+    // hides it from the folder's own ancestors.
+    let pwd = std::env::var_os("PWD").map(PathBuf::from);
+    let pwd = pwd.filter(|pwd| pwd.is_absolute() && same_place(pwd, &cwd));
+    let left = pwd.as_deref().and_then(checkout_above);
+    if let Some(left) = left.filter(|left| !cwd.starts_with(real(left))) {
+        eprintln!(
+            "verify: red: this folder is reached through a link that leaves the checkout {}: run verify from the checkout.",
+            left.display()
+        );
+        exit(1);
+    }
+    let Some(outer) = checkout_above(&cwd) else {
         return;
     };
     let common = common_dir(outer);
@@ -1005,6 +1027,8 @@ struct Pin {
     path: PathBuf,
     leads: Option<PathBuf>,
     inode: Option<u64>,
+    /// The admin dir of the worktree it is, where no step can remove that.
+    admin: Option<PathBuf>,
 }
 
 static PINS: OnceLock<Vec<Pin>> = OnceLock::new();
@@ -1020,6 +1044,8 @@ fn pins(rules: &Rules, inodes: bool) -> Vec<Pin> {
                 path: path.clone(),
                 leads: path.canonicalize().ok(),
                 inode: inodes.then_some(inode),
+                admin: admin_of(path)
+                    .filter(|admin| rules.locked.iter().any(|kept| admin.starts_with(kept))),
             })
         })
         .collect()
@@ -1033,7 +1059,11 @@ fn run_pins(rules: &Rules) -> Vec<Pin> {
 /// The first of `pins` that is no longer the file it was, or no longer leads where it did: a mask
 /// by its path would miss it.
 fn moved(pins: &[Pin]) -> Option<&Path> {
+    // A worktree gone with its admin dir was removed, not moved: no step can remove that dir.
+    let removed =
+        |pin: &Pin| !pin.path.exists() && pin.admin.as_ref().is_some_and(|admin| !admin.exists());
     pins.iter()
+        .filter(|pin| !removed(pin))
         .find(|pin| {
             let same = pin.path.symlink_metadata().is_ok_and(|meta| {
                 pin.inode.is_none_or(|inode| meta.ino() == inode)
