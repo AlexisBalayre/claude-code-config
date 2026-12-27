@@ -2,6 +2,9 @@ mod common;
 
 use common::{head_state, hook, path_with, ready_pr, run, with_checks, LeadRepo, Output};
 use serde_json::json;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 fn inbox(fixture: &LeadRepo) -> String {
     std::fs::read_to_string(fixture.tmp.path().join("work/lead-inbox.txt")).unwrap_or_default()
@@ -73,7 +76,9 @@ fn an_old_beat_or_a_failing_cycle_leaves_the_watch_down() {
     assert!(stale.stdout.contains("WATCH down"), "{}", stale.text());
     // No gh fixture: every call fails, so the cycle writes no new beat.
     std::fs::remove_file(fixture.tmp.path().join("gh/pr-list.json")).expect("remove the list");
-    watch_once(&fixture);
+    let out = watch_once(&fixture);
+    assert!(out.stderr.contains("merge-poll: "), "{}", out.text());
+    assert!(out.stderr.contains("board: "), "{}", out.text());
     let beat = std::fs::read_to_string(fixture.tmp.path().join("work/watch.beat")).expect("beat");
     assert_eq!(beat, "1\n");
 }
@@ -98,37 +103,70 @@ fn an_interrupted_append_gets_a_newline_before_the_next_line() {
     assert!(text.contains("#1 ready "), "{text}");
 }
 
+/// The watch as a loop, with the three signals that stop it reset: a runner started in the
+/// background ignores SIGINT, and the watch would inherit that.
+fn looping(fixture: &LeadRepo) -> Command {
+    let mut command = hook("watch");
+    command
+        .current_dir(&fixture.repo)
+        .env("PATH", path_with(&[&fixture.tmp.path().join("bin")]))
+        .env("AGENT_WORK", fixture.tmp.path().join("work"))
+        .env("WATCH_SECS", "3600")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: signal is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+            Ok(())
+        });
+    }
+    command
+}
+
+fn wait_for(what: &str, done: &mut dyn FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed().as_secs() < 60, "{what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Send `signal` to `pid`, and say whether it was there; 0 only asks.
+fn send(signal: libc::c_int, pid: u32) -> bool {
+    let pid = libc::pid_t::try_from(pid).expect("a pid");
+    unsafe { libc::kill(pid, signal) == 0 }
+}
+
+/// Send `signal` to the watch, and check that it dies of it.
+fn stop(watch: &mut Child, signal: libc::c_int) {
+    assert!(send(signal, watch.id()));
+    let mut ended = None;
+    wait_for("the watch ends", &mut || {
+        ended = watch.try_wait().expect("wait");
+        ended.is_some()
+    });
+    assert_eq!(ended.and_then(|status| status.signal()), Some(signal));
+}
+
 #[test]
 fn a_second_watch_exits_at_once_and_leaves_the_first_running() {
     let fixture = LeadRepo::new("watch-lock");
     serve(&fixture);
-    let looping = || {
-        let mut command = hook("watch");
-        command
-            .current_dir(&fixture.repo)
-            .env("PATH", path_with(&[&fixture.tmp.path().join("bin")]))
-            .env("AGENT_WORK", fixture.tmp.path().join("work"))
-            .env("WATCH_SECS", "3600")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        command.spawn().expect("spawn the watch")
-    };
     let beat = fixture.tmp.path().join("work/watch.beat");
-    let mut first = looping();
-    let started = std::time::Instant::now();
-    while !beat.exists() {
-        assert!(started.elapsed().as_secs() < 60, "the first beat");
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    let mut second = looping();
+    let mut first = looping(&fixture).spawn().expect("spawn the watch");
+    wait_for("the first beat", &mut || beat.exists());
+    let mut second = looping(&fixture).spawn().expect("spawn the watch");
     let mut code = None;
     for _ in 0..200 {
         if let Some(status) = second.try_wait().expect("wait") {
             code = status.code();
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50));
     }
     let alive = first.try_wait().expect("wait").is_none();
     let _ = first.kill();
@@ -137,6 +175,53 @@ fn a_second_watch_exits_at_once_and_leaves_the_first_running() {
     let _ = second.wait();
     assert_eq!(code, Some(0), "the second watch must exit 0");
     assert!(alive, "the first watch must keep running");
+}
+
+#[test]
+fn a_stopped_watch_ends_with_its_command_and_between_cycles() {
+    let fixture = LeadRepo::new("watch-stop");
+    serve(&fixture);
+    let beat = fixture.tmp.path().join("work/watch.beat");
+
+    // Between cycles, under a caller that ignores SIGHUP: it stays ignored.
+    let mut command = looping(&fixture);
+    // SAFETY: signal is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let mut sleeping = command.spawn().expect("spawn the watch");
+    wait_for("the first beat", &mut || beat.exists());
+    assert!(send(libc::SIGHUP, sleeping.id()));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        sleeping.try_wait().expect("wait").is_none(),
+        "SIGHUP ignored"
+    );
+    stop(&mut sleeping, libc::SIGTERM);
+
+    let pid_file = fixture.tmp.path().join("gh.pid");
+    common::executable(
+        &fixture.tmp.path().join("bin/gh"),
+        &format!(
+            "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+            pid_file.display()
+        ),
+    );
+    let gh = || std::fs::read_to_string(&pid_file).unwrap_or_default();
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        let _ = std::fs::remove_file(&pid_file);
+        let mut waiting = looping(&fixture).spawn().expect("spawn the watch");
+        wait_for("gh starts", &mut || gh().ends_with('\n'));
+        let pid: u32 = gh().trim().parse().expect("the pid of gh");
+        stop(&mut waiting, signal);
+        // Well before the sleep would end by itself.
+        let stopped = Instant::now();
+        wait_for("gh ends with the watch", &mut || !send(0, pid));
+        assert!(stopped.elapsed().as_secs() < 10, "gh outlived the watch");
+    }
 }
 
 #[test]
