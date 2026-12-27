@@ -1,0 +1,188 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-27T22:48:37.295Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52182610264",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52182610264",
+  "actor": "AlexisBalayre",
+  "commit_sha": "fcc148538a02d9de194e61bcc4596d69dadc0c99",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 643,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New frontmatter parsing logic, 307 changed lines; carried the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The check reads PR-written files and tree entries."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix that adds and removes tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New comments and error messages in Rust source."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #638 was read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One test adequacy important to verify."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "245",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "docs/conventions/testing.md §Focus",
+      "description": "Test adequacy: `Some(quote @ ('\"' | '\\''))` in `one_line` (line 245) has no test for a single-quoted value that is closed on its line, which should be accepted. The suite still passes the mutant `Some(quote @ '\"') => ...`, which refuses every valid `description: 'Reads it'`.",
+      "body": "**Test adequacy:** no test checks that a whole single-quoted value is accepted.\n\n`one_line` accepts both quote styles ([size_limits.rs#L243-L250](https://github.com/AlexisBalayre/claude-code-config/blob/fcc148538a02d9de194e61bcc4596d69dadc0c99/tools/hooks-rs/src/size_limits.rs#L243-L250)), but the suite would still pass with this change:\n\n```rust\nSome(quote @ '\"') => value[1..]\n```\n\nWith it, a value starting with `'` falls to `first.is_some_and(char::is_alphanumeric)`, so a valid `description: 'Reads it'` is refused.\n\n- The single-quoted cases in `refuses_frontmatter_the_limit_cannot_measure` expect a refusal either way.\n- `measures_each_description_form_the_repository_uses` accepts only plain, double-quoted and CRLF values.\n- No frontmatter value in the repository is single-quoted, so `this_repository_passes` cannot catch it.\n\n`docs/conventions/testing.md` §Focus asks that a guard be tested for what it refuses and what it lets through. The code is correct today. Adding this row to `measures_each_description_form_the_repository_uses` closes the gap:\n\n```rust\n(\"single-quoted\", \"---\\ndescription: 'Reads it'\\n---\\n\"),\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "204-228",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "unclosed-frontmatter-accepted",
+      "description": "`description()` does not require a closing `---`, so a skill with no body and no closing line, holding `disable-model-invocation: true`, still skips the description limit. The base code read to the end of the file too, and this PR narrows the gap. How Claude Code reads such a block is unverified.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/size_limits.rs",
+      "line": "195-196",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The doc comment on `description` says it refuses each frontmatter line that is not a `key: value`, but blank lines and `#` comment lines are accepted. State that exception.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "851-869",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/testing.md §Principles",
+      "description": "`measures_the_value_alone_and_lifts_its_limit_for_the_exact_switch` never writes the exact switch, so rename it to say an inexact switch does not lift the limit. `only_a_skill_the_user_alone_invokes_has_no_description_limit` already covers the lifting.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "857-868",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-switch-case",
+      "description": "The `off` and `padded` switch cases take the same path. Drop `off` and its loop scaffolding, and keep `padded`, which alone catches a comparison that trims the value.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/check_plugins.rs",
+      "line": "751-755",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-open-quote-case",
+      "description": "The `double` refusal row takes the same path as the `lone` row (an unclosed `\"`), so it can be deleted.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3758719999999998,
+  "duration_ms": 169060,
+  "num_turns": 17,
+  "tokens": {
+    "input": 12,
+    "output": 14755,
+    "cache_read": 306111,
+    "cache_creation": 55743,
+    "total": 376621
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 64,
+      "output": 40893,
+      "cache_read": 896914,
+      "cache_creation": 262699,
+      "cost_usd": 1.2391114
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 28,
+      "output": 19495,
+      "cache_read": 248368,
+      "cache_creation": 139415,
+      "cost_usd": 1.1367606
+    }
+  ],
+  "permission_denials": []
+}
