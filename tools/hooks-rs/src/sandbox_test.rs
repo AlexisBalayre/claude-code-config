@@ -205,6 +205,45 @@ fn a_path_entry_in_another_case_is_the_branchs() {
     for entry in ["co/bin", "co/missing", "co/out", "co/out/missing"] {
         assert!(under(&dir.0.join(entry), &roots), "{entry}");
     }
+    assert!(linked(&dir.0.join("co/out"), &roots));
+}
+
+/// An editor saves a file by renaming another over it, which `sandbox-exec`'s rules still cover.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_saved_hidden_file_has_not_moved() {
+    let dir = Dir::new("saved");
+    dir.write("cfg/.env");
+    let pins = run_pins(&Rules {
+        closed: Vec::new(),
+        open: Vec::new(),
+        writable: vec![dir.0.clone()],
+        locked: Vec::new(),
+        hidden: vec![dir.0.join("cfg/.env")],
+    });
+    dir.write("cfg/new");
+    fs::rename(dir.0.join("cfg/new"), dir.0.join("cfg/.env")).expect("save");
+    assert_eq!(moved(&pins), None);
+}
+
+/// Nothing was there to move away from, so a step that writes the target stops no run.
+#[test]
+fn a_hidden_link_that_led_nowhere_has_not_moved() {
+    let dir = Dir::new("dangling");
+    dir.write("cfg/file");
+    symlink(".env.local", dir.0.join("cfg/.env")).expect("link");
+    let pins = pins(
+        &Rules {
+            closed: Vec::new(),
+            open: Vec::new(),
+            writable: vec![dir.0.clone()],
+            locked: Vec::new(),
+            hidden: vec![dir.0.join("cfg/.env")],
+        },
+        true,
+    );
+    dir.write("cfg/.env.local");
+    assert_eq!(moved(&pins), None);
 }
 
 /// An earlier run in the main checkout left the link, which a worktree's run must not follow.
@@ -399,9 +438,37 @@ fn a_worktree_kept_elsewhere_is_closed_and_one_inside_hidden() {
     dir.write("main/.git/worktrees/planted/gitdir");
     fs::write(planted, format!("{}/.git\n", dir.0.display())).expect("plant an entry");
 
-    let rules = rules_of(&main, &main).expect("rules");
+    // Nor does an entry naming a folder that does not point back make it a worktree.
+    let forged = main.join(".git/worktrees/forged/gitdir");
+    dir.write("main/.git/worktrees/forged/gitdir");
+    dir.write("main/tests/file");
+    fs::write(forged, format!("{}/tests/.git\n", main.display())).expect("forge an entry");
+    // A link in the worktree kept elsewhere, and reads relative to the checkout.
+    dir.write("out/secret/key");
+    dir.write("main/plain");
+    dir.write("main/secret/key");
+    symlink("secret", dir.0.join("out/notes")).expect("link");
+    symlink("secret", main.join("notes")).expect("link");
+    let reads = format!("plain notes {}", dir.0.join("out/notes").display());
+
+    let rules = rules(&main, &[], Some(&main), true, &[], &reads, "").expect("rules");
     let (out, inner) = (dir.0.join("out"), main.join("inner"));
     assert!(rules.closed.contains(&out), "{:?}", rules.closed);
     assert!(rules.hidden.contains(&inner), "{:?}", rules.hidden);
     assert!(!rules.closed.contains(&dir.0), "{:?}", rules.closed);
+    assert!(
+        !rules.hidden.contains(&main.join("tests")),
+        "{:?}",
+        rules.hidden
+    );
+    assert!(rules.open.contains(&main.join("plain")), "{:?}", rules.open);
+    for secret in [main.join("secret"), out.join("secret")] {
+        assert!(!rules.open.contains(&secret), "{:?}", rules.open);
+    }
+
+    // `verify <commit id>` checks out a tree of its own: only `main` leads to the worktrees.
+    git_in(&dir.0, &["init", "-q", "tree"]);
+    let tree = super::real(dir.0.join("tree"));
+    let rules = super::rules(&tree, &[], Some(&main), false, &[], "", "").expect("rules");
+    assert!(rules.closed.contains(&out), "{:?}", rules.closed);
 }

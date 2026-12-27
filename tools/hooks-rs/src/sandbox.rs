@@ -3,7 +3,7 @@
 //! only the checkout, its build directory and a scratch folder of the run. The network is open.
 // setsid, the descriptor flags and signal forwarding have no safe std form.
 #![allow(unsafe_code)]
-use crate::common::{agent_work, anchor_here, git, Config};
+use crate::common::{agent_work, anchor_here, git, refuse_worktree_config, Config};
 use crate::worker_launch::denied_reads;
 use crate::worker_merge::fresh_dir;
 use std::collections::{BTreeSet, HashSet};
@@ -183,6 +183,18 @@ fn checkouts(tree: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether `tree`'s own `.git` file names an admin dir that names it back. A worker can add an
+/// entry to `.git/worktrees` that names any folder.
+fn points_back(tree: &Path) -> bool {
+    let dotgit = tree.join(".git");
+    let named = read(dotgit.clone())
+        .and_then(|text| Some(tree.join(text.strip_prefix("gitdir: ")?.trim_end())));
+    named.is_some_and(|admin| {
+        read(admin.join("gitdir"))
+            .is_some_and(|back| real(admin.join(back.trim_end())) == real(&dotgit))
+    })
+}
+
 /// Keep on `PATH` only what a command of this run may come from: no relative entry, and nothing
 /// the branch writes. The branch's commands get the whole one back.
 pub fn trust_path() {
@@ -225,17 +237,28 @@ pub fn refuse_planted() {
         return;
     };
     let common = common_dir(outer);
-    for flag in ["--git-dir", "--git-common-dir"] {
+    // A `.git` file is not pinned, and a folder it names below the common dir holds the config
+    // git reads per worktree.
+    if let Err(reason) = refuse_worktree_config(&common) {
+        eprintln!("verify: red: {reason}");
+        exit(1);
+    }
+    // A submodule has a common dir of its own, with a config a worker writes.
+    for (flag, shared) in [("--git-dir", false), ("--git-common-dir", true)] {
         // Not this run's pin: what git finds here by itself.
         let out = Command::new("git")
             .args(["rev-parse", "--path-format=absolute", flag])
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_WORK_TREE")
             .output();
         let Some(out) = out.ok().filter(|out| out.status.success()) else {
             continue;
         };
         let found = String::from_utf8_lossy(&out.stdout);
         let found = Path::new(found.trim_end_matches('\n'));
-        if !real(found).starts_with(&common) {
+        let found = real(found);
+        if !found.starts_with(&common) || (shared && found != common) {
             eprintln!(
                 "verify: red: git takes {} as this folder's repository, not the one of {}: delete it if a run left it there, or run verify from the checkout.",
                 found.display(),
@@ -355,7 +378,8 @@ fn toolchain(
             if let Some(parent) = entry.parent() {
                 let beside = ["lib", "libexec", "include"].map(|name| parent.join(name));
                 // `bwrap` binds what a linked one leads to.
-                open.extend(beside.into_iter().filter(|dir| !linked(dir, links)));
+                let unlinked = |dir: &PathBuf| reopened(dir.clone(), closed, links).is_some();
+                open.extend(beside.into_iter().filter(unlinked));
             }
         }
         open.push(entry);
@@ -552,7 +576,8 @@ fn rules(
         .chain(main.map(real))
         .collect();
     // Every other worktree, wherever kept: other branches write them. `.git` is writable to a
-    // worker, so none of its entries closes a folder that holds this checkout or the main one.
+    // worker, so an entry counts only where the folder points back, and never for a folder that
+    // holds this checkout or the main one.
     let main = main.map(real);
     let held: Vec<&PathBuf> = [Some(&checkout), main.as_ref()]
         .into_iter()
@@ -562,7 +587,7 @@ fn rules(
         .iter()
         .flat_map(|tree| checkouts(tree))
         .map(real)
-        .filter(|tree| tree.is_dir() && !held.iter().any(|ours| ours.starts_with(tree)))
+        .filter(|tree| points_back(tree) && !held.iter().any(|ours| ours.starts_with(tree)))
         .collect();
     others.sort();
     others.dedup();
@@ -985,6 +1010,11 @@ fn pins(rules: &Rules, inodes: bool) -> Vec<Pin> {
         .collect()
 }
 
+/// The pins of this system: only `bwrap` mounts over an inode, which a saved file changes.
+fn run_pins(rules: &Rules) -> Vec<Pin> {
+    pins(rules, cfg!(target_os = "linux"))
+}
+
 /// The first of `pins` that is no longer the file it was, or no longer leads where it did: a mask
 /// by its path would miss it.
 fn moved(pins: &[Pin]) -> Option<&Path> {
@@ -992,7 +1022,8 @@ fn moved(pins: &[Pin]) -> Option<&Path> {
         .find(|pin| {
             let same = pin.path.symlink_metadata().is_ok_and(|meta| {
                 pin.inode.is_none_or(|inode| meta.ino() == inode)
-                    && pin.path.canonicalize().ok() == pin.leads
+                    // A link that led nowhere had no secret to move away from.
+                    && (pin.leads.is_none() || pin.path.canonicalize().ok() == pin.leads)
             });
             !same
         })
@@ -1050,7 +1081,7 @@ pub fn enter(
         canaries(&words, &scratch)?;
         // macOS denies the move of a hidden file, so there an editor's save, which changes the
         // inode, turns no run red. Neither system stops a link on the way from being repointed.
-        let _ = PINS.set(pins(&rules, cfg!(target_os = "linux")));
+        let _ = PINS.set(run_pins(&rules));
         Ok(words)
     };
     match build() {

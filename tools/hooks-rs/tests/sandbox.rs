@@ -905,7 +905,13 @@ fn a_live_checkout_keeps_its_tools_data() {
 
 /// What `probe` reads in a run from a linked worktree, with `PATH` led by `entry` of the main
 /// checkout, after `plant` left there what an earlier run in it could. `$R` is the main checkout.
-fn from_a_worktree(name: &str, reads: &str, entry: &str, plant: impl Fn(&Fixture), probe: &str) {
+fn from_a_worktree(
+    name: &str,
+    reads: &str,
+    entry: &str,
+    plant: impl Fn(&Fixture),
+    probe: &str,
+) -> Output {
     let fixture = Fixture::new(name, "");
     let main = fixture.path("r").display().to_string();
     let reads = reads.replace("$R", &main);
@@ -933,6 +939,7 @@ fn from_a_worktree(name: &str, reads: &str, entry: &str, plant: impl Fn(&Fixture
         .env("PATH", path);
     let out = run(&mut command, "");
     assert_eq!(out.code, 0, "{}", out.text());
+    out
 }
 
 /// `bwrap` binds what a linked `lib`, `libexec` or `include` leads to.
@@ -946,7 +953,9 @@ fn a_link_beside_a_path_entry_reopens_nothing() {
         symlink("../secret", fixture.path("r/.venv/libexec")).expect("link");
     };
     let probe = "own-tool || exit 1\ncat '$R/.venv/libexec/key' && exit 1\ntrue\n";
-    from_a_worktree("beside", "", ".venv/bin", plant, probe);
+    let out = from_a_worktree("beside", "", ".venv/bin", plant, probe);
+    let said = "libexec goes through a link";
+    assert!(out.stderr.contains(said), "{}", out.stderr);
 }
 
 #[test]
@@ -965,7 +974,9 @@ fn a_linked_allowed_read_reopens_nothing() {
     }
     let plant = |fixture: &Fixture| symlink("secret", fixture.path("r/notes")).expect("link");
     let probe = "! cat '$R/secret/key'\n";
-    from_a_worktree("linked-read", "$R/notes", "none", plant, probe);
+    let out = from_a_worktree("linked-read", "$R/notes", "none", plant, probe);
+    let said = "secret in VERIFY_ALLOWED_READS";
+    assert!(out.stderr.contains(said), "{}", out.stderr);
 }
 
 /// `.env -> conf/prod`, where `conf` is a link too: neither inode changes when it is repointed.
@@ -1053,6 +1064,55 @@ fn runs_no_program_of_a_repository_planted_below_the_checkout() {
         assert!(!marker.exists(), "{tree}: {}", out.text());
         assert_ne!(out.code, 0, "{tree}: {}", out.text());
     }
+
+    // Only one of git's two folders is the checkout's: each must be.
+    let ours = fixture.path("r/.git").display().to_string();
+    write(&fixture.path("admin/HEAD"), "ref: refs/heads/feature/x\n");
+    write(&fixture.path("admin/commondir"), &ours);
+    write(&fixture.path("r/shared/.git"), "gitdir: ../../admin\n");
+    let theirs = fixture.path("theirs");
+    git(&fixture.path(""), &["init", "-q", "theirs"]);
+    write(&fixture.path("r/.git/odd/HEAD"), "ref: refs/heads/main\n");
+    let common = theirs.join(".git").display().to_string();
+    write(&fixture.path("r/.git/odd/commondir"), &common);
+    write(&fixture.path("r/odd/.git"), "gitdir: ../.git/odd\n");
+
+    // The last is `verify <commit id>`, which reads the folder's repository too.
+    let commit = "0".repeat(40);
+    for (tree, args) in [
+        ("r/shared", None),
+        ("r/odd", None),
+        ("r/sub", Some(&commit)),
+    ] {
+        let mut command = hook("verify");
+        command
+            .args(args)
+            .current_dir(fixture.path(tree))
+            .env("HOME", fixture.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        let out = run(&mut command, "");
+        assert!(out.stderr.contains("git takes"), "{tree}: {}", out.text());
+    }
+
+    // Both folders pass for the checkout's: only the per-worktree config tells this one apart.
+    write(&fixture.path("r/.git/near/HEAD"), "ref: refs/heads/main\n");
+    write(&fixture.path("r/.git/near/commondir"), "..\n");
+    let config = format!("[core]\n\tfsmonitor = {monitor}\n");
+    write(&fixture.path("r/.git/near/config.worktree"), &config);
+    write(&fixture.path("r/near/.git"), "gitdir: ../.git/near\n");
+    git(
+        &fixture.path("r"),
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let _ = fs::remove_file(&marker);
+    let mut command = hook("verify");
+    command
+        .current_dir(fixture.path("r/near"))
+        .env("HOME", fixture.path("home"))
+        .env("VERIFY_SANDBOX", "off");
+    let out = run(&mut command, "");
+    assert!(!marker.exists(), "{}", out.text());
+    assert!(out.stderr.contains("worktreeConfig"), "{}", out.text());
 }
 
 /// What shares the repository of the checkout above it, or is above none, verifies as before.
@@ -1077,13 +1137,7 @@ fn verifies_from_a_subfolder_of_what_is_not_planted() {
         &["clone", "-q", "--separate-git-dir=store", "r", "sep"],
     );
 
-    for tree in [
-        "r/docs",
-        "r/.worktrees/x/docs",
-        "wt/docs",
-        "r/mod/docs",
-        "sep/docs",
-    ] {
+    let verifies = |tree: &str| {
         let mut command = hook("verify");
         command
             .current_dir(fixture.path(tree))
@@ -1091,7 +1145,25 @@ fn verifies_from_a_subfolder_of_what_is_not_planted() {
             .env("VERIFY_SANDBOX", "off");
         let out = run(&mut command, "");
         assert_eq!(out.code, 0, "{tree}: {}", out.text());
+    };
+    for tree in ["r/docs", "r/.worktrees/x/docs", "wt/docs", "sep/docs"] {
+        verifies(tree);
     }
+    // A submodule is another repository, with a config of its own.
+    let mut command = hook("verify");
+    command
+        .current_dir(fixture.path("r/mod/docs"))
+        .env("HOME", fixture.path("home"))
+        .env("VERIFY_SANDBOX", "off");
+    let out = run(&mut command, "");
+    assert!(out.stderr.contains("git takes"), "{}", out.text());
+
+    // Above a checkout, a repository with no profile or a profile with no repository is none.
+    git(&fixture.path(""), &["init", "-q"]);
+    verifies("r/docs");
+    fs::remove_dir_all(fixture.path(".git")).expect("remove");
+    write(&fixture.path(".claude/project.env"), "");
+    verifies("r/docs");
 }
 
 /// Each canary refuses a tool that contains all but what that canary tries.
