@@ -1,0 +1,234 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-27T22:04:17.007Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52177415799",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52177415799",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a524c693c3d7e49bce0b5d5f32f032292bb0646a",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 630,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed delta of 240 lines in sandbox logic, over the small-change floor."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The delta changes the verify sandbox, a trust boundary against hostile branches."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Source and tests changed in a fix PR."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Command docs and code comments changed."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Important findings sit at a sandbox trust boundary."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A second call for the test-gap important left out of the first; a narrow claim about tests."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "c78e511eefe51c2dd3cf23a21afb802b1457bced",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "232-243",
+      "description": "`refuse_planted` looks for the surrounding checkout only from the physical cwd, so if a gate leaves `<checkout>/sub` as a link to a repository it built in a writable folder outside the checkout (`verify-data`, `verify-cargo-home`, an outside `CARGO_TARGET_DIR`), a later `verify` started from `sub` takes that repository as the checkout and its `git status` runs the planted `core.fsmonitor` outside the sandbox.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "646-648",
+      "description": "Each linked worktree inside the checkout but outside `.worktrees/` (e.g. `.claude/worktrees/<agent>`) is now hidden and therefore pinned, so removing one normally while the main checkout's `verify` runs turns that run red with \"a step moved or replaced … restore it\".",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "248-252",
+      "description": "Test adequacy: replacing the `.git`-file branch `refuse_worktree_config(&common)` with `Ok(())` passes the suite, so a linked worktree kept elsewhere could run its config.worktree programs unnoticed.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "1029-1031",
+      "description": "Test adequacy: `run_pins` returning `pins(rules, false)` passes the Linux suite, so a step that replaces a hidden file in place (new inode, same path) would no longer turn the run red.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "626",
+      "description": "Test adequacy: dropping the writable folders from `links` passes the suite, so a link committed in a worktree's own checkout at a `VERIFY_ALLOWED_READS` path could reopen the main checkout's files.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "605",
+      "description": "Test adequacy: weakening `ours.starts_with(tree)` to equality passes the suite, because the planted folder that holds the checkout does not point back and `points_back` rejects it first.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "597-603",
+      "description": "Test adequacy: listing worktrees from `main` alone (not from `checkout`) passes the suite, so where git names no main checkout the sibling worktrees would stay readable.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "646-648",
+      "description": "Test adequacy: removing `.filter(|tree| !tree.starts_with(&kept))` passes the suite, though each `.worktrees/` entry would then be hidden and pinned on its own, so a concurrent worktree removal could turn a main-checkout verify red.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "262-264",
+      "description": "Test adequacy: removing the `env_remove` of `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` passes the suite, though an inherited `GIT_DIR` would then answer the planted-repository check instead of the folder.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "359",
+      "description": "Test adequacy: printing the \"goes through a link\" advice unconditionally passes the suite, so `verify` could tell users to allow targets that are already open or absent.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "1068-1073, 480-517, 846-852, 1043-1059, 1170-1177",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "removed-worktree-still-red",
+      "description": "The `removed` exemption covers only the pin of the worktree folder itself. `live_secrets` also walks into that worktree and pins each `.env*` or `credentials*` file in it, and those pins have no `admin`. Removing a worktree that holds such a file, even a committed `.env.example`, during a run in the main checkout therefore still ends red with \"a step moved or replaced …\". On Linux, a sandbox started after the removal also still carries mount arguments for the missing folder.",
+      "body": "**Removing a worktree during a run can still turn it red.** This is what is left of the earlier removed-worktree finding: the worktree's own pin is now skipped, but two other paths are not.\n\n**1. Files hidden inside the worktree (macOS and Linux).** `live_secrets` skips only the top-level `.git` and `.worktrees` (plus package, build and `DEPS_DIRS` folders), so it walks into `.claude/worktrees/x` or `inner/`. It checks names against the main checkout's index only, so even a `.env.example` committed on the worktree's branch is hidden and pinned. `admin_of(<file>)` is `None`, so after `git worktree remove` the run ends with `a step moved or replaced …/.env.example … restore it`.\n\n**2. Sandboxes started after the removal (Linux).** `enter` builds the `bwrap` words once and `wrap` clones them for each command, so a later step (after install, lint or the wait for the gate lock) still mounts the vanished paths. This needs no env-named file. From reading the code and from how `bwrap` creates mount points (not run):\n- `--tmpfs <gone>` recreates the folder in the writable checkout with a new inode, which `moved` reports. Under the read-only `.claude/`, `bwrap` fails to start instead.\n- With a hidden file inside, `--bind <gone> <gone>` has no source, so `bwrap` fails to start.\n\nThis contradicts \"A hidden worktree that git removes during a run stops nothing\". The failure is a false red, not an exposure. `a_removed_worktree_has_not_moved_and_a_renamed_one_has` passes `live = false` and only looks at pins, so it sees neither path.\n\nPossible fix: give a pin the admin dir of the worktree that contains it (or do not walk into a worktree that is already hidden whole), and drop a removed worktree's mounts when `wrap` builds a command. Test with `live = true` and a committed `.env.example`, and with a removal between two sandboxed commands.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a524c693c3d7e49bce0b5d5f32f032292bb0646a/tools/hooks-rs/src/sandbox.rs#L1043-L1083\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a524c693c3d7e49bce0b5d5f32f032292bb0646a/tools/hooks-rs/src/sandbox.rs#L480-L517\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a524c693c3d7e49bce0b5d5f32f032292bb0646a/tools/hooks-rs/src/sandbox.rs#L843-L856\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a524c693c3d7e49bce0b5d5f32f032292bb0646a/tools/hooks-rs/src/sandbox.rs#L1169-L1177",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "253-263, 206-213",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "planted-repository-via-outward-link",
+      "description": "The new `PWD` check looks for the checkout only among the textual ancestors of `PWD`. When the user enters the checkout through a link to one of its subfolders, no textual ancestor holds the checkout's `.git`. A second link, left by a step and leading out to a planted repository, then passes the check. `verify` runs that repository's `core.fsmonitor` outside the sandbox.",
+      "body": "**A link out of the checkout still passes when the checkout was entered through a link to a subfolder.**\n\n`checkout_above(pwd)` tests only `PWD`'s textual ancestors, which finds the checkout only when its root is one of them.\n\n1. The user keeps `~/app -> ~/mono/packages/app`, a shortcut into the checkout `~/mono`.\n2. A gate leaves `~/mono/packages/app/sub` linked to a repository with a `core.fsmonitor` program, built in a writable folder outside the checkout (`verify-data`, an outside `CARGO_TARGET_DIR`).\n3. The user runs `cd ~/app/sub && claude-hooks verify`. `PWD` names the cwd.\n4. Of `~/app/sub`, `~/app` and `~`, only the first holds a `.git`, the planted one. So `left` is the planted repository and `holds` is true.\n5. `checkout_above(&cwd)` is that repository too, so git's answer is compared with itself, and `git status` runs the planted program before the sandbox exists.\n\nThe conditions are narrow, but `PWD` does name the folder here, so this is not the limit `verify.md` declares.\n\nOne fix: follow `PWD` one component at a time, and for each link find the checkout around the resolved folder that holds it; refuse when the cwd is outside it, keeping the `.worktrees` exception. Test with a link to a subfolder followed by a link out.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a524c693c3d7e49bce0b5d5f32f032292bb0646a/tools/hooks-rs/src/sandbox.rs#L249-L272\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a524c693c3d7e49bce0b5d5f32f032292bb0646a/tools/hooks-rs/src/sandbox.rs#L203-L213",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "260-261",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-worktrees-containment",
+      "description": "Test adequacy: in `refuse_planted`'s `holds`, no test fails if the `.worktrees` containment on line 260 is reverted, leaving `cwd.starts_with(real(left)) || checkout_above(&cwd).is_some_and(|own| common_dir(own) == common_dir(left))`. That mutant accepts any link out of the checkout that leads to a worktree of the same repository kept elsewhere (e.g. `r/wt-link -> ../wt`), which the code and verify.md say is refused. The two 'leaves the checkout' cases in `runs_no_program_of_a_repository_planted_below_the_checkout` both lead to a different repository, so the `common_dir` comparison alone refuses them.",
+      "body": "**No test checks that only `.worktrees` may lead out of the checkout.**\n\nRemove the `.worktrees` containment and the suite still passes, while `r/wt-link -> ../wt` then verifies. Both \"leaves the checkout\" cases lead to another repository, so the `common_dir` comparison refuses them on its own. No planted config would run through this gap, but it is a documented refusal with no test.\n\nIn `tools/hooks-rs/tests/sandbox.rs`, after the `--unset extensions.worktreeConfig` that follows `refused(\"wt\", \"worktreeConfig\")`:\n\n```rust\n// A link to a worktree kept elsewhere leaves the checkout too: only `.worktrees` may.\nsymlink(fixture.path(\"wt\"), fixture.path(\"r/wt-link\")).expect(\"link\");\nlet mut command = hook(\"verify\");\ncommand\n    .current_dir(fixture.path(\"r/wt-link\"))\n    .env(\"PWD\", fixture.path(\"r/wt-link\"))\n    .env(\"HOME\", fixture.path(\"home\"))\n    .env(\"VERIFY_SANDBOX\", \"off\");\nlet out = run(&mut command, \"\");\nassert!(out.stderr.contains(\"leaves the checkout\"), \"{}\", out.text());\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/a524c693c3d7e49bce0b5d5f32f032292bb0646a/tools/hooks-rs/src/sandbox.rs#L258-L262",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "194",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The doc comment on `admin_of` is only `/// That admin dir.`. It gets its meaning from the doc on `points_back` above it, so on its own (hover, rustdoc) it says neither which dir nor when the result is `None`. `docs/conventions/core.md` §Comments says: \"`///` on an item states its contract and the reason for an unobvious choice.\" Suggested wording: `/// The admin dir that `tree`'s own `.git` file names, resolved, where that dir names `tree` back.`",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "orchestrator",
+      "description": "The test-gap important was left out of the first validator call, so a second validator call was made for it instead of the single call the protocol prescribes."
+    }
+  ],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.716321699999999,
+  "duration_ms": 353181,
+  "num_turns": 20,
+  "tokens": {
+    "input": 16,
+    "output": 20847,
+    "cache_read": 571050,
+    "cache_creation": 83754,
+    "total": 675667
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 64,
+      "output": 47482,
+      "cache_read": 1265879,
+      "cache_creation": 285926,
+      "cost_usd": 1.4419819
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 40,
+      "output": 36904,
+      "cache_read": 422624,
+      "cache_creation": 290315,
+      "cost_usd": 2.2743398
+    }
+  ],
+  "permission_denials": []
+}
