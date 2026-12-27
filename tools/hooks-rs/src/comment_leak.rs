@@ -57,7 +57,7 @@ pub fn refusal(payload: &Value) -> Option<String> {
     texts.iter().find_map(|text| leak(text)).or_else(|| {
         files.iter().find_map(|file| match handoff(file) {
             Some(text) => leak(&text),
-            None => Some("a comment read from a file that is not named by its full path under the state directory's handoffs/: write it there, or pass it inline".to_owned()),
+            None => Some("a comment read from a file that does not exist or is not named by its full path under the state directory's handoffs/: write it there, or pass it inline".to_owned()),
         })
     })
 }
