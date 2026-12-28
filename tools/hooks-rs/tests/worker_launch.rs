@@ -5115,6 +5115,8 @@ fn a_launch_with_an_app_refuses_what_would_give_the_worker_the_users_token() {
             }
             std::fs::remove_file(file).expect("remove the settings");
         }
+        // Those launches minted a token before they were refused; a fresh one is kept.
+        std::fs::remove_file(fixture.work.join("gh-config/hosts.yml")).expect("remove the token");
     }
 
     write(
