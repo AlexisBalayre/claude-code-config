@@ -1609,8 +1609,14 @@ pub fn run(args: &[String]) {
     // new-window returns once claude's process exists; claude rejects a bad argument only after
     // it has loaded, within a second or so.
     std::thread::sleep(Duration::from_secs(2));
+    // A window claude leaves later closes, as tmux's own do: a dead one would refuse the
+    // relaunch, and worker-tmux would reach a pane nothing runs in. In the check's own tmux
+    // command: a claude that exited between two calls would be reported as started.
     let alive = tmux()
-        .args(["display-message", "-p", "-t", &pane, "#{pane_dead}"])
+        .args(["display-message", "-p", "-t", &pane, "#{pane_dead}", ";"])
+        // A dead pane keeps remain-on-exit, or tmux could close it before it is read below.
+        .args(["if-shell", "-F", "-t", &pane, "#{?pane_dead,0,1}"])
+        .arg(format!("set-option -wu -t {pane} remain-on-exit"))
         .output()
         .is_ok_and(|out| out.status.success() && out.stdout == b"0\n");
     if !alive {
@@ -1637,11 +1643,6 @@ pub fn run(args: &[String]) {
             eprintln!("worker-launch: warning: {name} may still be queued: {error}");
         }
     }
-    // A window claude leaves later closes, as tmux's own do: a dead one would refuse the
-    // relaunch, and worker-tmux would reach a pane nothing runs in.
-    let _ = tmux()
-        .args(["set-option", "-wu", "-t", &pane, "remain-on-exit"])
-        .status();
     // On every launch, so a server the user restarted gets them back. The worker runs without
     // them, so a failure here only warns.
     if let Err(error) = bind(&main, &work, &exe_path, tmux()) {
