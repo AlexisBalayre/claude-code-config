@@ -1,0 +1,74 @@
+name: Hooks rerun
+
+# A Mac job can end before it gets a machine, which leaves its PR red until someone reruns it by
+# hand. This reruns that job, and only that one: a job with a step that ran is never rerun.
+#
+# workflow_run takes this file from the default branch, and its token can write. So it checks out
+# nothing, uses no action and reads the run as data through the API.
+on:
+  workflow_run:
+    workflows: [Hooks]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    name: Rerun a job that got no Mac
+    # The name alone would take any workflow called Hooks, so the path is checked too.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.path == '.github/workflows/hooks-rs.yml' &&
+      github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Rerun the job that got no machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          # The last attempt. One that gets no machine ends after about 15 minutes.
+          LIMIT: "15"
+        # Each reply is kept in a variable first, so that a failed call stops the script.
+        run: |
+          set -euo pipefail
+          leave() {
+            echo "Not rerun: $1."
+            exit 0
+          }
+          [ "$ATTEMPT" -lt "$LIMIT" ] || leave "attempt $ATTEMPT is the last one"
+
+          jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100")
+          job=$(jq -r '
+            [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+            | if length == 1 then .[0] else empty end
+            | select(.name == "Sandbox (macOS)" and .conclusion == "cancelled"
+                and (.runner_id // 0) == 0 and (.steps | length) == 0)
+            | .id' <<<"$jobs")
+          [ -n "$job" ] || leave "the macOS job is not the one job that failed, or it had a machine"
+
+          # A job cancelled by hand while it waits looks the same but for this note.
+          annotations=$(gh api "repos/$GH_REPO/check-runs/$job/annotations")
+          jq -e 'any(.[]; .message | contains("was not acquired by Runner of type hosted"))' \
+            <<<"$annotations" >/dev/null || leave "GitHub does not say it found no machine"
+
+          # A rerun tests the old head on the old base, and would cancel a newer run of the PR.
+          run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          jq -e --argjson attempt "$ATTEMPT" '
+            .run_attempt == $attempt and .status == "completed"
+            and (.head_sha as $head | any(.pull_requests[]; .head.sha == $head))' \
+            <<<"$run" >/dev/null || leave "the run was rerun already, or its PR moved or closed"
+          branch=$(jq -r .head_branch <<<"$run")
+          runs=$(gh api --method GET "repos/$GH_REPO/actions/workflows/hooks-rs.yml/runs" \
+            -f branch="$branch" -f per_page=100)
+          # A description edit's run is skipped whole.
+          jq -e --argjson id "$RUN_ID" \
+            'all(.workflow_runs[]; .id <= $id or .conclusion == "skipped")' \
+            <<<"$runs" >/dev/null || leave "the branch has a newer run"
+
+          gh run rerun --job "$job"
+          echo "Reran job $job after attempt $ATTEMPT."

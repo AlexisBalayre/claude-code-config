@@ -22,14 +22,10 @@ concurrency:
 
 jobs:
   hooks-rs:
-    # A ruleset can require the check by this name. No `if:` here: a skipped job passes a
-    # required check.
-    name: Hooks
-    # A description edit runs this job too, from its own workflow group: this group still has
-    # the newest run replace an older one. Sharing the workflow group's name would cancel both.
-    concurrency:
-      group: hooks-rs-job-${{ github.ref }}
-      cancel-in-progress: true
+    # A ruleset can require the check by this name. A description edit takes another one: the
+    # job it skips would else pass the check over a red or running one.
+    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'Hooks, description edit' || 'Hooks' }}
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.base == null) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -78,6 +74,7 @@ jobs:
             ':(top)docs/how-to/move-to-the-plugins.md' \
             ':(top).claude' \
             ':(top).github/workflows/hooks-rs.yml' \
+            ':(top).github/workflows/hooks-rs-rerun.yml' \
             ':(top).github/workflows/plugin-tag.yml' \
             ':(top).github/workflows/pr-size.yml' \
             ':(top).github/workflows/quality.yml' \

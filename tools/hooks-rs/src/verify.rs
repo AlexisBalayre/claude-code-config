@@ -261,6 +261,7 @@ pub fn gates(
         "docs/how-to/move-to-the-plugins.md",
         ".claude",
         ".github/workflows/hooks-rs.yml",
+        ".github/workflows/hooks-rs-rerun.yml",
         ".github/workflows/plugin-tag.yml",
         ".github/workflows/pr-size.yml",
         ".github/workflows/quality.yml",
