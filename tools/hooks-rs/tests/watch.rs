@@ -396,6 +396,20 @@ fn a_cycle_writes_its_length_into_the_beat() {
 }
 
 #[test]
+fn a_beat_replaces_the_file_so_an_open_reader_keeps_a_whole_one() {
+    let fixture = LeadRepo::new("watch-beat-rename");
+    serve(&fixture);
+    let beat = fixture.tmp.path().join("work/watch.beat");
+    common::write(&beat, "1\n");
+    let mut open = std::fs::File::open(&beat).expect("open the beat");
+    assert_eq!(watch_once(&fixture).code, 0);
+    let mut old = String::new();
+    std::io::Read::read_to_string(&mut open, &mut old).expect("read the old beat");
+    assert_eq!(old, "1\n", "rewritten in place");
+    assert_ne!(std::fs::read_to_string(&beat).expect("beat"), "1\n");
+}
+
+#[test]
 fn a_worker_with_no_pr_sees_the_watch_down_on_the_screen() {
     let fixture = LeadRepo::new("watch-worker-screen");
     fixture.serve(&[], &head_state("SUCCESS", "x", &[]));
