@@ -1,9 +1,9 @@
 name: Hooks
 
 # The static gate of tools/hooks-rs: format, clippy with warnings as errors,
-# and the integration tests. All on Linux, since the hosted macOS runners queue
-# for capacity, but for verify's sandbox tests, which also run on macOS, where
-# another tool contains the branch's code.
+# and the integration tests. All on Linux, but for the tests, which also run on
+# macOS: some are compiled only there, where another tool contains the branch's
+# code.
 on:
   # No paths filter: a required check whose workflow a filter skips stays pending. The Scope
   # step decides what to run.
@@ -57,7 +57,7 @@ jobs:
       # fails the step.
       - name: Scope
         id: scope
-        run: |
+        run: &scope |
           changed=$(git diff --name-only "$BASE" "$HEAD_SHA" -- \
             ':(top)tools/hooks-rs' \
             ':(top)setup.sh' \
@@ -129,7 +129,7 @@ jobs:
       group: sandbox-macos-${{ github.ref }}
       cancel-in-progress: true
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: tools/hooks-rs
@@ -148,6 +148,29 @@ jobs:
           head=$(git rev-parse HEAD^2)
           git checkout -q --detach "refs/remotes/origin/$BASE_REF"
           git -c user.name=hooks -c user.email=hooks@localhost merge -q --no-ff --no-edit "$head"
+          base=$(git merge-base "refs/remotes/origin/$BASE_REF" "$head")
+          printf 'BASE=%s\nHEAD_SHA=%s\n' "$base" "$head" >>"$GITHUB_ENV"
 
+      # The hooks job's list, so a PR it does not build takes no Mac build either.
+      - name: Scope
+        id: scope
+        run: *scope
+
+      - name: Install tmux
+        if: steps.scope.outputs.untouched != 'true'
+        run: |
+          command -v tmux >/dev/null || for attempt in 1 2 3; do
+            brew install tmux && break
+            [ "$attempt" = 3 ] && exit 1
+            sleep 5
+          done
+          tmux -V
+
+      # The whole suite, so a test compiled only on macOS runs from whichever file holds it.
+      # LTO off shortens the build and keeps the release profile's panic = "abort". Mac runners
+      # are scarce, so one run names every failure.
       - name: Test
-        run: cargo test --release --locked --test sandbox
+        if: steps.scope.outputs.untouched != 'true'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+        run: cargo test --release --locked --no-fail-fast

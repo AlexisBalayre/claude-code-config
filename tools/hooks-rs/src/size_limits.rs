@@ -85,6 +85,19 @@ pub fn check(
     let listing = git_loud(&["ls-tree", "-r", "-l", "-z", "--full-tree", head])?;
     let mut sized = BTreeSet::new();
     for (meta, path) in listing.split('\0').filter_map(|e| e.split_once('\t')) {
+        let shown_path = path.escape_debug().to_string();
+        // A linked folder or a submodule is one entry, which hides the files behind it from
+        // `kind`. A submodule is a folder whatever its name.
+        let link = meta.starts_with("120000");
+        let submodule = meta.starts_with("160000");
+        if (link || submodule) && is_claude_folder(path)
+            || submodule && path.starts_with(".claude/agents/")
+        {
+            found.push(format!(
+                "{shown_path} is a link or a submodule, which can hide files from their limits"
+            ));
+            continue;
+        }
         // <mode> <type> <sha> <size>, the size padded with spaces.
         let Some(size) = meta.split_whitespace().nth(3).and_then(|s| s.parse().ok()) else {
             continue;
@@ -97,16 +110,8 @@ pub fn check(
             }
             None => kind.and_then(|kind| kinds.get(kind).copied()),
         };
-        let shown_path = path.escape_debug().to_string();
-        // A linked folder is one entry, which hides the files behind it from `kind`.
-        if meta.starts_with("120000") && is_claude_folder(path) {
-            found.push(format!(
-                "{shown_path} is a link, which can hide files from their limits"
-            ));
-            continue;
-        }
         // A link's size is its target's path.
-        if limit.is_some() && meta.starts_with("120000") {
+        if limit.is_some() && link {
             found.push(format!(
                 "{shown_path} is a link, which its limit cannot measure"
             ));
@@ -117,7 +122,7 @@ pub fn check(
         }
         if let (Some(_), Some(&limit)) = (kind, kinds.get("description")) {
             let text = git(".", &["show", &format!("{head}:{path}")]).unwrap_or_default();
-            match description(&text) {
+            match description(&text, kind == Some("skill")) {
                 Ok(Some(shown)) if shown.len() as u64 > limit => {
                     let what = format!("the description of {shown_path}");
                     found.push(too_long(&what, shown.len() as u64, limit));
@@ -162,8 +167,8 @@ fn kind(path: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether a link at `path` can stand for a folder of skills or agents. Under `plugins/`,
-/// `check-plugins` itself refuses one.
+/// Whether a link or submodule at `path` can stand for a folder of skills or agents. Under
+/// `plugins/`, `check-plugins` itself refuses one.
 fn is_claude_folder(path: &str) -> bool {
     match path.split('/').collect::<Vec<_>>()[..] {
         [".claude"] | [".claude", "skills"] | [".claude", "skills", _] => true,
@@ -206,32 +211,59 @@ fn origin_is(repository: &str) -> bool {
     slug.is_some_and(|slug| slug.eq_ignore_ascii_case(repository))
 }
 
-/// The description the model is shown: none for one that only the user can invoke. It must be one
-/// line, the only form whose size this reads.
-fn description(text: &str) -> Result<Option<&str>, &'static str> {
+/// The description the model is shown: none for a skill that only the user can invoke. This reads
+/// no YAML, so it refuses each frontmatter line that is not a whole `key: value` of its own.
+fn description(text: &str, skill: bool) -> Result<Option<&str>, String> {
     let mut lines = text.lines();
     if lines.next() != Some("---") {
-        return Err("has no frontmatter to read a description from");
+        return Err("has no frontmatter to read a description from".to_owned());
     }
-    let front: Vec<&str> = lines.take_while(|line| *line != "---").collect();
-    if front.contains(&"disable-model-invocation: true") {
+    let mut keys = BTreeMap::new();
+    // `git` drops the last `\n`, so a CRLF file's closing line may keep its `\r`.
+    for line in lines.take_while(|line| line.trim_end_matches('\r') != "---") {
+        // Claude Code may close the block at any `---`, and YAML ends a line at a lone `\r`.
+        let split = line.contains("---") || line.contains('\r');
+        if !split && (line.trim().is_empty() || line.starts_with('#')) {
+            continue;
+        }
+        let pair = line.split_once(": ").filter(|(key, value)| {
+            let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+            !split && !key.is_empty() && key.chars().all(plain) && one_line(value.trim())
+        });
+        let Some((key, value)) = pair else {
+            return Err(format!(
+                "frontmatter line `{}` is not a `key: value` of its own: start the value with a \
+                 letter or digit, or quote it whole on that line, with no inner quote, `\\` or \
+                 comment after it, and write no `---` or carriage return",
+                line.escape_debug()
+            ));
+        };
+        if keys.insert(key, value).is_some() {
+            return Err(format!("has a second `{key}` line"));
+        }
+    }
+    if skill && keys.get("disable-model-invocation") == Some(&"true") {
         return Ok(None);
     }
-    let mut from = front
-        .iter()
-        .skip_while(|line| !line.starts_with("description:"));
-    let value = from
-        .next()
-        .map(|line| line["description:".len()..].trim())
-        .unwrap_or_default();
-    let goes_on = from
-        .find(|line| !line.trim().is_empty())
-        .is_some_and(|line| line.starts_with([' ', '\t']));
-    // A quoted value left open goes on below, at any indent.
-    let left_open =
-        value.starts_with(['"', '\'']) && (value.len() < 2 || !value.ends_with(&value[..1]));
-    if value.is_empty() || value.starts_with(['>', '|']) || goes_on || left_open {
-        return Err("needs a description on one line");
+    if skill && keys.contains_key("when_to_use") {
+        return Err(
+            "has `when_to_use`, which adds to the description: move it into `description`"
+                .to_owned(),
+        );
     }
-    Ok(Some(value))
+    match keys.get("description") {
+        Some(value) => Ok(Some(value.trim())),
+        None => Err("needs a `description` line".to_owned()),
+    }
+}
+
+/// Whether a value ends on its line: a plain one, or one quoted whole with no quote or escape
+/// inside.
+fn one_line(value: &str) -> bool {
+    match value.chars().next() {
+        Some(quote @ ('"' | '\'')) => value[1..]
+            .strip_suffix(quote)
+            .is_some_and(|inner| !inner.contains([quote, '\\'])),
+        first => first.is_some_and(char::is_alphanumeric),
+    }
 }
