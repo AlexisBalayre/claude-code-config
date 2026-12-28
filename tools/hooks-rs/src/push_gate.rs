@@ -387,12 +387,9 @@ fn gh_scan(command: &[u8]) -> (bool, bool) {
     // A backslash-newline between two non-blank characters glues them in the join below, but a
     // comment, a quote or a quoted heredoc delimiter keeps the line break, so the call after it
     // would go unseen (`#x\<LF>gh`).
-    if command
+    let mut listed = !command
         .windows(4)
-        .any(|w| !is_space(w[0]) && w[1] == b'\\' && w[2] == b'\n' && !is_space(w[3]))
-    {
-        return (false, false);
-    }
+        .any(|w| !is_space(w[0]) && w[1] == b'\\' && w[2] == b'\n' && !is_space(w[3]));
     // Line continuations go, pairing escapes left to right: the newline after `\\` stays.
     let mut text = Vec::with_capacity(command.len());
     let mut at = 0;
@@ -416,7 +413,7 @@ fn gh_scan(command: &[u8]) -> (bool, bool) {
         let mut at = escape + 1;
         while text.get(at).is_some_and(|&c| is_word(c)) {
             if at > escape + 1 && is_g(at) && gh_end(text, at, b"").is_some() {
-                return (false, false);
+                listed = false;
             }
             at += 1;
         }
@@ -494,7 +491,7 @@ fn gh_scan(command: &[u8]) -> (bool, bool) {
         }
     };
     // Every call is read: a write after one that is not listed still counts.
-    let listed = (0..text.len()).fold(true, |listed, start| call_ok(start) && listed);
+    let listed = (0..text.len()).fold(listed, |listed, start| call_ok(start) && listed);
     (listed, posts)
 }
 

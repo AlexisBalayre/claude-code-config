@@ -207,7 +207,7 @@ fn with_a_github_app_leaves_a_mention_after_a_cd() {
 }
 
 #[test]
-fn with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line() {
+fn with_a_github_app_denies_a_write_behind_what_hides_it() {
     let (_dir, cwd) = with_app("gate-app-after");
     assert_with_app(
         &cwd,
@@ -244,6 +244,18 @@ fn with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line() {
             "# note\necho a#b && gh issue comment 5 --body b",
             "# n\necho a\\ #b; gh issue comment 5 --body b",
             "ls;# it's\ngh issue comment 5 --body b",
+            // A word ending in `gh` after an escape hides no write.
+            "# collect the findings\ngrep -n \"medium\\|high\" review.md\ngh issue comment 5 --body b",
+            "B=\"$(grep \"medium\\|high\" review.md)\"; gh pr comment 5 --body \"$B\"",
+            "B=\"$(printf 'Severity:\\nhigh')\"; gh pr comment 5 --body \"$B\"",
+            "N=\"$(grep -c '\\bgh\\b' README.md)\"; gh issue comment 5 --body \"$N\"",
+            // A comment on a later line, the quoting inside the pass, and two substitutions.
+            "echo a\n# the user's answer\ngh issue comment 5 --body b",
+            "# note\necho \"a \\\" #b\"; gh issue comment 5 --body b",
+            "# note\necho \"costs $'\"; gh issue comment 5 --body b",
+            "B=\"the user's $(date)\"; gh pr comment 5 --body \"$B\"",
+            "# note\necho $'a'#b; gh issue comment 5 --body b",
+            "# note\nx=\"$(gh pr create --fill) $(date)\"",
         ],
     );
     // Inside the body or the comment it is text.
@@ -256,6 +268,7 @@ fn with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line() {
             "cat <<'END-X'\ngh issue comment 5 --body b\nEND-X",
             "# gh issue comment 5 --body b\nls",
             "ls # gh issue comment 5 --body b",
+            "N=\"$(grep -c '\\bgh\\b' README.md)\"",
             "git commit -m \"$(cat <<'EOF'\ngh issue comment 5\nEOF\n)\"",
         ],
     );

@@ -8,7 +8,7 @@ Only a plain `git push origin <branch>`, alone in its call, can skip the prompt.
 
 With `GITHUB_APP_ID` set, outside a worker, a `gh` call that writes an issue, a PR or a comment under the user's login is denied, naming [`post`](post.md): `issue create`, `comment`, `edit`, `close` and `reopen`; `pr create`, `edit`, `review`, `close`, `reopen` and `comment` (but a lone `@claude review` or `@claude review full`; any other review request is yours to post); and the `gh api` writes of the same, REST or GraphQL.
 `pr ready` and resolving a thread stay under the user's login.
-The deny reads command text, then again without heredoc bodies and comments, with what each `$(...)` runs read as commands of its own, the `$(...)` itself as an expansion, and each `$'…'` as one word. It guards a habit, not a lead set on writing: a `$(...)` in a heredoc body is only asked, and the `)` of a `case` pattern inside `$(...)` ends it early, so a write there may only be asked.
+The deny reads command text, then again without heredoc bodies and comments, with what each `$(...)` runs read as commands of its own, the `$(...)` itself as an expansion, and each `$'…'` as one word. It guards a habit, not a lead set on writing: a `$(...)` in a heredoc body is only asked, and the `)` of a `case` pattern inside `$(...)` ends it early, so a write there may only be asked, as may one in backticks or a function body.
 
 Text that spells `gh` asks too, unless each `gh` has a listed shape or the call only reads, stages or commits.
 Such a call holds only known reads, `git add` of plain paths and `git commit` with no pathspec, a message source and no option but `-a`/`--all`, `-q`/`--quiet`, `-s`/`--signoff`, `--amend`, `--no-edit`, `-m`/`--message` and `-F`/`--file`.
