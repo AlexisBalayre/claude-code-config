@@ -1,0 +1,177 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T21:55:01.625Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52392691970",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52392691970",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ee0f6d2c80b8794489cb449d3c9a1b867b712ea0",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 681,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff with new workflow logic, API filtering and concurrency; over 100 lines, so it also carried the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New workflow_run job holding actions: write and reading PR-controlled run data."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New shell step and workflow changes covered by a new Rust test file."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, security-model rows and CI contracts changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code and tests added, well under 1,000 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #665 read, with a four-item Done list."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Two importants, one of them a concurrency race."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/hooks-rs-rerun.yml",
+      "line": "68-81",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "rerun-cancels-newer-run-race",
+      "description": "The \"no newer run\" check and the rerun are separate calls, with nothing to undo a run created between them. The rerun joins the PR's concurrency group with `cancel-in-progress: true`, so it cancels that newer run. The new head's `Hooks` and `Sandbox (macOS)` then end `cancelled`, and nothing retries them.",
+      "body": "**The rerun can cancel a newer run that appears just after the check**\n\nThe script lists the branch's runs, decides none is newer, then calls `gh run rerun --job` ([lines 68-81](https://github.com/AlexisBalayre/claude-code-config/blob/ee0f6d2c80b8794489cb449d3c9a1b867b712ea0/.github/workflows/hooks-rs-rerun.yml#L68-L81)). The rerun re-enters `hooks-rs-<ref>`, which has `cancel-in-progress: true` whatever the attempt ([hooks-rs.yml, lines 20-22](https://github.com/AlexisBalayre/claude-code-config/blob/ee0f6d2c80b8794489cb449d3c9a1b867b712ea0/.github/workflows/hooks-rs.yml#L20-L22)). The script's own comment names this danger: a rerun \"would cancel a newer run of the PR\".\n\nA run created after the last listing, or not yet in it, is missed. The window is short, but it reopens on each retry. The head check does not close it: the run is read once, before a wait of up to a minute.\n\n- **After a push:** the new head's run is cancelled. Its required checks stay red until someone reruns them by hand, which is what this workflow is meant to end.\n- **After a base retarget:** the same cancellation with the head unchanged, so the head check could not catch it even if it were read last.\n- **No recovery:** the cancelled run does not conclude `failure`, so the rerun job's `if:` skips it.\n\nOne more check before the rerun only narrows the window. Letting only a first attempt cancel others protects the newer run: `cancel-in-progress: ${{ github.run_attempt == 1 }}` in `hooks-rs.yml`. A rerun then queues behind a newer run, and a later push still cancels the rerun. To also avoid a wasted run of the old head, list the runs again after the rerun and cancel it if a newer, unskipped one exists. `a_description_edit_neither_cancels_a_run_nor_takes_a_checks_name` pins the literal `cancel-in-progress: true` and needs the same change.",
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs-rerun.yml",
+      "line": "50, 68-75",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "rerun-wait-and-runner-id-untested",
+      "description": "Test adequacy: in the rerun step, the one-minute wait for an unfinished newer run is unpinned, and so is the `// 0` fallback on `runner_id`. The suite still passes with `sleep 10` deleted (the wait becomes a few back-to-back API calls), with `for _ in 1 2 3 4 5 6` cut to `for _ in 1 2`, with `|| break` changed to `|| true`, with `.id > $id` or `.conclusion == null` dropped from the loop predicate, and with `(.runner_id // 0) == 0` changed to `.runner_id == 0`.",
+      "body": "**The `runner_id` fallback and the one-minute wait are untested**\n\nThese changes to the step each leave the suite green:\n\n- `(.runner_id // 0) == 0` changed to `.runner_id == 0` ([line 50](https://github.com/AlexisBalayre/claude-code-config/blob/ee0f6d2c80b8794489cb449d3c9a1b867b712ea0/.github/workflows/hooks-rs-rerun.yml#L50)): a job listed with a null `runner_id` would never be rerun. The `job()` fixture takes a `u64`, so no test sends null.\n- `sleep 10` deleted, or the loop cut to `for _ in 1 2` ([lines 68-75](https://github.com/AlexisBalayre/claude-code-config/blob/ee0f6d2c80b8794489cb449d3c9a1b867b712ea0/.github/workflows/hooks-rs-rerun.yml#L68-L75)): the step can give up while a description edit's run is still unfinished, and nothing retries the job. The fake `sleep` does nothing, and the second listing already differs.\n\nThe loop's predicate and `|| break` are unpinned too, though changing them mostly costs extra waiting.\n\n**Closing tests** (`tools/hooks-rs/tests/hooks_rerun_workflow.rs`): make the fake `sleep` record its call:\n\n```rust\nexecutable(\n    &tmp.path().join(\"bin/sleep\"),\n    &format!(\"#!/bin/sh\\nprintf 'sleep %s\\\\n' \\\"$*\\\" >> '{}/calls'\\n\", dir.display()),\n);\n```\n\nThen count the waits:\n\n```rust\n#[test]\nfn an_unfinished_newer_run_is_waited_for() {\n    let sleeps = |run: &Run| {\n        let calls = run.answer().1;\n        calls.lines().filter(|call| *call == \"sleep 10\").count()\n    };\n    let mut run = Run::no_machine();\n    run.newer = vec![json!({\"id\": 8, \"conclusion\": null})];\n    assert_eq!(sleeps(&run), 6);\n    run.later = Some(vec![json!({\"id\": 8, \"conclusion\": \"skipped\"})]);\n    assert!(run.reruns());\n    assert_eq!(sleeps(&run), 1);\n}\n```\n\nAnd add to `a_job_that_got_no_machine_is_rerun`:\n\n```rust\nlet mut unnamed = Run::no_machine();\nunnamed.jobs[1][\"runner_id\"] = json!(null);\nassert!(unnamed.reruns());\n```",
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs-rerun.yml",
+      "line": "45-81",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "transient-api-error-ends-retries",
+      "description": "One transient API error ends the whole retry chain. Each attempt makes at least five `gh` calls under `set -e` with no retry. A single 5xx or rate-limit reply turns the `Hooks rerun` run red on the default branch, not on the PR. No later event judges that attempt again, so the PR stays blocked well before attempt 15. Failing closed is right and tested (`a_failed_call_reruns_nothing_and_is_red`), but a short retry around the read calls would keep the chain alive.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/hooks_rerun_workflow.rs",
+      "line": "140-144",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-case",
+      "description": "Duplicate case in `a_failed_test_is_never_rerun`. The `// They failed on Linux, beside a Mac job that got no machine.` vec (`Hooks` failure, then `Sandbox (macOS)` cancelled) holds the same two jobs as the `// The Mac job listed first, beside a failed one.` vec at 149-153, in the other order. Delete 140-144 and give the remaining one the first comment (-6 +1). The kept order is the stronger one: without the `length == 1` filter, `.[0]` would pick the Mac job and rerun it, while the deleted order would pick `Hooks` and still be refused by the name check.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/hooks_rerun_workflow.rs",
+      "line": "126-129",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test-case",
+      "description": "The `alone` case (`// A rerun of one job may list no other.`) covers the same path as `assert!(Run::no_machine().reruns())` just above it. The script's `select(.conclusion != \"success\" and .conclusion != \"skipped\")` drops the successful `Hooks` job, so both reach `length == 1` with the same list. Delete lines 126-129 (-4). The `skipped` case that follows still covers the filter's other branch.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.2707262,
+  "duration_ms": 266383,
+  "num_turns": 22,
+  "tokens": {
+    "input": 14,
+    "output": 21056,
+    "cache_read": 413740,
+    "cache_creation": 75997,
+    "total": 510807
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 56,
+      "output": 44041,
+      "cache_read": 875755,
+      "cache_creation": 282132,
+      "cost_usd": 1.3474229999999998
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 50,
+      "output": 28607,
+      "cache_read": 687091,
+      "cache_creation": 242709,
+      "cost_usd": 1.9233032
+    }
+  ],
+  "permission_denials": []
+}
