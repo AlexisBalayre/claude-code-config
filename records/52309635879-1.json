@@ -1,0 +1,152 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T14:00:51.101Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52309635879",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52309635879",
+  "actor": "AlexisBalayre",
+  "commit_sha": "32820205f90bffedd3aeb8525bcebbbce6e04bba",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 667,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "quality",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "quality",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "16 files of skill instructions with claims about hook behavior; carried the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Tracker text, defect disclosure and worker write access are trust boundaries."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New ADR and prose across skills and docs."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #557 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One text-only important in a skill file, no risky code."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/core/skills/pr-description/SKILL.md",
+      "line": "80, 34-36",
+      "area": "requirements",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "github-grounding-step-lost",
+      "description": "Step 2 now only points to TRACKER.md, which applies only when TRACKER_ID_PATTERN is set, so a GitHub project (the default) gets no step for reading its issue.",
+      "body": "**GitHub projects lose step 2 (grounding in the ticket).**\n\nStep 2 now reads only \"Ground in the tracker (read-only), as [TRACKER.md](TRACKER.md) says\". `TRACKER.md` says it applies only where `TRACKER_ID_PATTERN` is set, and the setup note routes to it only in that case. A GitHub project, or one with nothing recorded, is left with no instruction to:\n\n- read its issue and parent for the Goal and `## Done when` items, which `## Done` still copies;\n- check whether the merge finishes the issue, which decides `Closes` or `Part of`;\n- stay read-only;\n- fall back to the diff and commits when there is no id.\n\nTicket #557 asks that \"With GitHub chosen or nothing recorded, behavior is unchanged\". The old step named placeholder tracker tools rather than `gh`, so write the GitHub step in `SKILL.md` (for example with `gh issue view <n>`) and keep `TRACKER.md` for the set-pattern case.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/32820205f90bffedd3aeb8525bcebbbce6e04bba/plugins/core/skills/pr-description/SKILL.md#L80-L80",
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/skills/setup-project/tracker.md",
+      "line": "8",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "missing-list-line-break",
+      "description": "A missing newline glues step 3 to the end of step 2 (\"has none.3. Tell the user\"), so the list renders without it and step 4 shows as 3; put \"3.\" on its own line.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".env.example",
+      "line": "1-6",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "env-example-left-without-keys",
+      "description": "With TRACKER_ISSUE_PREFIX removed, .env.example has no key left, yet its header still says to copy it and fill it in, and the README still lists it as holding personal skill values.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/adr/0008-record-the-issue-tracker-in-the-project.md",
+      "line": "21",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "adr-overstates-no-code",
+      "description": "\"A tracker needs no code\" holds for the hooks and skills, but the CI review still needs a REVIEW_TICKET_SCRIPT to judge a PR against another tracker's ticket.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.5178516999999996,
+  "duration_ms": 176490,
+  "num_turns": 17,
+  "tokens": {
+    "input": 14,
+    "output": 12820,
+    "cache_read": 387512,
+    "cache_creation": 57615,
+    "total": 457961
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 56,
+      "output": 33303,
+      "cache_read": 1002824,
+      "cache_creation": 227876,
+      "cost_usd": 1.0895369
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 24,
+      "output": 16032,
+      "cache_read": 329344,
+      "cache_creation": 208342,
+      "cost_usd": 1.4283148
+    }
+  ],
+  "permission_denials": []
+}
