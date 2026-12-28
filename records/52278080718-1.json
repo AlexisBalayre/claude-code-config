@@ -1,0 +1,171 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T10:45:23.457Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52278080718",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52278080718",
+  "actor": "AlexisBalayre",
+  "commit_sha": "398206ec0efac4d210da9b7e7967ff17795e10d9",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 662,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "CI workflow logic over 7 files and 121 changed lines; above the floor for lowering effort."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The change alters CI gates over agent config, which PR authors and workers write."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New workflow tests make up most of the added lines."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Workflow comments, an ADR and two docs pages changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A full review with new test helpers and tests."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A full review of a PR that closes issue #655."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": ".github/workflows/plugin-release-check.yml",
+      "line": "7-8",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "incomplete-read-files-comment",
+      "description": "The new comment says \"the shipped list's limit lines name the other files it reads\", but check-plugins also reads `.claude/skills/*/SKILL.md` and `.claude/agents/**` (check_plugins.rs:204-211, size_limits.rs:156-166), which no limit line names, so the sentence is incomplete, although the no-filter conclusion still holds.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify.rs",
+      "line": "494-496",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "imprecise-merged-tree-comment",
+      "description": "The comment says check-agent-config runs ungated \"here and in Quality, on the merged tree\", but verify runs it on the branch's own HEAD (src/verify.rs:168); only Quality checks the merged tree, so reword to \"in verify, and in Quality on the merged tree\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/quality_workflow.rs",
+      "line": "105-127",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unused-range-forwarding",
+      "description": "The Agent config script now reads only BASE_REF and HEAD, so forwarding the merge step's BASE and HEAD_SHA is unused: drop the `vars` param, the `.envs(vars...)` line and `let range = ...`, and end with `step(\"Agent config\")`, keeping `.env(\"GITHUB_ENV\", &env)` for the merge step (about -4 +2).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/quality_workflow.rs",
+      "line": "134-151",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "repeated-fixture-removal",
+      "description": "Both `main` closures begin by removing `plugins/loose`: do that removal and commit once in `agent_config` after checking out `moved`, pass `|_| {}` in the behind-base test and keep only the README commit and version bump in the collision test (about -7 +4).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/quality_workflow.rs",
+      "line": "81-86",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "single-use-const",
+      "description": "`MANIFEST` has one use: pass the literal \"plugins/p/.claude-plugin/plugin.json\" straight to `commit` in `version` and drop the const and its blank line (-3 +1).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3061266000000002,
+  "duration_ms": 124868,
+  "num_turns": 16,
+  "tokens": {
+    "input": 10,
+    "output": 12503,
+    "cache_read": 233087,
+    "cache_creation": 52109,
+    "total": 297709
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 58,
+      "output": 35169,
+      "cache_read": 865627,
+      "cache_creation": 302752,
+      "cost_usd": 1.2734121999999999
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 24,
+      "output": 10213,
+      "cache_read": 280117,
+      "cache_creation": 154467,
+      "cost_usd": 1.0327144
+    }
+  ],
+  "permission_denials": []
+}
