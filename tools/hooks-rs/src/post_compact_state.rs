@@ -1,7 +1,5 @@
-use crate::app_token::{app_id, token, RENEWER, USE_WITHIN};
-use crate::common::{agent_work, git, in_worker, project_dir, Config};
+use crate::common::{git, project_dir};
 use crate::session::cwd;
-use std::path::Path;
 use std::process::{Command, Stdio};
 
 const PR_LINE: &str = r#".[] | "    #\(.number) \(.headRefName | gsub("[^A-Za-z0-9._/-]"; "?") | .[:60]) @\(.headRefOid[:7]) review: \(("?pr=\(.number)" as $own | [.statusCheckRollup[] | select(.context == "claude-review" and ((.targetUrl // "") | endswith($own))) | .state][0]) // "none")""#;
@@ -67,34 +65,9 @@ pub fn run() {
     }
 
     // The claude-review commit status sits on the PR's head commit, so "none" means the CI
-    // review has not covered the current head. Only this user's PRs, and the bot's with a
-    // GitHub App: on a busy repository, others' would crowd the session's own out of the 20.
-    let Some(mut lines) = open_prs(None) else {
-        println!("- open PRs: not read, `gh pr list` failed");
-        return;
-    };
-    // A worker's `gh` is the bot already.
-    let app = Config::main_checkout(Path::new("."))
-        .filter(|main| !in_worker() && app_id(&Config::load(main)).is_some());
-    if let Some(main) = app {
-        let bots = agent_work(main)
-            .and_then(|work| token(&work, USE_WITHIN))
-            .and_then(|token| open_prs(Some(&token)));
-        match bots {
-            Some(bots) => lines.extend(bots),
-            None => println!("- the bot's open PRs: not read; {RENEWER}"),
-        }
-    }
-    if !lines.is_empty() {
-        println!("- open PRs:\n{}", lines.join("\n"));
-    }
-}
-
-/// A line for each open PR of the login `gh` runs as, or of the bot's `token`; None when the
-/// list is not read. With no `gh`, there is nothing to report.
-fn open_prs(token: Option<&str>) -> Option<Vec<String>> {
-    let mut command = Command::new("gh");
-    command
+    // review has not covered the current head. Only this user's PRs: on a busy repository,
+    // others' would crowd the session's own out of the 20.
+    let prs = Command::new("gh")
         .args([
             "pr", "list", "--author", "@me", "--state", "open", "--limit", "20",
         ])
@@ -105,15 +78,16 @@ fn open_prs(token: Option<&str>) -> Option<Vec<String>> {
             PR_LINE,
         ])
         .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    if let Some(token) = token {
-        command.env("GH_TOKEN", token);
-    }
-    let Ok(prs) = command.output() else {
-        return Some(Vec::new());
-    };
-    prs.status.success().then(|| {
+        .stderr(Stdio::null())
+        .output();
+    if let Ok(prs) = prs {
+        if !prs.status.success() {
+            println!("- open PRs: not read, `gh pr list` failed");
+            return;
+        }
         let lines = String::from_utf8_lossy(&prs.stdout);
-        lines.lines().map(str::to_owned).collect()
-    })
+        if !lines.trim_end_matches('\n').is_empty() {
+            println!("- open PRs:\n{}", lines.trim_end_matches('\n'));
+        }
+    }
 }

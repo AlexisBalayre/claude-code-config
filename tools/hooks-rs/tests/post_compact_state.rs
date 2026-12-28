@@ -209,44 +209,6 @@ fn a_failing_gh_is_said_rather_than_read_as_no_open_pr() {
 }
 
 #[test]
-fn with_a_github_app_it_lists_the_bots_prs_too_or_says_they_are_not_read() {
-    let fixture = Fixture::new("gh-app");
-    write(
-        &fixture.root.join("main/.claude/project.env"),
-        "GITHUB_APP_ID=\"123456\"\n",
-    );
-    executable(
-        &fixture.root.join("ghbin/gh"),
-        "#!/bin/sh\necho \"    #7 ${GH_TOKEN:-the-users}\"\n",
-    );
-    let work = fixture.root.join("work");
-    let listed = || {
-        let mut command = fixture.hook_with_gh("");
-        command.env("AGENT_WORK", &work).env_remove("GH_TOKEN");
-        run(&mut command, "{}").stdout
-    };
-    let out = listed();
-    assert!(
-        out.contains("claude-hooks workers") && out.ends_with("- open PRs:\n    #7 the-users\n"),
-        "{out}"
-    );
-    write(&work.join("gh-config/hosts.yml"), "oauth_token: bots\n");
-    let out = listed();
-    assert!(
-        out.ends_with("- open PRs:\n    #7 the-users\n    #7 bots\n"),
-        "{out}"
-    );
-    // A worker's `gh` is the bot already: one list.
-    let mut command = fixture.hook_with_gh("");
-    command
-        .env("AGENT_WORK", &work)
-        .env("AGENT_WORKER", "w5-1")
-        .env_remove("GH_TOKEN");
-    let out = run(&mut command, "{}").stdout;
-    assert!(out.ends_with("- open PRs:\n    #7 the-users\n"), "{out}");
-}
-
-#[test]
 fn project_dir_outside_a_git_tree_is_silent() {
     let fixture = Fixture::new("plain");
     std::fs::create_dir(fixture.root.join("plain")).expect("create the plain directory");

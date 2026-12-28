@@ -1,4 +1,5 @@
 use crate::common::{git, in_worker, Config};
+use crate::rule_audit::without_heredocs;
 use crate::{app_token, post, worker_reads};
 use serde_json::Value;
 use std::io::Read;
@@ -498,9 +499,16 @@ fn gh_scan(command: &[u8]) -> (bool, bool) {
 /// Whether a `gh` of the command, run by it, writes an issue, a PR or a comment. A `cd`
 /// followed by reads posts nothing wherever it goes.
 fn gh_posts(command: &str) -> bool {
-    gh_spelt(command.as_bytes())
-        && gh_scan(format!("{command}\n").as_bytes()).1
-        && !inert(command, true)
+    // Read again without heredoc bodies and comment lines, which hide the calls after them.
+    let unheard = without_heredocs(command)
+        .replace("<<", "<")
+        .split('\n')
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    [command, &unheard].iter().any(|said| {
+        gh_spelt(said.as_bytes()) && gh_scan(format!("{said}\n").as_bytes()).1 && !inert(said, true)
+    })
 }
 
 /// Whether the call's one `cd` enters a directory of the project `CLAUDE_PROJECT_DIR` names, and

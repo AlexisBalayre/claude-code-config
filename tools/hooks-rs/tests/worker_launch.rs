@@ -4788,24 +4788,20 @@ fn app_fixture(test: &str) -> Fixture {
 #[test]
 fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     let fixture = app_fixture("app-on");
-    let record = "#!/bin/sh\nprintf '%s\\n' \"$GH_TOKEN\" \"$GITHUB_TOKEN\" \"$MY_PAT\" \"$MY_OAUTH$MY_APP$MY_USER$MY_REFRESH\" \"$GH_CONFIG_DIR\" > \"$FAKE/github.env\"";
+    let record = "#!/bin/sh\nprintf '%s\\n' \"$GH_TOKEN\" \"$GITHUB_TOKEN\" \"$MY_PAT$MY_CLASSIC\" \"$MY_OAUTH$MY_APP$MY_USER$MY_REFRESH\" \"$GH_CONFIG_DIR\" > \"$FAKE/github.env\"";
     executable(
         &fixture.root.join("bin/claude"),
         &CLAUDE.replacen("#!/bin/sh", record, 1),
     );
-    // A worker's own sandbox refuses to write a settings file.
-    let settings_env = !sandbox_refuses(Refused::ClaudeSettings);
-    if settings_env {
-        write(
-            &fixture.root.join("home/.claude/settings.json"),
-            r#"{"env":{"SETTINGS_PAT":"ghp_in-a-settings-file"}}"#,
-        );
-    }
+    // Another project's key, listed by its path for the readers that take no glob.
+    let elsewhere = fixture.root.join("home/.agent-work/elsewhere/private");
+    std::fs::create_dir_all(&elsewhere).expect("create another private folder");
     let mut command = fixture.command(&["w5-1"]);
     command
-        .env("GH_TOKEN", "ghp_inherited")
+        .env("GH_TOKEN", "inherited")
         .env("GITHUB_TOKEN", "inherited")
         .env("MY_PAT", "github_pat_inherited")
+        .env("MY_CLASSIC", "ghp_x")
         .env("MY_OAUTH", "gho_x")
         .env("MY_APP", "ghs_x")
         .env("MY_USER", "ghu_x")
@@ -4842,28 +4838,83 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     ] {
         assert!(requests.contains(part), "{part}: {requests}");
     }
+    // The request is signed as the App, for ten minutes, by its key.
+    let bearer = requests
+        .split_once("Bearer ")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .expect("a bearer")
+        .0;
+    let (signed, signature) = bearer.rsplit_once('.').expect("a signature");
+    let decoded = |part: &str| {
+        assert!(!part.contains(['=', '+', '/']), "not base64url: {part}");
+        let mut text = part.replace('-', "+").replace('_', "/");
+        text.push_str(&"=".repeat((4 - text.len() % 4) % 4));
+        let file = fixture.root.join("jwt.b64");
+        write(&file, &format!("{text}\n"));
+        let out = Command::new("openssl")
+            .args(["base64", "-d", "-A", "-in"])
+            .arg(&file)
+            .output()
+            .expect("run openssl");
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let claims = signed.split_once('.').expect("claims").1;
+    let claims: Value = serde_json::from_slice(&decoded(claims)).expect("claims JSON");
+    assert_eq!(claims["iss"], "123456");
+    assert_eq!(
+        claims["exp"].as_u64().expect("exp") - claims["iat"].as_u64().expect("iat"),
+        600
+    );
+    let (public, message, mark) = (
+        fixture.root.join("public.pem"),
+        fixture.root.join("jwt.signed"),
+        fixture.root.join("jwt.signature"),
+    );
+    write(&message, signed);
+    std::fs::write(&mark, decoded(signature)).expect("write the signature");
+    let openssl = |command: &mut Command| {
+        let out = command.output().expect("run openssl");
+        assert!(out.status.success(), "{out:?}");
+    };
+    openssl(
+        Command::new("openssl")
+            .args(["rsa", "-pubout", "-in"])
+            .arg(fixture.work.join("private/github-app.pem"))
+            .arg("-out")
+            .arg(&public),
+    );
+    openssl(
+        Command::new("openssl")
+            .args(["dgst", "-sha256", "-verify"])
+            .arg(&public)
+            .arg("-signature")
+            .arg(&mark)
+            .arg(&message),
+    );
 
     let launch = |name: &str| fixture.record(&fixture.work.join("launch").join(name));
     let settings: Value =
         serde_json::from_str(&launch("w5-1.settings.json")).expect("settings JSON");
     let unset = settings["sandbox"]["credentials"]["envVars"].to_string();
-    let settings_name = settings_env.then_some("SETTINGS_PAT");
     for name in [
         "GH_TOKEN",
         "GITHUB_TOKEN",
         "MY_PAT",
+        "MY_CLASSIC",
         "MY_OAUTH",
         "MY_APP",
         "MY_USER",
         "MY_REFRESH",
-    ]
-    .into_iter()
-    .chain(settings_name)
-    {
+    ] {
         assert!(
             unset.contains(&format!("\"name\":\"{name}\"")),
             "{name}: {unset}"
         );
+    }
+    let denied = strings(&settings["sandbox"]["filesystem"]["denyRead"]);
+    for path in ["~/.agent-work/*/private", &elsewhere.display().to_string()] {
+        assert!(denied.contains(&path.to_owned()), "{path}: {denied:?}");
     }
     let denied = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
     assert!(denied.contains(&config.display().to_string()));
@@ -4915,9 +4966,21 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     for line in fixture.record(&fixture.root.join("curl.args")).lines() {
         assert!(line.starts_with("-q "), "{line}");
     }
+    age(&hosts, 29);
+    assert_eq!(renew().code, 0);
+    assert_eq!(calls(), 4);
+    // Replaced, never written in place: a reader sees a whole file, and nobody else reads it.
+    age(&hosts, 31);
+    std::fs::set_permissions(&hosts, std::fs::Permissions::from_mode(0o644))
+        .expect("open the token file");
+    let inode = std::fs::metadata(&hosts).expect("the token file").ino();
+    assert_eq!(renew().code, 0);
+    let renewed = std::fs::metadata(&hosts).expect("the token file");
+    assert_ne!(renewed.ino(), inode);
+    assert_eq!(renewed.mode() & 0o777, 0o600);
     age(&hosts, 31);
     run(&mut fixture.verb("watch", &["--once"]), "");
-    assert_eq!(calls(), 6, "the watch renews it");
+    assert_eq!(calls(), 8, "the watch renews it");
 }
 
 #[test]
@@ -4944,6 +5007,7 @@ fn a_launch_with_an_app_refuses_what_would_give_the_worker_the_users_token() {
         "~/.config/g*",
         "~/.netr?",
         "~/.netr[c]",
+        "~/x/../.netrc",
         private.as_str(),
     ] {
         refused(&reads(path), "no allowRead may reopen");
@@ -4980,9 +5044,34 @@ fn a_launch_with_an_app_refuses_what_would_give_the_worker_the_users_token() {
             r#"{"sandbox":{"filesystem":{"allowRead":["~/.netrc"]}}}"#,
         );
         refused("", "no allowRead may reopen");
-        write(&settings, r#"{"env":{"GH_CONFIG_DIR":"/elsewhere"}}"#);
-        refused("", "sets GH_CONFIG_DIR");
+        for (name, value) in [
+            ("GH_CONFIG_DIR", "/elsewhere"),
+            ("GH_TOKEN", "anything"),
+            ("GITHUB_TOKEN", "anything"),
+            ("SETTINGS_PAT", "ghp_in-a-settings-file"),
+        ] {
+            write(&settings, &format!(r#"{{"env":{{"{name}":"{value}"}}}}"#));
+            refused("", &format!("sets {name}"));
+        }
         std::fs::remove_file(settings).expect("remove the settings");
+        // The worktree's own settings too, which the session loads.
+        for file in ["settings.json", "settings.local.json"] {
+            let file = PathBuf::from(fixture.tree("issue-1"))
+                .join(".claude")
+                .join(file);
+            for (text, why) in [
+                (r#"{"env":{"A_PAT":"github_pat_x"}}"#, "sets A_PAT"),
+                (
+                    r#"{"sandbox":{"filesystem":{"allowRead":["~/.netrc"]}}}"#,
+                    "no allowRead may reopen",
+                ),
+                ("not json", "is not JSON"),
+            ] {
+                write(&file, text);
+                refused("", why);
+            }
+            std::fs::remove_file(file).expect("remove the settings");
+        }
     }
 
     write(
@@ -5000,6 +5089,8 @@ fn a_launch_with_an_app_refuses_what_would_give_the_worker_the_users_token() {
     refused("", "not one word");
     std::fs::remove_file(fixture.root.join("curl.answer")).expect("remove the answer");
     refused("GITHUB_APP_ID=\"an-app\"\n", "numeric id");
+    write(&fixture.work.join("private/github-app.pem"), "no key\n");
+    refused("", "openssl failed");
     std::fs::remove_file(fixture.work.join("private/github-app.pem")).expect("remove the key");
     refused("", "no private key");
 
@@ -5083,12 +5174,31 @@ fn post_runs_gh_with_the_bots_token_alone() {
         .expect("date the token ahead");
     refused(&comment, "claude-hooks workers");
     age(&fixture.work.join("gh-config/hosts.yml"), 54);
+    // A token file reached through a link is not read.
+    let (hosts, kept) = (
+        fixture.work.join("gh-config/hosts.yml"),
+        fixture.root.join("kept-hosts.yml"),
+    );
+    std::fs::rename(&hosts, &kept).expect("move the token file");
+    symlink(&kept, &hosts).expect("link the token file");
+    refused(&comment, "claude-hooks workers");
+    std::fs::rename(&kept, &hosts).expect("move it back");
     let out = post(&comment);
     assert_eq!(out.code, 0, "{}", out.text());
     assert_eq!(
         fixture.record(&fixture.root.join("post.env")),
         format!("{BOT_TOKEN}\nissue comment 5 --body b\n\npinned\n")
     );
+    for args in [
+        &["pr", "comment", "5", "--body", "a"][..],
+        &["pr", "create", "--draft", "--base", "main"],
+        &["pr", "review", "5", "--comment", "--body", "a"],
+        &["api", "repos/o/r/issues/5/comments", "-f", "body=approve"],
+        &["api", "graphql", "-f", "query=mutation{addComment}"],
+    ] {
+        let out = post(args);
+        assert_eq!(out.code, 0, "{args:?}: {}", out.text());
+    }
 
     std::fs::remove_file(fixture.root.join("post.env")).expect("remove the record");
     fixture.project_env("");

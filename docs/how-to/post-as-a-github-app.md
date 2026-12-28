@@ -24,10 +24,10 @@ Commits and pushes keep your name and key, and a merge you approve uses your log
 ## Turn it on
 
 1. Set `GITHUB_APP_ID` to the App's numeric id in the main checkout's `.claude/project.env`, and empty `WORKER_GH_TOKEN_FILE`.
-2. Restart `.claude/bin/claude-hooks workers`: its `watch` window renews the token, which lasts an hour.
+2. Close any open `watch` window, then start `.claude/bin/claude-hooks workers`: the new window renews the token, which lasts an hour.
 3. Relaunch the running workers.
 
-A worker then gets none of your GitHub tokens: the launch unsets the variables that hold one and refuses an `allowRead` entry that reopens a store of one. A token you keep in another readable file, such as a settings file or a shell profile, stays readable.
+A worker then gets none of your GitHub tokens: the launch unsets the variables that hold one, and refuses a settings `env` that holds one and an `allowRead` entry that reopens a store of one. A token you keep in another readable file, such as a shell profile, stays readable.
 The origin has to be SSH: over HTTPS with `gh` as Git's credential helper, a worker's push would go as the bot and be refused.
 The lead writes through [`claude-hooks post`](../../plugins/guards/docs/commands/post.md), and its `gh` writes are denied.
 `gh pr ready`, resolving a review thread, `@claude review`, approvals and merges stay yours.

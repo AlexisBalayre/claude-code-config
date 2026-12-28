@@ -292,6 +292,21 @@ pub(crate) fn launch_denies(main: &Path, work: &Path, mcp: &str) -> Vec<String> 
 pub(crate) fn denied_reads() -> Result<Vec<String>, String> {
     let mut paths = DENIED_READS.map(str::to_owned).to_vec();
     paths.extend(HIDDEN_NAMES.map(str::to_owned));
+    // By name too, for the readers of this list that take no glob.
+    let projects = std::env::var_os("HOME")
+        .and_then(|home| std::fs::read_dir(Path::new(&home).join(".agent-work")).ok());
+    paths.extend(
+        projects
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|project| {
+                let private = project.path().join("private");
+                private
+                    .is_dir()
+                    .then(|| private.into_os_string().into_string().ok())?
+            }),
+    );
     for (variable, stores) in MOVED_READS {
         let Some(value) = std::env::var_os(variable).filter(|value| !value.is_empty()) else {
             continue;
@@ -575,9 +590,9 @@ pub(crate) fn template(main: &Path, file: &str, built_in: &str) -> Result<String
     Ok(built_in.to_owned())
 }
 
-/// The text of `dir`'s `.claude/settings.json`, none when it has no such file.
-fn project_settings(dir: &Path) -> Option<String> {
-    let file = format!("{}/.claude/settings.json", dir.display());
+/// The text of `dir`'s `.claude/<name>`, a settings file, none when it has no such file.
+fn project_settings(dir: &Path, name: &str) -> Option<String> {
+    let file = format!("{}/.claude/{name}", dir.display());
     // A missing file passes. Anything else that is no readable UTF-8 regular file refuses: a
     // dangling link, a pipe or a device, a directory.
     if Path::new(&file)
@@ -1234,8 +1249,19 @@ pub fn run(args: &[String]) {
         refuse_links(Path::new(&start)).unwrap_or_else(|error| refuse(&error));
     }
     // The worktree's own settings name its hooks.
-    let own_settings = project_settings(Path::new(&start));
-    let main_settings = project_settings(&main).unwrap_or_default();
+    let own_settings = project_settings(Path::new(&start), "settings.json");
+    if app.is_some() {
+        // The session loads the worktree's settings too, not only the main checkout's.
+        let local = project_settings(Path::new(&start), "settings.local.json");
+        let files: Vec<Value> = [&own_settings, &local]
+            .into_iter()
+            .flatten()
+            .filter_map(|text| serde_json::from_str(text).ok())
+            .collect();
+        app_token::check_settings(Path::new(&start), Path::new(&work), "", &files)
+            .unwrap_or_else(|error| refuse(&error));
+    }
+    let main_settings = project_settings(&main, "settings.json").unwrap_or_default();
     if own_settings.is_none() && !enabled(&main_settings, "guards").is_empty() {
         refuse(&format!("{start} has no .claude/settings.json, while the main checkout's enables guards, so the worker would start without the project's settings; commit that file to the trunk and merge the trunk into its branch"))
     }

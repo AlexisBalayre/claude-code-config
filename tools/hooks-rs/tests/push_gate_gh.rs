@@ -192,6 +192,52 @@ fn with_a_github_app_leaves_a_mention_after_a_cd() {
 }
 
 #[test]
+fn with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line() {
+    let (_dir, cwd) = with_app("gate-app-after");
+    assert_with_app(
+        &cwd,
+        "deny",
+        &[
+            "cat <<EOF\nit's text\nEOF\ngh issue comment 5 --body b",
+            "cat <<-'END' >notes\n\ttext\n\tEND\ngh pr create --fill",
+            "# the user's answer\ngh issue comment 5 --body b",
+            "echo a\n  # note\ngh issue close 5",
+        ],
+    );
+    // Inside the body or the comment it is text.
+    assert_with_app(
+        &cwd,
+        "ask",
+        &[
+            "cat <<EOF\ngh pr merge 5\nEOF\ngh issue view 5",
+            "cat <<EOF\ngh issue comment 5 --body b\nEOF",
+            "# gh issue comment 5 --body b\nls",
+        ],
+    );
+}
+
+#[test]
+fn the_app_setting_is_the_main_checkouts_file_alone() {
+    let (dir, cwd) = with_app("gate-app-main");
+    git(dir.path(), &["commit", "-q", "--allow-empty", "-m", "init"]);
+    git(dir.path(), &["worktree", "add", "-q", "linked"]);
+    let linked = dir.path().join("linked");
+    write(&linked.join(".claude/project.env"), "GITHUB_APP_ID=\"\"\n");
+    let linked = linked.to_str().expect("a UTF-8 path");
+    for cwd in [cwd.as_str(), linked] {
+        assert_with_app(cwd, "deny", &["gh issue comment 5 --body b"]);
+    }
+    let (_dir, cwd) = repository("gate-app-env", "");
+    expect_decision(
+        hook("push-gate").env("GITHUB_APP_ID", "123456"),
+        "none",
+        &cwd,
+        "gh issue comment 5 --body b",
+        "",
+    );
+}
+
+#[test]
 fn with_a_github_app_leaves_a_workers_writes_to_its_bot() {
     let (_dir, cwd) = with_app("gate-app-worker");
     expect_decision(

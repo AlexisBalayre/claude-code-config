@@ -2,7 +2,7 @@
 //! configuration of the state directory. It alone reads the App's private key, and runs outside
 //! any sandbox, from `watch` and `worker-launch`.
 
-use crate::common::{agent_work, ensure_dir, in_worker, read_nofollow, Config};
+use crate::common::{agent_work, ensure_dir, in_worker, pin_repository, read_nofollow, Config};
 use crate::worker_reads::names_no_path;
 use crate::worker_sign::{listed, real, settings_files};
 use crate::{pinned, worker_launch};
@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const RENEW_AFTER: Duration = Duration::from_secs(30 * 60);
 /// One this old is not used, so that it outlives the call that takes it.
 pub(crate) const USE_WITHIN: Duration = Duration::from_secs(55 * 60);
-pub(crate) const RENEWER: &str = "start `.claude/bin/claude-hooks workers`, whose watch renews it";
+pub(crate) const RENEWER: &str = "close any `watch` window, then start `.claude/bin/claude-hooks workers`, whose watch renews it";
 const API: &str = "https://api.github.com";
 
 /// The App's id, or None with no App set. From the main checkout's `project.env` alone.
@@ -207,8 +207,8 @@ fn reopened<'a>(main: &Path, work: &Path, allowed: &[&'a str]) -> Option<&'a str
             .then_some(hosts)
     }));
     allowed.iter().copied().find(|allow| {
-        // A glob could name any of them.
-        if allow.contains(['*', '?', '[']) {
+        // A glob or a `..` could name any of them.
+        if allow.contains(['*', '?', '[']) || allow.contains("..") {
             return true;
         }
         // A bare `~` is the home folder too.
@@ -225,6 +225,40 @@ fn reopened<'a>(main: &Path, work: &Path, allowed: &[&'a str]) -> Option<&'a str
     })
 }
 
+fn is_token(value: &str) -> bool {
+    PREFIXES.iter().any(|prefix| value.starts_with(prefix))
+}
+
+/// An error when the settings `files` a worker loads in the checkout `base`, with the `allowRead`
+/// paths `own`, would give it the App's key or a GitHub token of the user.
+pub(crate) fn check_settings(
+    base: &Path,
+    work: &Path,
+    own: &str,
+    files: &[Value],
+) -> Result<(), String> {
+    let allowed: Vec<&str> = own
+        .split_whitespace()
+        .chain(listed(files, "/sandbox/filesystem/allowRead"))
+        .collect();
+    if let Some(path) = reopened(base, work, &allowed) {
+        return Err(format!(
+            "with GITHUB_APP_ID set, no allowRead may reopen the App's key or a GitHub token of yours: remove `{path}`"
+        ));
+    }
+    let envs = files.iter().filter_map(|file| file["env"].as_object());
+    for (name, value) in envs.flatten() {
+        if ["GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN"].contains(&name.as_str())
+            || value.as_str().is_some_and(is_token)
+        {
+            return Err(format!(
+                "a settings file's env sets {name}, which would replace the bot's token or give the worker yours: remove it"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The variables the sandbox of a worker with the App unsets, so it holds no GitHub token but
 /// the bot's: an error when the settings it loads would give it the user's. `template` is the
 /// worker's settings template.
@@ -235,17 +269,7 @@ pub(crate) fn worker_denies(
     template: &Value,
 ) -> Result<BTreeSet<String>, String> {
     let files = settings_files(main, template);
-    let own = config.get("WORKER_ALLOWED_READS");
-    let allowed: Vec<&str> = own
-        .split_whitespace()
-        .chain(listed(&files, "/sandbox/filesystem/allowRead"))
-        .collect();
-    if let Some(path) = reopened(main, work, &allowed) {
-        return Err(format!(
-            "with GITHUB_APP_ID set, no allowRead may reopen the App's key or a GitHub token of yours: remove `{path}`"
-        ));
-    }
-    let is_token = |value: &str| PREFIXES.iter().any(|prefix| value.starts_with(prefix));
+    check_settings(main, work, &config.get("WORKER_ALLOWED_READS"), &files)?;
     let mut names: BTreeSet<String> = ["GH_TOKEN", "GITHUB_TOKEN"].map(str::to_owned).into();
     names.extend(std::env::vars_os().filter_map(|(name, value)| {
         value
@@ -254,18 +278,6 @@ pub(crate) fn worker_denies(
             .then(|| name.into_string().ok())
             .flatten()
     }));
-    let envs = files.iter().filter_map(|file| file["env"].as_object());
-    for (name, value) in envs.flatten() {
-        if name == "GH_CONFIG_DIR" {
-            return Err(
-                "a settings file's env sets GH_CONFIG_DIR, which would replace the bot's: remove it"
-                    .into(),
-            );
-        }
-        if value.as_str().is_some_and(is_token) {
-            names.insert(name.clone());
-        }
-    }
     Ok(names)
 }
 
@@ -280,6 +292,7 @@ pub fn run(args: &[String]) {
     if in_worker() {
         fail("a worker never mints a token".into())
     }
+    pin_repository("app-token");
     let common = pinned::common_dir(".").unwrap_or_else(|reason| fail(reason));
     let main = Path::new(&common).parent().unwrap_or(Path::new("/"));
     let Some(id) = app_id(&Config::load(main)) else {
@@ -289,16 +302,4 @@ pub fn run(args: &[String]) {
     let work =
         agent_work(main).unwrap_or_else(|| fail("no state directory: set AGENT_WORK".into()));
     refresh(main, &work, &id).unwrap_or_else(|error| fail(error));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::base64;
-
-    #[test]
-    fn base64_is_the_url_alphabet_with_no_padding() {
-        for (bytes, text) in [(&b"f"[..], "Zg"), (b"foo", "Zm9v"), (b"\xfb\xff", "-_8")] {
-            assert_eq!(base64(bytes).as_deref(), Ok(text));
-        }
-    }
 }

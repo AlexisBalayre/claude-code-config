@@ -115,20 +115,25 @@ fn api_writes(words: &[String]) -> bool {
     })
 }
 
+/// The next of `words` that is no flag, nor the value of `-R`.
+fn plain<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    while let Some(word) = words.next() {
+        if matches!(word, "-R" | "--repo") {
+            words.next();
+        } else if !word.starts_with('-') {
+            return Some(word);
+        }
+    }
+    None
+}
+
 /// Whether the `gh` call whose arguments start `rest` writes an issue, a PR or a comment, which
 /// with the App the lead does through `post`.
 pub(crate) fn writes(rest: &[u8]) -> bool {
     let words = words(rest);
     let mut rest = words.iter().map(String::as_str);
-    let mut plain = || loop {
-        let word = rest.next()?;
-        if matches!(word, "-R" | "--repo") {
-            rest.next();
-        } else if !word.starts_with('-') {
-            return Some(word);
-        }
-    };
-    let (group, sub) = (plain().unwrap_or(""), plain().unwrap_or(""));
+    let group = plain(&mut rest).unwrap_or("");
+    let sub = plain(&mut rest).unwrap_or("");
     // A sub-command the shell has yet to expand may be any.
     match group {
         "issue" => {
@@ -148,15 +153,8 @@ pub(crate) fn writes(rest: &[u8]) -> bool {
 /// Why `args` do not run as the bot.
 fn refused(args: &[String]) -> Option<&'static str> {
     let mut words = args.iter().map(String::as_str);
-    let mut plain = || loop {
-        let word = words.next()?;
-        if matches!(word, "-R" | "--repo") {
-            words.next();
-        } else if !word.starts_with('-') {
-            return Some(word);
-        }
-    };
-    let (group, sub) = (plain().unwrap_or(""), plain());
+    let group = plain(&mut words).unwrap_or("");
+    let sub = plain(&mut words);
     if ["auth", "alias", "config", "extension", "ext"].contains(&group) {
         return Some("it can print the token or change gh's setup");
     }
