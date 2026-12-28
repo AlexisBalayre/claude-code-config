@@ -182,7 +182,7 @@ jobs:
     # Not `always()`, under which a newer run could not cancel this job.
     if: ${{ (!cancelled() || needs.sandbox-scope.result != 'success') && !(github.event.action == 'edited' && github.event.changes.base == null) }}
     # Linux when the scope job gave no answer: an empty runner would never start the job.
-    runs-on: ${{ needs.sandbox-scope.outputs.mac == 'true' && 'macos-15' || 'ubuntu-24.04' }}
+    runs-on: ${{ needs.sandbox-scope.result == 'success' && needs.sandbox-scope.outputs.mac == 'true' && 'macos-15' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - name: Check the scope

@@ -187,7 +187,7 @@ fn the_macos_job_takes_a_mac_only_when_told_to() {
     assert!(scope.contains("      mac: ${{ steps.scope.outputs.mac }}\n"));
     for line in [
         "    needs: sandbox-scope",
-        "    runs-on: ${{ needs.sandbox-scope.outputs.mac == 'true' && 'macos-15' || 'ubuntu-24.04' }}",
+        "    runs-on: ${{ needs.sandbox-scope.result == 'success' && needs.sandbox-scope.outputs.mac == 'true' && 'macos-15' || 'ubuntu-24.04' }}",
     ] {
         assert!(macos.lines().any(|found| found == line), "{line}");
     }
