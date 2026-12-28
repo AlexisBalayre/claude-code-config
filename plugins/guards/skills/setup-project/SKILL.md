@@ -47,7 +47,7 @@ Then confirm the detected stack, the `project.env` values and the areas with the
 2. Set `SOURCE_EXTENSIONS` to the project's languages, and narrow the `paths:` glob of `docs/conventions/core.md` to match.
 3. `GENERATED_PATHS_REGEX` from the generated code found. `FILE_NAMING_*` only when the code already follows one rule consistently (count violations with `git ls-files`).
 4. `GIT_TRUNK` from `git symbolic-ref --short refs/remotes/origin/HEAD`, without `origin/`.
-5. `WORKER_TRACKER_*`, only when tickets live in a tracker reached by an MCP server (`WORKER_MCP_CONFIG`) and the user wants a worker to read and update its own with no grant: follow [worker-tracker.md](worker-tracker.md).
+5. Ask which tracker holds the tickets, GitHub Issues recommended. For any other, or when `TRACKER_ID_PATTERN` or `WORKER_TRACKER_TOOL` is already set, follow [tracker.md](tracker.md).
 
 ### Conventions and `AGENTS.md`
 
