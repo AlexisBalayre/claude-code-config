@@ -59,7 +59,7 @@ Lint, typecheck, test and install commands live in `.claude/project.env` (`LINT_
 | Area | Commands |
 | --- | --- |
 | `tools/hooks-rs` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, each from that directory or with `--manifest-path` |
-| `tools/review` | `pnpm --dir tools/review typecheck`, `pnpm --dir tools/review test` |
+| `tools/review` | `(cd tools/review && pnpm typecheck)`, `(cd tools/review && pnpm test)` |
 
 - **Before a push:** commit, then run `.claude/bin/claude-hooks verify`. It runs those checks on the committed tree and stamps it green; the pre-push hook (`claude-hooks pre-push`) refuses a tree without that stamp.
 - **Heavy commands** (a whole-repo typecheck or test run outside verify): `.claude/bin/claude-hooks gate-lock <cmd>`, so parallel worktrees take turns instead of starving each other; `GATE_SLOTS` in `.claude/project.env` sets how many run at once (default 1).

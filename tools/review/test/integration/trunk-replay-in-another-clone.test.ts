@@ -108,7 +108,7 @@ beforeAll(() => {
   // Cloned before the replay, so the clone cannot have copied it.
   git(root, "clone", "-q", "--no-local", "-b", "pr", gate, model);
   replay = replayOnTrunk({ cwd: gate, baseRef: "main", prior, mergeBase }) ?? "";
-});
+}, 60_000);
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 

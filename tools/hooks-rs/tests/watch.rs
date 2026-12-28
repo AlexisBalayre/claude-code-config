@@ -83,6 +83,55 @@ fn an_old_beat_or_a_failing_cycle_leaves_the_watch_down() {
     assert_eq!(beat, "1\n");
 }
 
+/// The first pass of a new watch beats before its commands; after a failure, no pass does until
+/// one succeeds.
+#[test]
+fn a_failing_watch_stops_beating_until_a_cycle_succeeds() {
+    let fixture = LeadRepo::new("watch-failing-loop");
+    let state = head_state("SUCCESS", "x", &[]);
+    fixture.serve(&[], &state);
+    // No gh fixture: every call fails.
+    std::fs::remove_file(fixture.tmp.path().join("gh/pr-list.json")).expect("remove the list");
+    let beat = fixture.tmp.path().join("work/watch.beat");
+    let log = fixture.tmp.path().join("watch.log");
+    let mut watch = looping(&fixture)
+        .env("WATCH_SECS", "2")
+        .stderr(std::fs::File::create(&log).expect("create the log"))
+        .spawn()
+        .expect("spawn the watch");
+    let failures = || {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        text.matches("merge-poll: ").count()
+    };
+    wait_for("the first failure", &mut || failures() > 0);
+    let first = beat.exists();
+    // Any later beat would replace this.
+    common::write(&beat, "1\n");
+    wait_for("the third cycle", &mut || failures() > 2);
+    let read = || std::fs::read_to_string(&beat).unwrap_or_default();
+    let third = read();
+
+    fixture.serve(&[], &state);
+    wait_for("a successful cycle", &mut || read().ends_with(" 2\n"));
+    let success = read();
+    // The next cycle's gh never returns, so a new beat can only come before a command.
+    let pid_file = fixture.tmp.path().join("gh.pid");
+    common::executable(
+        &fixture.tmp.path().join("bin/gh"),
+        &format!(
+            "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+            pid_file.display()
+        ),
+    );
+    wait_for("gh starts", &mut || pid_file.exists());
+    let during = read();
+    stop(&mut watch, libc::SIGTERM);
+
+    assert!(first, "a new watch beats before its first command");
+    assert_eq!(third, "1\n", "no beat while it fails");
+    assert_ne!(during, success, "a beat before the command again");
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -169,21 +218,21 @@ fn a_second_watch_exits_at_once_and_leaves_the_first_running() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let alive = first.try_wait().expect("wait").is_none();
-    let _ = first.kill();
     let _ = second.kill();
-    let _ = first.wait();
     let _ = second.wait();
-    assert_eq!(code, Some(0), "the second watch must exit 0");
     assert!(alive, "the first watch must keep running");
+    // SIGTERM, so it ends the command it is running: SIGKILL would orphan it.
+    stop(&mut first, libc::SIGTERM);
+    assert_eq!(code, Some(0), "the second watch must exit 0");
 }
 
 #[test]
 fn a_stopped_watch_ends_with_its_command_and_between_cycles() {
     let fixture = LeadRepo::new("watch-stop");
     serve(&fixture);
-    let beat = fixture.tmp.path().join("work/watch.beat");
 
-    // Between cycles, under a caller that ignores SIGHUP: it stays ignored.
+    // Between cycles, under a caller that ignores SIGHUP: it stays ignored. The wait is for the
+    // inbox: a new watch beats before its first command.
     let mut command = looping(&fixture);
     // SAFETY: signal is async-signal-safe.
     unsafe {
@@ -193,7 +242,9 @@ fn a_stopped_watch_ends_with_its_command_and_between_cycles() {
         });
     }
     let mut sleeping = command.spawn().expect("spawn the watch");
-    wait_for("the first beat", &mut || beat.exists());
+    wait_for("the first cycle", &mut || {
+        inbox(&fixture).contains("#1 ready ")
+    });
     assert!(send(libc::SIGHUP, sleeping.id()));
     std::thread::sleep(Duration::from_millis(500));
     assert!(
@@ -310,6 +361,29 @@ fn the_beat_carries_the_writers_cycle_so_the_reader_environment_cannot_split_the
     common::write(&work.join("watch.beat"), &format!("{} 300\n", now() - 1000));
     let out = fixture.board(&[]);
     assert!(out.stdout.contains("WATCH down"), "{}", out.text());
+}
+
+/// A command may take 300 s, so a beat stands that long and one cycle more, or three cycles.
+#[test]
+fn the_watch_is_down_only_past_a_commands_limit() {
+    let fixture = LeadRepo::new("watch-limit-beat");
+    serve(&fixture);
+    let beat = fixture.tmp.path().join("work/watch.beat");
+    for (age, secs, down) in [
+        (330, 60, false),
+        (420, 60, true),
+        // Three cycles, past the limit plus one.
+        (700, 300, false),
+    ] {
+        common::write(&beat, &format!("{} {secs}\n", now() - age));
+        let out = fixture.board(&[]);
+        assert_eq!(
+            out.stdout.contains("WATCH down"),
+            down,
+            "{age} {secs}: {}",
+            out.text()
+        );
+    }
 }
 
 #[test]
