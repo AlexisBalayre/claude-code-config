@@ -1,6 +1,7 @@
 use crate::common::{git, in_worker, Config};
 use crate::rule_audit::without_heredocs;
 use crate::{app_token, post, worker_reads};
+use regex_lite::Regex;
 use serde_json::Value;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
@@ -499,14 +500,20 @@ fn gh_scan(command: &[u8]) -> (bool, bool) {
 /// Whether a `gh` of the command, run by it, writes an issue, a PR or a comment. A `cd`
 /// followed by reads posts nothing wherever it goes.
 fn gh_posts(command: &str) -> bool {
-    // Read again without heredoc bodies and comment lines, which hide the calls after them.
-    let unheard = without_heredocs(command)
+    // Read again without what hides the calls after it: heredoc bodies, each `"$(…)"`, comments.
+    let heard = without_heredocs(command)
         .replace("<<<", "<")
-        .replace("<<", "<")
-        .split('\n')
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .collect::<Vec<_>>()
-        .join("\n");
+        .replace("<<", "<");
+    let hiding = (
+        Regex::new(r#""\$\((?:"[^"]*"|\([^()]*\)|[^"()])*\)""#),
+        Regex::new(r"(?m)(^|[\s;&|()])#.*$"),
+    );
+    let unheard = match hiding {
+        (Ok(quoted), Ok(comment)) => comment
+            .replace_all(&quoted.replace_all(&heard, "Q"), "$1")
+            .into_owned(),
+        _ => heard,
+    };
     [command, &unheard].iter().any(|said| {
         gh_spelt(said.as_bytes()) && gh_scan(format!("{said}\n").as_bytes()).1 && !inert(said, true)
     })

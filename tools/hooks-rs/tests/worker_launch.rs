@@ -5191,12 +5191,42 @@ fn post_runs_gh_with_the_bots_token_alone() {
         &["pr", "review", "5", "--approve=true"],
         &["pr", "review", "5", "-ab", "x"],
         &["api", "repos/o/r/pulls/5/reviews", "-f", "event=APPROVE"],
+        &[
+            "pr",
+            "review",
+            "5",
+            "--body",
+            "x",
+            "-a",
+        ],
+        &[
+            "api",
+            "repos/o/r/pulls/5/reviews",
+            "-F",
+            "input[event]=APPROVE",
+        ],
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation($e:E){submitPullRequestReview(event:$e)}",
+            "-f",
+            "e=APPROVE",
+        ],
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation{addPullRequestReview(event:APPROVE)}",
+        ],
     ] {
         refused(args, "approves no PR");
     }
     for args in [
         &["pr", "merge", "5", "--squash"][..],
         &["api", "-X", "PUT", "repos/o/r/pulls/5/merge"],
+        &["api", "-iXPUT", "-H", "a: b", "repos/o/r/pulls/5/merge"],
+        &["api", "--method=POST", "repos/o/r/merges", "-f", "base=b"],
         &[
             "api",
             "graphql",
@@ -5238,6 +5268,25 @@ fn post_runs_gh_with_the_bots_token_alone() {
         &["pr", "comment", "5", "--body", "a"][..],
         &["pr", "create", "--draft", "--base", "main"],
         &["pr", "review", "5", "--comment", "--body", "a"],
+        // A body is a value, whatever it says.
+        &["pr", "review", "5", "--comment", "--body", "- a rename"],
+        &["pr", "review", "5", "-c", "-b", "-a"],
+        &["pr", "review", "5", "-c", "-b- a rename"],
+        &[
+            "api",
+            "repos/o/r/pulls/5/comments/1/replies",
+            "-f",
+            "body=Fixed in src/merge_poll.rs, automerge and mergePullRequest",
+        ],
+        &["api", "repos/o/r/issues/5/comments", "-f", "body=APPROVE"],
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation($b:String!){addComment(body:$b)}",
+            "-f",
+            "b=the APPROVE event",
+        ],
         &["api", "repos/o/r/issues/5/comments", "-f", "body=approve"],
         &["api", "graphql", "-f", "query=mutation{addComment}"],
     ] {

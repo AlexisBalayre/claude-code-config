@@ -123,6 +123,10 @@ fn with_a_github_app_denies_a_write_under_the_users_login() {
             "gh api --method DELETE repos/o/r/issues/comments/1",
             "gh api https://api.github.com/repos/o/r/issues -f title=t",
             "gh api -X PATCH repos/o/r/comments/1 -f body=b",
+            // A commit's comment, and a repository one variable names.
+            "gh api repos/o/r/commits/abc/comments -f body=b",
+            "gh api \"repos/$REPO/issues/5/comments\" -f body=b",
+            "gh api -H 'a: b' repos/o/r/issues?x=/merge -f title=t",
         ],
     );
     for name in [
@@ -136,6 +140,13 @@ fn with_a_github_app_denies_a_write_under_the_users_login() {
         "reopenPullRequest",
         "submitPullRequestReview",
         "dismissPullRequestReview",
+        "updateIssueComment",
+        "deleteIssueComment",
+        "addPullRequestReview",
+        "addPullRequestReviewComment",
+        "addPullRequestReviewThread",
+        "updatePullRequestReview",
+        "updatePullRequestReviewComment",
     ] {
         let command =
             format!("gh api graphql -f query='mutation{{{name}(input:{{}}){{clientMutationId}}}}'");
@@ -173,6 +184,10 @@ fn with_a_github_app_leaves_the_other_calls_as_they_were() {
             "gh pr merge 5",
             "gh api -X PUT repos/o/r/pulls/5/merge",
             "bash -c 'gh issue comment 5'",
+            // A branch or a file write, and not a post.
+            "gh api -X PUT repos/o/r/pulls/5/update-branch",
+            r#"gh api graphql -f query='mutation{updatePullRequestBranch(input:{pullRequestId:"x"}){clientMutationId}}'"#,
+            "gh api -X PUT repos/o/r/contents/docs/issues/x.md -f message=m",
         ],
     );
 }
@@ -206,6 +221,10 @@ fn with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line() {
             "echo \"<<EOF\"\ngh issue comment 5 --body b\nEOF",
             "# note\njq . <<<x\ngh issue comment 5 --body b",
             "cat <<\\EOF\nit's\nEOF\ngh issue comment 5 --body b",
+            // A `"$(…)"` or a trailing comment before the write hides nothing.
+            "git commit -m \"$(cat <<'EOF'\nit's (a) message\nEOF\n)\" && gh pr create --fill",
+            "B=\"$(cat \"$F\")\"; gh pr comment 5 --body \"$B\"",
+            "ls # note\ngh issue comment 5 --body b",
         ],
     );
     // Inside the body or the comment it is text.
@@ -217,6 +236,8 @@ fn with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line() {
             "cat <<EOF\ngh issue comment 5 --body b\nEOF",
             "cat <<'END-X'\ngh issue comment 5 --body b\nEND-X",
             "# gh issue comment 5 --body b\nls",
+            "ls # gh issue comment 5 --body b",
+            "git commit -m \"$(cat <<'EOF'\ngh issue comment 5\nEOF\n)\"",
         ],
     );
 }
