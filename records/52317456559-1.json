@@ -1,0 +1,94 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T14:43:34.850Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52317456559",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52317456559",
+  "actor": "AlexisBalayre",
+  "commit_sha": "33b426bace4742daa45bcc5fad951ea9c7c239df",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 669,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The delta is two new tests answering two prior test-adequacy importants."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A small delta adding test code and one doc comment."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "ad5e78ae964147fcf8dbfb2a5a57efe383594c53",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "140",
+      "description": "Test adequacy: line 140 `ensure_dir(&logs)` can become `std::fs::create_dir_all(&logs)` and the suite still passes, so nothing pins that the watch refuses a link at `logs/`. Checked: tests/watch.rs (the link test plants at `logs/watch.beat`, not at `logs/`), watch.rs `mod tests`, the common.rs `ensure_dir_*` tests (the function, not this call) and tests/lead_verify.rs (`lead-logs-link` covers lead_store's call only).",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "137-144",
+      "description": "Test adequacy: two mutants of the new temporary file pass the suite: line 141 `write_nofollow(&new, line.as_bytes())` as `std::fs::write(&new, line.as_bytes())`, and line 138 `format!(\"watch.beat.{}\", std::process::id())` as `\"watch.beat.tmp\"`. `a_beat_is_not_written_through_a_link_at_its_path` plants its link at the final path, which the rename replaces whatever wrote the temporary file, and no test in tests/watch.rs or watch.rs `mod tests` looks at the temporary name.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5635280999999999,
+  "duration_ms": 60619,
+  "num_turns": 15,
+  "tokens": {
+    "input": 10,
+    "output": 5339,
+    "cache_read": 226470,
+    "cache_creation": 48105,
+    "total": 279924
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 30,
+      "output": 12573,
+      "cache_read": 430006,
+      "cache_creation": 129032,
+      "cost_usd": 0.5635280999999999
+    }
+  ],
+  "permission_denials": []
+}
