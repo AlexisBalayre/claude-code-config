@@ -1,0 +1,164 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T18:31:16.562Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52357530676",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52357530676",
+  "actor": "AlexisBalayre",
+  "commit_sha": "58599e7cb18c49238ef28fa809290bfd06866e7c",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 676,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff changing stamp write and concurrency logic; 202 lines over 9 files, with the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Worker-hostile state directory, link handling and the launcher's deny list changed."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Testable Rust source changed with new guards."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Comments, a command doc and lead-only contracts touched."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with code added."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Three importants, one on sandbox mounts and lock concurrency."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "189-190, 255-257, 580-581",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "inplace-write-keeps-sandbox-placeholder-mount",
+      "description": "On Linux, filling the empty placeholder a worker's sandbox leaves at `deps-stamp` in place keeps `/dev/null` mounted over it for a worker command already running. That command reads main's stamp as `Absent`, which counts as trusted, even when main has just written `installing` after a failed install. It then clones the half-made folder and stamps the worktree current. The old rename removed the mount, so the command saw the real stamp.",
+      "body": "**A running sandboxed worker can miss main's first stamp and clone a half-made install (Linux)**\n\n[`write_main_stamp_as`](https://github.com/AlexisBalayre/claude-code-config/blob/58599e7cb18c49238ef28fa809290bfd06866e7c/tools/hooks-rs/src/ensure_deps.rs#L177-L190) now writes into an empty file already at the path. On Linux that file can be the placeholder under a worker's sandbox mount (`/dev/null` bound over a missing denied path), and [`read_stamp_as`](https://github.com/AlexisBalayre/claude-code-config/blob/58599e7cb18c49238ef28fa809290bfd06866e7c/tools/hooks-rs/src/ensure_deps.rs#L253-L257) maps that device to `Stamp::Absent`.\n\nThe old rename over the path detached the mount, so the running command saw the real stamp. Written in place, it keeps reading `/dev/null`:\n\n1. Main has no stamp yet. A worker starts `verify` or `git commit` in its sandbox.\n2. Main's first gate writes `installing` into the placeholder, and the install fails or is killed.\n3. The worker gets the shared lock and [reads main's stamp](https://github.com/AlexisBalayre/claude-code-config/blob/58599e7cb18c49238ef28fa809290bfd06866e7c/tools/hooks-rs/src/ensure_deps.rs#L576-L589) as `Absent`, so `behind` is false unless the old `.git/deps-stamp` exists.\n4. It clones main's half-made folders and stamps the worktree current.\n\nThe window is narrow: it also needs reflink support and matching lockfiles. It was traced by reading the code and not reproduced.\n\nPossible fixes, each with a cost:\n- Replace a zero-length file by rename, and write in place only when it has content. This drops the deny for the running command, as before, and two new tests that pin the inode of an empty stamp would need updating.\n- Treat a device at main's stamp as behind rather than absent. A sandboxed worktree then installs instead of cloning when main was installed by hand.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_tree.rs",
+      "line": "60",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-linked-logs-guard",
+      "description": "Test adequacy: `crate::common::ensure_dir(&work.join(\"logs\"))?;` is what stops the snapshot being written into a linked `logs/` folder. The suite still passes the mutant `std::fs::create_dir_all(work.join(\"logs\"))?;`.",
+      "body": "**Test adequacy: no test pins the linked-`logs/` guard**\n\n[`ensure_dir`](https://github.com/AlexisBalayre/claude-code-config/blob/58599e7cb18c49238ef28fa809290bfd06866e7c/tools/hooks-rs/src/worker_tree.rs#L59-L64) refuses a link at `logs/`. `write_nofollow` only guards the last path component, so it does not cover this. The suite still passes with `std::fs::create_dir_all(work.join(\"logs\"))?;`, because the new link test links only the `.tmp` file inside a real `logs/`.\n\nAdd to `tools/hooks-rs/tests/board.rs`:\n\n```rust\n#[test]\nfn the_snapshot_is_not_written_through_a_linked_log_folder() {\n    let fixture = LeadRepo::new(\"board-snapshot-logs-link\");\n    let elsewhere = fixture.tmp.path().join(\"elsewhere\");\n    std::fs::create_dir_all(&elsewhere).expect(\"elsewhere\");\n    let work = fixture.tmp.path().join(\"work\");\n    std::fs::create_dir_all(&work).expect(\"work\");\n    std::os::unix::fs::symlink(&elsewhere, work.join(\"logs\")).expect(\"link\");\n    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());\n    let out = fixture.board(&[]);\n    assert_eq!(out.code, 0, \"{}\", out.text());\n    assert!(!elsewhere.join(\"board-prs.json\").exists(), \"{}\", out.text());\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "178-180",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-check-before-chmod",
+      "description": "Test adequacy: `check(&found)?;` (line 178) is what stops a file that is not the stamp (hard-linked or another owner's) being chmodded. The suite still passes with that line deleted, because the second `check(&file)?` catches the content write after the mode has already changed.",
+      "body": "**Test adequacy: no test pins the check before the `chmod`**\n\n[`check(&found)?;`](https://github.com/AlexisBalayre/claude-code-config/blob/58599e7cb18c49238ef28fa809290bfd06866e7c/tools/hooks-rs/src/ensure_deps.rs#L177-L185) stops a file that is not the stamp being set to 0600. With it deleted, a planted hard link gets its shared inode chmodded, the second `check` then forces the rename, and every test still passes, since `what_is_no_stamp_at_mains_path_is_replaced_and_never_written_through` asserts only `other`'s content.\n\nExtend that test in `tools/hooks-rs/src/ensure_deps_test.rs`:\n\n```rust\nuse std::os::unix::fs::PermissionsExt;\n// after writing `other`\nstd::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o644)).expect(\"mode\");\n// inside the loop, after the content assertions\nlet mode = std::fs::metadata(&other).expect(\"other\").permissions().mode();\nassert_eq!(mode & 0o777, 0o644);\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_tmux.rs",
+      "line": "1055-1080",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "no-end-to-end-snapshot-test",
+      "description": "No single test has `board` write the moved snapshot and `worker-tmux badge` read it; each side pins the `logs/board-prs.json` path on its own, so the remaining gap is small.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.6562257,
+  "duration_ms": 286780,
+  "num_turns": 16,
+  "tokens": {
+    "input": 12,
+    "output": 14717,
+    "cache_read": 329048,
+    "cache_creation": 59911,
+    "total": 403688
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 58,
+      "output": 37925,
+      "cache_read": 1155630,
+      "cache_creation": 252780,
+      "cost_usd": 1.2167455
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 52,
+      "output": 33182,
+      "cache_read": 743486,
+      "cache_creation": 325387,
+      "cost_usd": 2.4394802
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "git grep --version"
+    }
+  ]
+}
