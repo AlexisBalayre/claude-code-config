@@ -491,8 +491,12 @@ fn runs_no_crate_gate_when_the_range_leaves_the_crate_alone() {
         &repo.dir(),
         &["update-ref", "refs/remotes/origin/main", "HEAD"],
     );
-    // Neighbours of the paths that do run them.
+    // Neighbours of the paths that do run them. A crate test reads CLAUDE.md and every plugin too,
+    // by running check-plugins on this repository; they are left out because check-agent-config
+    // runs that check ungated, here and in Quality, on the merged tree.
     repo.commit(&[
+        ("CLAUDE.md", "text\n"),
+        ("plugins/core/agents/a.md", "text\n"),
         ("docs/a.md", "text\n"),
         (".claude-other/settings.json", "{}\n"),
         ("plugins/guards/docs/commands/verify.md", "text\n"),
