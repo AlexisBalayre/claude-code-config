@@ -5295,6 +5295,7 @@ fn post_runs_gh_with_the_bots_token_alone() {
     for args in [
         &["pr", "merge", "5", "--squash"][..],
         &["api", "-X", "PUT", "repos/o/r/pulls/5/merge"],
+        &["api", "-X", "PUT", "repos/o/r/pulls/5/Merge"],
         &["api", "-iXPUT", "-H", "a: b", "repos/o/r/pulls/5/merge"],
         &["api", "--method=POST", "repos/o/r/merges", "-f", "base=b"],
         &["api", "--silent", "repos/o/r/pulls/5/merge", "-X", "PUT"],

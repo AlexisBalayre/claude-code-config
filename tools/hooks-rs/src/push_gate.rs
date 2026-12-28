@@ -1,12 +1,13 @@
 use crate::common::{git, in_worker, Config};
 use crate::rule_audit::without_heredocs;
 use crate::{app_token, post, worker_reads};
-use regex_lite::Regex;
 use serde_json::Value;
 use std::io::Read;
+use std::iter::Peekable;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
+use std::str::Chars;
 use std::time::{Duration, Instant};
 
 // A hook that outlives its 15 s settings timeout blocks the push, so ls-remote gets
@@ -500,24 +501,68 @@ fn gh_scan(command: &[u8]) -> (bool, bool) {
 /// Whether a `gh` of the command, run by it, writes an issue, a PR or a comment. A `cd`
 /// followed by reads posts nothing wherever it goes.
 fn gh_posts(command: &str) -> bool {
-    // Read again without what hides the calls after it: heredoc bodies, each `"$(…)"`, comments.
+    // Read again without what hides a call: heredoc bodies, comments, quoted substitutions.
     let heard = without_heredocs(command)
         .replace("<<<", "<")
         .replace("<<", "<");
-    let hiding = (
-        Regex::new(r#""\$\((?:"[^"]*"|\([^()]*\)|[^"()])*\)""#),
-        // A string or an escape is kept, so a `#` it holds opens no comment.
-        Regex::new(r#"(?m)(\\.|"(?:\\[\s\S]|[^"\\])*"|'[^']*')|(^|[\s;&|()])#.*$"#),
-    );
-    let unheard = match hiding {
-        (Ok(quoted), Ok(comment)) => comment
-            .replace_all(&quoted.replace_all(&heard, "Q"), "$1$2")
-            .into_owned(),
-        _ => heard,
-    };
+    let unheard = unhidden(&mut heard.chars().peekable(), false);
     [command, &unheard].iter().any(|said| {
         gh_spelt(said.as_bytes()) && gh_scan(format!("{said}\n").as_bytes()).1 && !inert(said, true)
     })
+}
+
+/// The text of `chars`, up to the `)` closing the `$(` it runs in when `nested`, without
+/// comments: each `$(...)`, and each double-quoted string holding one, reads as Q, and what it
+/// runs follows on lines of its own.
+fn unhidden(chars: &mut Peekable<Chars>, nested: bool) -> String {
+    let (mut out, mut ran) = (String::new(), String::new());
+    // Where the open string starts in `out`, and whether it holds a `$(`.
+    let (mut string, mut holds, mut depth) = (None, false, 0);
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                out.push(c);
+                out.extend(chars.next());
+            }
+            '$' if chars.next_if_eq(&'(').is_some() => {
+                ran = ran + "\n" + &unhidden(chars, true);
+                out.push('Q');
+                holds = true;
+            }
+            '"' => {
+                out.push(c);
+                match string.take() {
+                    Some(start) if holds => out.replace_range(start.., "Q"),
+                    Some(_) => {}
+                    None => (string, holds) = (Some(out.len() - 1), false),
+                }
+            }
+            _ if string.is_some() => out.push(c),
+            // `before_call` pairs no `$'`, so the whole string reads as Q.
+            '$' if chars.next_if_eq(&'\'').is_some() => {
+                while chars
+                    .next()
+                    .filter(|&c| c != '\'')
+                    .is_some_and(|c| c != '\\' || chars.next().is_some())
+                {}
+                out.push('Q');
+            }
+            '\'' => {
+                out.push(c);
+                out.extend(chars.by_ref().take_while(|&c| c != '\''));
+                out.push(c);
+            }
+            '#' if out.is_empty() || out.ends_with([' ', '\t', '\n', ';', '&', '|', '(', ')']) => {
+                while chars.next_if(|&c| c != '\n').is_some() {}
+            }
+            ')' if nested && depth == 0 => break,
+            _ => {
+                depth += i32::from(c == '(') - i32::from(c == ')');
+                out.push(c);
+            }
+        }
+    }
+    out + &ran
 }
 
 /// Whether the call's one `cd` enters a directory of the project `CLAUDE_PROJECT_DIR` names, and

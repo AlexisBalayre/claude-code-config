@@ -227,6 +227,14 @@ fn with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line() {
             "ls # note\ngh issue comment 5 --body b",
             "# note\necho \"issue #5\" && gh issue comment 5 --body b",
             "cat <<EOF\nit's\nEOF\necho 'issue #5' && gh issue comment 5 --body b",
+            "# note\necho \\\" \"issue #5\" && gh issue comment 5 --body b",
+            // Text around a substitution, two levels of parentheses, `$'…'`, and a write inside.
+            "B=\"Fixed in $(git rev-parse HEAD)\"; gh pr comment 5 --body \"$B\"",
+            "git push origin \"HEAD:$(git branch --show-current)\" && gh pr create --fill",
+            "B=\"$(echo $(date (x)))\"; gh issue comment 5 --body \"$B\"",
+            "echo $'it\\'s' \"$(date)\"; gh issue comment 5 --body b",
+            "cat > b.md <<'EOF'\ntext\nEOF\nURL=\"$(gh pr create --title t --body-file b.md)\"",
+            "url=\"$(gh pr create --fill)\"",
         ],
     );
     // Inside the body or the comment it is text.
