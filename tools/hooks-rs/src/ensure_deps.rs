@@ -139,8 +139,8 @@ fn clear(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Rename a new file over the stamp: a worktree reading main's never finds it missing, and a link
-/// a worker planted at either path is replaced, not written through.
+/// Rename a new file over the stamp: the path is never missing, and a link a worker planted at
+/// either path is replaced, not written through.
 fn write_stamp(stamp: &Path, text: &str) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let new = stamp.with_extension("new");
@@ -153,6 +153,46 @@ fn write_stamp(stamp: &Path, text: &str) -> io::Result<()> {
         .open(&new)?;
     file.write_all(text.as_bytes())?;
     fs::rename(new, stamp)
+}
+
+/// Write main's stamp into the file already there. A run of this checkout reads it only under the
+/// lock its writer holds alone, and a first line cut short matches nothing. Anything else at the
+/// path (nothing, a link, a FIFO, a file that has another hard link or another owner than `uid`, or
+/// cannot be opened) is replaced by `write_stamp`, so the path is never left without what was there
+/// or the new stamp. A folder there fails the write.
+fn write_main_stamp_as(stamp: &Path, text: &str, uid: u32) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    let open = |options: &mut fs::OpenOptions| {
+        options
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(stamp)
+    };
+    let check = |file: &fs::File| {
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.nlink() != 1 || meta.uid() != uid {
+            return Err(io::Error::other("not a stamp to write into"));
+        }
+        Ok(())
+    };
+    let own = open(fs::File::options().read(true)).and_then(|found| {
+        check(&found)?;
+        // What the reader accepts, and what lets an empty file of another mode be written.
+        found.set_permissions(fs::Permissions::from_mode(0o600))?;
+        let file = open(fs::File::options().write(true))?;
+        // The path may name another file by now.
+        check(&file)?;
+        Ok(file)
+    });
+    let Ok(mut file) = own else {
+        return write_stamp(stamp, text);
+    };
+    file.set_len(0)?;
+    file.write_all(text.as_bytes())
+}
+
+#[allow(unsafe_code)]
+fn write_main_stamp(stamp: &Path, text: &str) -> io::Result<()> {
+    write_main_stamp_as(stamp, text, unsafe { libc::geteuid() })
 }
 
 /// The first line of main's stamp: the state and the main checkout, so that two clones sharing a
@@ -192,6 +232,9 @@ fn read_stamp(path: &Path, private: bool) -> Stamp {
 /// The most a stamp may hold: a hash, a path and a few folder names. A longer one is refused, not
 /// cut, since a cut stamp could still pass for a current one.
 const STAMP_CAP: u64 = 64 * 1024;
+
+/// What a worker launch writes where main has no stamp. A worktree run reads it as no stamp.
+pub const NO_STAMP: &str = "none\n";
 
 /// `read_stamp` for the user `uid`. The owner and mode checks only catch a file another user left:
 /// a worker runs as the lead and can set any mode, so where main's stamp lives is the control.
@@ -234,11 +277,11 @@ fn read_stamp_as(path: &Path, private: bool, uid: u32) -> Stamp {
 fn clone_all(
     main: &Path,
     top: &Path,
-    stamp: &Path,
+    mark: &dyn Fn() -> Result<(), String>,
     dirs: &[String],
     cloner: Cloner,
 ) -> io::Result<()> {
-    let done = clone_then_swap(main, top, stamp, dirs, cloner);
+    let done = clone_then_swap(main, top, mark, dirs, cloner);
     for dir in dirs {
         for role in ["staging", "old"] {
             let _ = clear(&beside(&top.join(dir), role));
@@ -250,7 +293,7 @@ fn clone_all(
 fn clone_then_swap(
     main: &Path,
     top: &Path,
-    stamp: &Path,
+    mark: &dyn Fn() -> Result<(), String>,
     dirs: &[String],
     cloner: Cloner,
 ) -> io::Result<()> {
@@ -269,7 +312,7 @@ fn clone_then_swap(
         cloner(&from, &beside(&to, "staging"))?;
     }
     // A swap cut short must not pass for the folders the old stamp was made for.
-    write_stamp(stamp, "installing\n")?;
+    mark().map_err(io::Error::other)?;
     for dir in dirs {
         let to = top.join(dir);
         let old = beside(&to, "old");
@@ -471,12 +514,20 @@ fn sync(
             return Ok(());
         }
     }
+    let put = |text: &str| {
+        let write = if is_main {
+            write_main_stamp
+        } else {
+            write_stamp
+        };
+        write(&stamp, text).map_err(|error| format!("{}: {error}", stamp.display()))
+    };
     let record = || {
         let mut text = format!("{header}\n");
         for dir in dirs.iter().filter(|dir| top.join(dir).is_dir()) {
             text += &format!("{dir}\n");
         }
-        write_stamp(&stamp, &text).map_err(|error| format!("{}: {error}", stamp.display()))
+        put(&text)
     };
 
     let command = config.get(KEYS[2]);
@@ -510,8 +561,7 @@ fn sync(
                     if command.is_empty() {
                         return Ok(());
                     }
-                    write_stamp(&stamp, "installing\n")
-                        .map_err(|error| format!("{}: {error}", stamp.display()))
+                    put("installing\n")
                 })
                 .and_then(|()| {
                     dirs.iter().try_for_each(|dir| {
@@ -532,11 +582,13 @@ fn sync(
             } else {
                 match read_stamp(&main_stamp, true) {
                     Stamp::Absent => old,
+                    Stamp::Text(text) if text == NO_STAMP => old,
                     Stamp::Refused => true,
                     Stamp::Text(text) => text.lines().next() != Some(&keyed(&wanted, &main)),
                 }
             };
-            if !behind && clone_all(&main, top, &stamp, &dirs, cloner).is_ok() {
+            let mark = || put("installing\n");
+            if !behind && clone_all(&main, top, &mark, &dirs, cloner).is_ok() {
                 return record();
             }
         } else {
@@ -562,7 +614,7 @@ fn sync(
         ));
     }
     // Left in place by a failed install, so a half-made folder is never cloned or trusted.
-    write_stamp(&stamp, "installing\n").map_err(|error| format!("{}: {error}", stamp.display()))?;
+    put("installing\n")?;
     install(top, &command)?;
     record()
 }

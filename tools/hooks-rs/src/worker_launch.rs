@@ -107,14 +107,12 @@ const RESERVED: [&str; 14] = [
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
-const LEAD_ONLY: [&str; 22] = [
+const LEAD_ONLY: [&str; 20] = [
     "lead-handoff.md",
     "requests",
     "grants",
     "grants.log",
     "approved-plans",
-    "board-prs.json",
-    "board-prs.json.tmp",
     "lead-inbox.txt",
     "lead-inbox.read",
     "tmux.sock",
@@ -1074,6 +1072,18 @@ pub fn run(args: &[String]) {
     for dir in ["handoffs", "launch", "private", "logs"] {
         if let Err(error) = std::fs::create_dir_all(work.join(dir)) {
             refuse(&format!("{}: {error}", work.join(dir).display()))
+        }
+    }
+    let stamp = work.join("deps-stamp");
+    let made = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&stamp)
+        .and_then(|mut file| file.write_all(crate::ensure_deps::NO_STAMP.as_bytes()));
+    if let Err(error) = made {
+        if error.kind() != ErrorKind::AlreadyExists {
+            refuse(&format!("{}: {error}", stamp.display()))
         }
     }
     let socket = work.join("tmux.sock");

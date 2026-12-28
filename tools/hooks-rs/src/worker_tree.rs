@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const SNAPSHOT: &str = "board-prs.json";
+const SNAPSHOT: &str = "logs/board-prs.json";
 
 /// A snapshot older than this many seconds shows its age beside the PR.
 const STALE: u64 = 600;
@@ -57,8 +57,10 @@ pub(crate) fn save<'a>(
         }
     }
     // Renamed into place: the status line may read it at any time.
+    crate::common::ensure_dir(&work.join("logs"))?;
     let next = work.join(format!("{SNAPSHOT}.tmp"));
-    std::fs::write(&next, json!({"at": now(), "prs": newest}).to_string())?;
+    let text = json!({"at": now(), "prs": newest}).to_string();
+    crate::common::write_nofollow(&next, text.as_bytes())?;
     std::fs::rename(next, work.join(SNAPSHOT))
 }
 

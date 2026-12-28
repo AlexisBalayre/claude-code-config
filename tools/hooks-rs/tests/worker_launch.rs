@@ -256,8 +256,6 @@ impl Fixture {
             "grants",
             "grants.log",
             "approved-plans",
-            "board-prs.json",
-            "board-prs.json.tmp",
             "lead-inbox.txt",
             "lead-inbox.read",
             "tmux.sock",
@@ -2969,6 +2967,44 @@ fn a_launch_creates_the_handoffs_directory_the_worker_writes() {
     assert_eq!(
         (out.code, fixture.work.join("handoffs").is_dir()),
         (0, true),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_launch_writes_a_placeholder_for_mains_stamp_and_leaves_one_that_is_there() {
+    let fixture = Fixture::new("mains-stamp");
+    let stamp = fixture.work.join("deps-stamp");
+    let out = fixture.launch(&["w5-3"]);
+    let made = std::fs::read_to_string(&stamp).unwrap_or_default();
+    let mode = std::fs::metadata(&stamp).map(|meta| meta.permissions().mode() & 0o777);
+    assert_eq!(
+        (out.code, made.as_str(), mode.ok()),
+        (0, "none\n", Some(0o600)),
+        "{}",
+        out.text()
+    );
+    std::fs::write(&stamp, "kept\n").expect("stamp");
+    fixture.launch(&["w5-3"]);
+    assert_eq!(std::fs::read_to_string(&stamp).expect("read"), "kept\n");
+}
+
+#[test]
+fn a_launch_refuses_where_mains_stamp_cannot_be_made() {
+    let fixture = Fixture::new("stamp-refused");
+    for dir in ["handoffs", "launch", "private", "logs"] {
+        std::fs::create_dir_all(fixture.work.join(dir)).expect("the state directory");
+    }
+    let mode = |mode| {
+        std::fs::set_permissions(&fixture.work, std::fs::Permissions::from_mode(mode))
+            .expect("chmod")
+    };
+    mode(0o555);
+    let out = fixture.launch(&["w5-3"]);
+    mode(0o755);
+    assert!(
+        out.code == 2 && out.stderr.contains("deps-stamp"),
         "{}",
         out.text()
     );

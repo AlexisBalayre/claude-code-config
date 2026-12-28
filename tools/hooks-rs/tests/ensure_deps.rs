@@ -139,6 +139,19 @@ fn a_matching_lockfile_clones_the_main_checkouts_folders() {
 }
 
 #[test]
+fn a_matching_lockfile_clones_past_the_launchers_placeholder() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("deps-placeholder");
+    let stamp = fixture.tmp.path().join("work/deps-stamp");
+    write(&stamp, "none\n");
+    // Whatever the umask: a stamp another user can write is refused.
+    fs::set_permissions(&stamp, fs::Permissions::from_mode(0o600)).expect("mode");
+    fixture.green(&fixture.wt);
+    assert_eq!(pkg(&fixture.wt), fixture.matched());
+    assert_eq!(fixture.log().is_empty(), clones(fixture.tmp.path()));
+}
+
+#[test]
 fn a_second_run_with_nothing_changed_does_nothing() {
     let fixture = Fixture::new("deps-noop");
     fixture.green(&fixture.wt);
@@ -657,6 +670,17 @@ fn a_link_planted_at_the_stamp_is_not_written_through() {
 }
 
 #[test]
+fn a_worktrees_stamp_is_replaced_and_not_written_into() {
+    let fixture = Fixture::new("deps-wt-replaced");
+    let stamp = fixture.main.join(".git/worktrees/x/deps-stamp");
+    write(&stamp, "old\n");
+    // Held open, not hard-linked: a second link alone would make any writer rename.
+    let old = fs::File::open(&stamp).expect("open");
+    fixture.green(&fixture.wt);
+    assert_eq!(std::io::read_to_string(old).expect("read"), "old\n");
+}
+
+#[test]
 fn mains_stamp_is_written_outside_its_git_directory_and_read_nonblocking() {
     let fixture = Fixture::new("deps-main-stamp");
     let out = fixture.call(&fixture.main, &["ensure-deps"]);
@@ -664,6 +688,28 @@ fn mains_stamp_is_written_outside_its_git_directory_and_read_nonblocking() {
     let root = fixture.tmp.path().canonicalize().expect("the scratch dir");
     assert!(root.join("work/deps-stamp").is_file());
     assert!(!fixture.main.join(".git/deps-stamp").exists());
+}
+
+#[test]
+fn mains_gate_fills_an_empty_stamp_once_and_then_installs_nothing() {
+    use std::os::unix::fs::MetadataExt;
+    let fixture = Fixture::new("deps-main-empty");
+    let work = fixture
+        .tmp
+        .path()
+        .canonicalize()
+        .expect("scratch")
+        .join("work");
+    let stamp = work.join("deps-stamp");
+    write(&stamp, "");
+    let inode = fs::metadata(&stamp).expect("stat").ino();
+    assert_eq!(fixture.call(&fixture.main, &["ensure-deps"]).code, 0);
+    let once = fixture.log();
+    assert!(!once.is_empty(), "the first run installs");
+    assert_ne!(fs::read_to_string(&stamp).expect("read"), "");
+    assert_eq!(fixture.call(&fixture.main, &["ensure-deps"]).code, 0);
+    assert_eq!(fixture.log(), once, "the second run installs nothing");
+    assert_eq!(fs::metadata(&stamp).expect("stat").ino(), inode);
 }
 
 #[test]
