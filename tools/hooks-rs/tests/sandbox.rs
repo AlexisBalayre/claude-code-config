@@ -1497,6 +1497,11 @@ fn takes_and_refuses_each_layout_as_the_page_says() {
     git(&scratch.path("ahead"), &["add", "-A"]);
     git(&scratch.path("ahead"), &["commit", "-qm", "profile"]);
 
+    // A main checkout whose folder lacks the profile its branch commits.
+    git(&root, &["clone", "-q", "ahead", "lacking"]);
+    add("lacking", "lacking-linked");
+    fs::remove_file(scratch.path("lacking/.claude/project.env")).expect("remove");
+
     let verify_as = |tree: &str, worker: &str| {
         let mut command = hook("verify");
         command
@@ -1540,6 +1545,7 @@ fn takes_and_refuses_each_layout_as_the_page_says() {
         ("elsewhere", "not a git repository"),
         ("bare.git", "work tree"),
         ("dir", "commit or drop your changes"),
+        ("lacking-linked", "commands would run"),
     ] {
         let out = verify(tree);
         assert_ne!(out.code, 0, "{tree}: {}", out.text());

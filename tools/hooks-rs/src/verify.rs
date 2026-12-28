@@ -3,6 +3,7 @@ use crate::check_agent_config::spawn_captured;
 use crate::common::{git, git_command, pin_repository, Config};
 use crate::ensure_deps::{self, Mode};
 use crate::lead_store;
+use crate::pinned;
 use crate::quality_checks::xargs;
 use crate::sandbox;
 use regex_lite::Regex;
@@ -10,7 +11,7 @@ use std::io::Write;
 use std::os::unix::fs::FileExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{exit, Command, ExitStatus};
+use std::process::{exit, Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 // An explicit mode, since status.showUntrackedFiles=no would hide a new file
@@ -55,9 +56,8 @@ pub fn run(args: &[String]) {
         .map(PathBuf::from)
         .collect();
     let main = Config::main_checkout(Path::new("."));
-    if let Some(main) = main.as_deref().filter(|main| hides_the_commands(main)) {
-        eprintln!("verify: red: git names {} the main checkout, its branch commits .claude/project.env, and the folder holds none, so none of the commands would run. If that folder only keeps the git directory, move it to one not named .git (git init --separate-git-dir=<folder>, then git worktree repair); else restore the file.", main.display());
-        exit(1);
+    if let Some(main) = main.as_deref() {
+        refuse_hidden_commands(main);
     }
     contain(&config, Path::new(&top), &git_dirs, main.as_deref(), true);
     if let Err(reason) = ensure_deps::ensure(&config, Mode::Gate) {
@@ -97,21 +97,28 @@ pub fn run(args: &[String]) {
     sandbox::leave();
 }
 
-/// Whether the commands cannot be found: the main checkout's branch commits a profile that its
+/// Stop where the commands cannot be found: the main checkout's branch commits a profile that its
 /// folder does not hold. git answers the parent of a git directory kept apart and named `.git`,
 /// which is no checkout, for that directory's checkouts and their worktrees alike.
-fn hides_the_commands(main: &Path) -> bool {
-    !main.join(".claude/project.env").exists()
-        && git(
-            main,
-            &[
-                "--git-dir=.git",
-                "cat-file",
-                "-e",
-                "HEAD:.claude/project.env",
-            ],
-        )
-        .is_some()
+pub fn refuse_hidden_commands(main: &Path) {
+    if main.join(".claude/project.env").exists() {
+        return;
+    }
+    // Held to that folder, where a `commondir` would lead git elsewhere, and to what is on disk.
+    let common = main.join(".git");
+    let committed = pinned::git()
+        .env("GIT_DIR", &common)
+        .env("GIT_COMMON_DIR", &common)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args(["rev-parse", "-q", "--verify", "HEAD:.claude/project.env"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if committed {
+        eprintln!("verify: red: git names {} the main checkout, its branch commits .claude/project.env, and the folder holds none, so none of the commands would run. If that folder only keeps the git directory, move it to one not named .git (git init --separate-git-dir=<folder> in your checkout, then git worktree repair); else restore the file.", main.display());
+        exit(1);
+    }
 }
 
 /// Make the sandbox that the branch's code runs in, or stop and say why there is none.

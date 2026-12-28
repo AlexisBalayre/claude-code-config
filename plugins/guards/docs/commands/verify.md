@@ -9,10 +9,10 @@ What `verify` does in each kind of repository, and whose commands it runs. "Own"
 
 | Started in | `verify` | Commands |
 | --- | --- | --- |
-| A main checkout, or a linked worktree of one, inside `.worktrees/` or outside | taken | main checkout's |
-| A checkout with a separate git directory, or a linked worktree of it outside its `.worktrees/` | taken | own |
+| A main checkout, or a linked worktree of one, inside `.worktrees/` or outside, except as in the next row | taken | main checkout's |
+| A main checkout, or a linked worktree of one, whose main folder lacks the `.claude/project.env` that its branch commits, a git directory kept apart and named `.git` included | refused: the commands cannot be found. Restore the file, or, where the folder only keeps the git directory, move that to one not named `.git` | |
+| A checkout with a separate git directory not named `.git`, or a linked worktree of it outside its `.worktrees/` | taken | own |
 | A linked worktree under `.worktrees/` of a checkout with a separate git directory | refused outside a worker, taken in a worker's own run | own |
-| A separate git directory itself named `.git`, or a worktree of it, where its branch commits `.claude/project.env` and the folder holding it has none | refused: the commands cannot be found. Move the git directory to one not named `.git`, or restore the file | |
 | A linked worktree of a bare repository, one cloned into `<dir>/.git` included | taken | own |
 | A bare repository's own folder, or the folder `<dir>` that holds a bare `<dir>/.git` | refused | |
 | With `core.worktree` elsewhere: a linked worktree | taken | own |

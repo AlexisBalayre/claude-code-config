@@ -1493,6 +1493,17 @@ fn takes_the_commands_from_the_main_checkout() {
 }
 
 #[test]
+fn refuses_to_verify_without_the_commands_the_main_checkout_commits() {
+    let fixture = Fixture::new("lead-no-commands");
+    fs::remove_file(fixture.main.join(".claude/project.env")).expect("remove");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("commands would run"), "{}", out.text());
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+    assert_eq!(fixture.stamps(), "");
+}
+
+#[test]
 fn refuses_all_but_a_full_commit_id() {
     let fixture = Fixture::new("lead-not-an-id");
     // The store holds SHA-1 ids alone.
