@@ -506,11 +506,12 @@ fn gh_posts(command: &str) -> bool {
         .replace("<<", "<");
     let hiding = (
         Regex::new(r#""\$\((?:"[^"]*"|\([^()]*\)|[^"()])*\)""#),
-        Regex::new(r"(?m)(^|[\s;&|()])#.*$"),
+        // A string or an escape is kept, so a `#` it holds opens no comment.
+        Regex::new(r#"(?m)(\\.|"(?:\\[\s\S]|[^"\\])*"|'[^']*')|(^|[\s;&|()])#.*$"#),
     );
     let unheard = match hiding {
         (Ok(quoted), Ok(comment)) => comment
-            .replace_all(&quoted.replace_all(&heard, "Q"), "$1")
+            .replace_all(&quoted.replace_all(&heard, "Q"), "$1$2")
             .into_owned(),
         _ => heard,
     };

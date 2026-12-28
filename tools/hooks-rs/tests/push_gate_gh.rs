@@ -225,6 +225,8 @@ fn with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line() {
             "git commit -m \"$(cat <<'EOF'\nit's (a) message\nEOF\n)\" && gh pr create --fill",
             "B=\"$(cat \"$F\")\"; gh pr comment 5 --body \"$B\"",
             "ls # note\ngh issue comment 5 --body b",
+            "# note\necho \"issue #5\" && gh issue comment 5 --body b",
+            "cat <<EOF\nit's\nEOF\necho 'issue #5' && gh issue comment 5 --body b",
         ],
     );
     // Inside the body or the comment it is text.

@@ -5191,14 +5191,7 @@ fn post_runs_gh_with_the_bots_token_alone() {
         &["pr", "review", "5", "--approve=true"],
         &["pr", "review", "5", "-ab", "x"],
         &["api", "repos/o/r/pulls/5/reviews", "-f", "event=APPROVE"],
-        &[
-            "pr",
-            "review",
-            "5",
-            "--body",
-            "x",
-            "-a",
-        ],
+        &["pr", "review", "5", "--body", "x", "-a"],
         &[
             "api",
             "repos/o/r/pulls/5/reviews",
@@ -5219,6 +5212,16 @@ fn post_runs_gh_with_the_bots_token_alone() {
             "-f",
             "query=mutation{addPullRequestReview(event:APPROVE)}",
         ],
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation($body:E){submitPullRequestReview(event:$body)}",
+            "-f",
+            "body=APPROVE",
+        ],
+        &["api", "repos/o/r/pulls/5/reviews", "-f=event=APPROVE"],
+        &["pr", "review", "5", "-bx", "-a"],
     ] {
         refused(args, "approves no PR");
     }
@@ -5227,6 +5230,14 @@ fn post_runs_gh_with_the_bots_token_alone() {
         &["api", "-X", "PUT", "repos/o/r/pulls/5/merge"],
         &["api", "-iXPUT", "-H", "a: b", "repos/o/r/pulls/5/merge"],
         &["api", "--method=POST", "repos/o/r/merges", "-f", "base=b"],
+        &["api", "--silent", "repos/o/r/pulls/5/merge", "-X", "PUT"],
+        &["api", "graphql", "-F=query=mutation{mergePullRequest}"],
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation{disablePullRequestAutoMerge}",
+        ],
         &[
             "api",
             "graphql",

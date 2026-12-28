@@ -237,10 +237,11 @@ fn refused(args: &[String]) -> Option<&'static str> {
         ("pr", Some("merge")) => (false, true),
         ("api", _) => {
             let call = api(args);
-            // The event, or a variable that may be it; a body only says the word.
+            // The event, or a variable that may be it; a REST body only says the word.
+            let graphql = call.plain.contains(&"graphql");
             let approving = call.fields.iter().any(|field| {
                 field.split_once('=').is_some_and(|(key, value)| match key {
-                    "body" => false,
+                    "body" if !graphql => false,
                     "query" => value.contains("APPROVE"),
                     _ => value == "APPROVE",
                 })
