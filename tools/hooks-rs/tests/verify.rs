@@ -112,7 +112,7 @@ fn last_line(out: &Output) -> &str {
 
 #[test]
 fn runs_the_suites_without_the_worker_marker() {
-    let env = "VERIFY_SANDBOX=\"off\"\nTEST_CMD=\"! printenv AGENT_WORKER\"\n";
+    let env = "TEST_CMD=\"! printenv AGENT_WORKER\"\n";
     let repo = Repo::with_env("no-marker", env);
     let mut command = hook("verify");
     command
@@ -730,7 +730,8 @@ fn says_why_when_a_lint_run_cannot_start() {
 
 #[test]
 fn stamps_without_a_suite_when_none_is_configured() {
-    let env = "VERIFY_SANDBOX=\"off\"\nSOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"\"\nTEST_CMD=\"\"\n";
+    let env =
+        "SOURCE_EXTENSIONS=\"ts\"\nLINT_CMD=\"stub lint\"\nTYPECHECK_CMD=\"\"\nTEST_CMD=\"\"\n";
     let repo = Repo::with_env("no-suites", env);
     let out = repo.verify(&[]);
     assert_eq!(out.code, 0, "{}", out.stderr);

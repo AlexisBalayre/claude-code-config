@@ -28,10 +28,14 @@ fn clean() -> bool {
 
 pub fn run(args: &[String]) {
     sandbox::trust_path();
+    // Before the check below: it says what is wrong with a worktree's git files.
+    if args.is_empty() {
+        pin_repository("verify");
+    }
+    sandbox::refuse_planted();
     if !args.is_empty() {
         return lead_store::verify(args);
     }
-    pin_repository("verify");
     let top = git_loud(&["rev-parse", "--show-toplevel"]).unwrap_or_else(|code| exit(code));
     let Ok(exe) = std::env::current_exe() else {
         exit(1)
