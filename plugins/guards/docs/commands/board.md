@@ -3,6 +3,7 @@ It reads the trunk's tip with `ls-remote`, fetching it if missing, then prints o
 A row gains `REVIEW UNSEEN` when CI posted a review after its owner's last `STATUS` line on that PR.
 With `--notify`, it then prints a `<worker><TAB><message>` line for each such worker, once per reviewed commit: the keys already sent are kept in `<sent-file>`.
 It exits 2 when it cannot build the screen: a usage error, a run outside the repository, a failed fetch, a PR list it cannot read, or no state directory.
+With a `.claude/project.env` it cannot read, `--changes` and `--notify` exit 2 too; the screen says so, takes `GIT_TRUNK` from the environment (else `main`) and leaves `board-prs.json` as it was.
 
 After the `wt:` rows, the board prints one `overlap: <path> | <names>` line for each file that two or more open PRs (`#<n>`) or worktrees (`wt:<dir>`) change.
 A worktree on an open PR's branch counts as that PR, with its unpushed commits and uncommitted files.
@@ -32,5 +33,5 @@ A PR whose state `gh` could not read has no action that run, so its actions prin
 
 The screen (no flag) opens with `WATCH down: ...` after the trunk line when a PR is open or a worker worktree exists, and `logs/watch.beat` in the state directory is missing or too old, by the cycle length the beat itself records: see [`watch`](watch.md). `--notify`, `--changes` and `--inbox` print no such line on stdout.
 
-Each run that prints the screen also leaves the open PRs' states in `board-prs.json` in the state directory, with the time, for the workers' window tree (see [`worker-tmux`](worker-tmux.md)): for each issue, the number and one state word of the newest PR whose branch is `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `.../issue-<N>-<slug>`, `<N>` a number or a tracker id like `ENG-12`, a fork's PR left out.
+Each run that prints the screen also leaves the open PRs' states in `logs/board-prs.json` in the state directory, with the time, for the workers' window tree (see [`worker-tmux`](worker-tmux.md)): for each issue, the number and one state word of the newest PR whose branch is `<WORKTREE_BRANCH_PREFIX>/issue-<N>` or `.../issue-<N>-<slug>`, `<N>` a number or a tracker id like `ENG-12`, a fork's PR left out.
 A failed write warns and changes nothing else.

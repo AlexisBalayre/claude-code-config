@@ -67,6 +67,8 @@ Each subcommand has its own file under [`commands/`](commands/).
 - [`worker-secrets`](commands/worker-secrets.md): `PreToolUse`
 - [`grant`](commands/grant.md): run by the lead
 - [`worker-launch`](commands/worker-launch.md): run by the lead
+- [`app-token`](commands/app-token.md): run by `watch` and the launch
+- [`post`](commands/post.md): run by the lead
 - [`launch-tick`](commands/launch-tick.md): run by the lead
 - [`worker-merge`](commands/worker-merge.md): run by the lead
 - [`install-drafts`](commands/install-drafts.md): run by the lead

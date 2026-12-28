@@ -18,7 +18,8 @@ const LEAKS: [(&str, &str); 4] = [
 
 /// Whether `text` holds an address, less three exact shapes that are not one: the
 /// `noreply@anthropic.com` address ending a `Co-Authored-By:` trailer, a `git@<host>:` remote
-/// and `<name>@<version>`, whose domain is digits and dots. No domain is exempt.
+/// and `<name>@<version>`, whose domain is digits and dots after an optional `v`. No domain is
+/// exempt.
 fn email_hit(regex: &Regex, text: &str) -> bool {
     let body = text
         .trim_end()
@@ -32,10 +33,66 @@ fn email_hit(regex: &Regex, text: &str) -> bool {
     regex.find_iter(body).any(|found| {
         let address = found.as_str();
         let domain = address.split_once('@').map_or("", |(_, domain)| domain);
-        let version = domain.chars().all(|c| c.is_ascii_digit() || c == '.');
+        let version = domain
+            .strip_prefix('v')
+            .unwrap_or(domain)
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.');
         let remote = address.starts_with("git@") && body[found.end()..].starts_with(':');
         !version && !remote
     })
+}
+
+/// The first kind of leak `text` holds, a dash aside: `token`, `path` or `email`.
+pub fn leak_kind(text: &str) -> Option<&'static str> {
+    let mut audit = Audit::labelled(&[], false);
+    audit.text("", text);
+    ["token", "path", "email"].into_iter().find(|kind| {
+        if *kind == "path" {
+            home_path(text)
+        } else {
+            audit.hits.iter().any(|hit| hit.starts_with(kind))
+        }
+    })
+}
+
+/// The path rule for a comment, where one inside a relative path, as in `src/home/x`, is a
+/// repository's own folder.
+fn home_path(text: &str) -> bool {
+    let regex = Regex::new(LEAKS[0].1).expect("the path rule");
+    let found = regex
+        .find_iter(text)
+        .any(|found| !in_relative_path(&text[..found.start()]));
+    found
+}
+
+/// Whether the path characters that end `before` read as a relative path or a web address. What
+/// is unclear does not.
+fn in_relative_path(before: &str) -> bool {
+    let head = before.trim_end_matches(|c: char| c.is_alphanumeric() || "._-/@()[]~+".contains(c));
+    let mut run = &before[head.len()..];
+    // `](/x` and `f(/x` open a path of their own.
+    if let Some(at) = run.rfind("(/") {
+        run = &run[at + 1..];
+    }
+    if run.starts_with("//") && (head.ends_with("http:") || head.ends_with("https:")) {
+        return true;
+    }
+    // After these the run is the tail of an escape or of a longer folder name, as `R&D`.
+    if head.ends_with(|c: char| "\\&,;?%".contains(c) || c.is_control() && !c.is_whitespace()) {
+        return false;
+    }
+    let run = run.trim_start_matches('(');
+    // `./` is relative; `@/` is an import alias, `=@/` names a file.
+    run == "."
+        || run == "@" && !head.ends_with('=')
+        // A `[` never closed is a colour or erase code, as `[35m[K`, or unclear.
+        // So is `38:5:196m`, a colour code written with colons.
+        || !(run.rfind('[') > run.rfind(']')
+            || run.starts_with(['-', '/'])
+            || run.ends_with('(')
+            || head.ends_with(':') && run.ends_with('m'))
+            && run.contains(|c: char| c.is_ascii_alphanumeric())
 }
 
 /// The text to read, and what to read it for.

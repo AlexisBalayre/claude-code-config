@@ -115,6 +115,8 @@ fn wiring(tmp: &TempDir) -> Wiring {
         &work.join("approved-plans"),
         &format!("{BRANCH} {PUSH_URL}\n"),
     );
+    // worker-secrets reads the file a comment row names.
+    write(&work.join(format!("handoffs/{WORKER}-pr.md")), "## Goal\n");
     let launched = std::fs::read_to_string(work.join(format!("launch/{WORKER}.settings.json")))
         .expect("the launcher's settings file");
     let mut hooks = Vec::new();

@@ -42,4 +42,5 @@ A grant is used once, lasts 30 minutes, and covers the call only from the same d
 The request records those files as `watched`, and `grant show` prints them: a script the call runs that is neither there nor tracked or untracked in the checkout is not bound, which is what to check before granting a call that runs a script.
 The match is by text, not by the shell's own reading: each word, each run between quotes, each run of the text with its quotes dropped, and each of them again after an `=`.
 It misses a path the shell would build (a variable, `~`, a glob, a `cd` first), some partly quoted or backslash-escaped paths in a call that holds a comment, a heredoc or `$'…'`, and every file the command reads without naming it.
+While the main checkout's `project.env` cannot be read, every call but the handoff status line is denied with no request (`rule: project.env`).
 A Bash call from a directory git cannot list the files of, or one the hook cannot split into words (an open quote, which a lone apostrophe in a comment or a heredoc is too), is denied with no request.

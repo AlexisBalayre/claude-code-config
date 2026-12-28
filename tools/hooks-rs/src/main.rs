@@ -1,11 +1,13 @@
 #![deny(unsafe_code)]
 mod added_lines;
+mod app_token;
 mod audit;
 mod audit_round;
 mod board;
 mod check_agent_config;
 mod check_dashes;
 mod check_plugins;
+mod comment_leak;
 mod comment_pruner;
 mod common;
 mod convention_spot_check;
@@ -30,6 +32,7 @@ mod pin_check;
 mod pinned;
 mod plugin_dirs;
 mod plugin_export;
+mod post;
 mod post_compact_state;
 mod pre_commit;
 mod pre_push;
@@ -107,6 +110,8 @@ fn main() {
         "sandbox-run" => sandbox::run(rest),
         "verify-queue" => verify_queue::run(rest),
         "watch" => watch::run(rest),
+        "app-token" => app_token::run(rest),
+        "post" => post::run(rest),
         "store" => lead_store::store(rest),
         "trunk-update" => lead_store::trunk_update(rest),
         "pre-commit" => pre_commit::run(rest),

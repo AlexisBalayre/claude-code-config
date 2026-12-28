@@ -138,7 +138,7 @@ fn pattern(text: &str) -> Regex {
     Regex::new(text).unwrap_or_else(|_| deny("rule: hook pattern. a pattern did not build"))
 }
 
-fn basename(word: &str) -> &str {
+pub(crate) fn basename(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
@@ -171,7 +171,7 @@ pub(crate) fn fresh(file: &Path) -> bool {
 /// The words of a command the shell runs exactly as written: blank-separated, each made of
 /// plain characters and of quoted text that expands nothing. None for anything else, such as a
 /// separator, a redirect, a glob, a comment or an expansion.
-fn literal_words(command: &str) -> Option<Vec<String>> {
+pub(crate) fn literal_words(command: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut chars = command.chars();
@@ -332,13 +332,19 @@ fn own_ticket_call(tool: &str, input: &Value, config: &Config, issue: &str, repo
 /// read, and each run of `();<>|&` a word of its own, with a backslash-newline dropped as the
 /// shell drops it. None for an open quote or a trailing backslash.
 pub(crate) fn shell_words(command: &str) -> Option<Vec<String>> {
+    Some(shell_tokens(command)?.into_iter().map(|t| t.0).collect())
+}
+
+/// As `shell_words`, each word with whether it is an operator: an unquoted run of punctuation,
+/// which a quoted word of the same characters is not.
+pub(crate) fn shell_tokens(command: &str) -> Option<Vec<(String, bool)>> {
     const PUNCTUATION: &str = "();<>|&";
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut chars = command.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
-            ' ' | '\t' | '\r' | '\n' => words.extend(word.take()),
+            ' ' | '\t' | '\r' | '\n' => words.extend(word.take().map(|w| (w, false))),
             '\\' => match chars.next()? {
                 '\n' => {}
                 c => word.get_or_insert_default().push(c),
@@ -367,17 +373,17 @@ pub(crate) fn shell_words(command: &str) -> Option<Vec<String>> {
                 }
             }
             c if PUNCTUATION.contains(c) => {
-                words.extend(word.take());
+                words.extend(word.take().map(|w| (w, false)));
                 let mut run = String::from(c);
                 while let Some(next) = chars.next_if(|next| PUNCTUATION.contains(*next)) {
                     run.push(next);
                 }
-                words.push(run);
+                words.push((run, true));
             }
             c => word.get_or_insert_default().push(c),
         }
     }
-    words.extend(word);
+    words.extend(word.map(|w| (w, false)));
     Some(words)
 }
 
@@ -716,6 +722,10 @@ fn is_sandboxed(input: &Value) -> bool {
 pub fn run_secrets() {
     let Some(payload) = payload() else { return };
     SUBAGENT.store(!payload["agent_id"].is_null(), Ordering::Relaxed);
+    if let Some(reason) = crate::comment_leak::refusal(&payload) {
+        secrets_deny(&reason, false);
+        return;
+    }
     // An MCP call has no shell, so only the user's own words and merges are looked for.
     if let Some(segment) = mcp_users_own(
         payload["tool_name"].as_str().unwrap_or_default(),
@@ -1172,8 +1182,34 @@ pub fn run() {
     // The launcher names the repository in the session's environment, which no call of the
     // worker's can change.
     let repo = std::env::var("AGENT_GH_REPO").unwrap_or_default();
+    let flat = command.replace('\n', ";");
+    // The settings by any path that can reach them: the directory itself, a `.` or empty segment
+    // on the way, a glob in the file's name, an expansion that can spell `..` (in a path under
+    // the directory, or at the head of any later segment), or a `..` segment anywhere after
+    // it: in a later word (a `cd` first), or glued to a short option (`cp -t..`).
+    let settings = pattern(
+        r"(?is)\.claude(/+(\./+)*\.?)?($|[^\w./-]|settings[^/]*\.json|[^/\s]*[*?\[{$])|\.claude/\S*[{$`]|\.claude/.*[^\w.-]\.[^/\s]*[{$`*?\[]|\.claude.*([^\w.-]|\s-\w+)\.\.([^\w.-]|$)",
+    );
+    let names_settings = |text: &str| settings.is_match(&text.replace(['\\', '"', '\''], ""));
+    let work = agent_work(project_dir());
+    // Before the words that keep a call the user's own: the line is text, which may well name a
+    // merge. One that names the settings gets no standing allow. Before the profile too, so
+    // that a worker can report one that cannot be read.
+    if sandboxed
+        && tool == "Bash"
+        && !names_settings(&format!("{cwd} {flat}"))
+        && work
+            .as_deref()
+            .is_some_and(|work| status_append(command, work, &worker))
+    {
+        allow();
+    }
     // The keys are read from the main checkout: a worktree's project.env is its branch's copy.
-    let config = Config::load_main(project_dir());
+    let config = Config::read_main(project_dir()).unwrap_or_else(|reason| {
+        deny(&format!(
+            "rule: project.env. {reason} Only the lead or the user can repair it."
+        ))
+    });
     let github = !tracked(&config);
     if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo, github) {
         allow();
@@ -1204,41 +1240,20 @@ pub fn run() {
         allow();
     }
 
-    let flat = command.replace('\n', ";");
     let parsed = shell_words(&flat).and_then(split_commands);
     let commands: Vec<Vec<&str>> = parsed
         .iter()
         .flatten()
         .map(|command| command.iter().map(String::as_str).collect())
         .collect();
-    // The settings by any path that can reach them: the directory itself, a `.` or empty segment
-    // on the way, a glob in the file's name, an expansion that can spell `..` (in a path under
-    // the directory, or at the head of any later segment), or a `..` segment anywhere after
-    // it: in a later word (a `cd` first), or glued to a short option (`cp -t..`).
-    let settings = pattern(
-        r"(?is)\.claude(/+(\./+)*\.?)?($|[^\w./-]|settings[^/]*\.json|[^/\s]*[*?\[{$])|\.claude/\S*[{$`]|\.claude/.*[^\w.-]\.[^/\s]*[{$`*?\[]|\.claude.*([^\w.-]|\s-\w+)\.\.([^\w.-]|$)",
-    );
     // A shell call that names the settings passes only when every command in it is a known
     // read, so a write form the list does not know is refused; a file tool aimed at them is
     // refused whatever it does.
     let root = project_dir();
-    let work = agent_work(project_dir());
     let roots = Roots::new(&config, work.as_deref());
     let reads = known_reads(command, cwd, &root, &roots, work.as_deref(), &worker);
     // A file tool runs no command, so only its path can aim it at the settings.
     let reads_only = tool != "Bash" || reads.is_some();
-    let names_settings = |text: &str| settings.is_match(&text.replace(['\\', '"', '\''], ""));
-    // Before the words that keep a call the user's own: the line is text, which may well name a
-    // merge. One that names the settings gets no standing allow.
-    if sandboxed
-        && tool == "Bash"
-        && !names_settings(&format!("{cwd} {flat}"))
-        && work
-            .as_deref()
-            .is_some_and(|work| status_append(command, work, &worker))
-    {
-        allow();
-    }
     // The first rule that keeps the call the user's own, with the part of the call it matched.
     let users_own = || {
         names_merge(&shown)
@@ -1371,7 +1386,7 @@ pub fn run() {
         }
         // The approved plan is the go for every push of the worker's own branch, to the one URL
         // the lead listed and under no setting that sends it to another ref or sends more.
-        let prefix = Some(Config::load_main(project_dir()).get("WORKTREE_BRANCH_PREFIX"))
+        let prefix = Some(config.get("WORKTREE_BRANCH_PREFIX"))
             .filter(|prefix| !prefix.is_empty())
             .unwrap_or_else(|| "feature".into());
         if sandboxed

@@ -1,6 +1,6 @@
 mod common;
 
-use common::{expect_decision, hook, TempDir};
+use common::{expect_decision, git, hook, write, TempDir};
 use std::os::unix::fs::symlink;
 
 // No gh row reaches git, so none needs a repository.
@@ -16,6 +16,297 @@ fn assert_defers(commands: &[&str]) {
     for command in commands {
         expect_decision(&mut hook("push-gate"), "none", CWD, command, "");
     }
+}
+
+// The writes a GitHub App's setting turns into refusals: with none, each defers as before.
+#[test]
+fn defers_gh_writes_with_no_github_app() {
+    let writes = [
+        "gh issue create --title t --body b",
+        "gh issue comment 5 --body b",
+        "gh issue close 5",
+        "gh pr create --fill",
+        "gh pr comment 5 --body b",
+        "gh pr edit 5 --body-file b.md",
+        "gh api repos/o/r/issues/5/comments -f body=b",
+    ];
+    assert_defers(&writes);
+    // In a repository too, where the empty setting is read.
+    let (_dir, cwd) = repository("gate-no-app", "");
+    assert_with_app(&cwd, "none", &writes);
+}
+
+/// A repository whose `project.env` sets `GITHUB_APP_ID` to `id`.
+fn repository(test: &str, id: &str) -> (TempDir, String) {
+    let dir = TempDir::new(test);
+    git(dir.path(), &["init", "-q"]);
+    write(
+        &dir.path().join(".claude/project.env"),
+        &format!("GITHUB_APP_ID=\"{id}\"\n"),
+    );
+    let cwd = dir.path().to_str().expect("a UTF-8 path").to_owned();
+    (dir, cwd)
+}
+
+/// A repository whose `project.env` sets a GitHub App.
+fn with_app(test: &str) -> (TempDir, String) {
+    repository(test, "123456")
+}
+
+fn assert_with_app(cwd: &str, want: &str, commands: &[&str]) {
+    let reason = if want == "deny" {
+        "claude-hooks post"
+    } else {
+        ""
+    };
+    for command in commands {
+        expect_decision(&mut hook("push-gate"), want, cwd, command, reason);
+    }
+}
+
+#[test]
+fn with_a_github_app_denies_a_write_under_the_users_login() {
+    let (_dir, cwd) = with_app("gate-app-writes");
+    assert_with_app(
+        &cwd,
+        "deny",
+        &[
+            "gh issue create --title t --body b",
+            "gh issue new --title t",
+            "gh issue comment 5 --body b",
+            "gh issue edit 5 --title x",
+            "gh issue close 5",
+            "gh pr create --draft --base main --title t --body-file b.md",
+            "gh pr comment 5 --body b",
+            "gh pr edit 5 --body-file b.md",
+            "gh pr review 5 --comment -b x",
+            "gh pr review 5 --approve",
+            // Option forms, quoting and expansions.
+            "gh -R o/r issue comment 5 --body b",
+            "gh pr --repo=o/r comment 5 -b x",
+            r#"gh "issue" 'comment' 5"#,
+            r"g\h issue comment 5",
+            "gh issue com''ment 5",
+            "gh issue $v 5",
+            // Chains and prefixes.
+            "cd x && gh issue comment 5 --body b",
+            "gh issue list; gh issue close 5",
+            "GH_REPO=o/r gh issue comment 5 --body b",
+            "x=$(gh pr create --fill)",
+            "echo y | gh pr comment 5 --body-file -",
+            // The paid review's words are the whole body, or the comment is the agent's own.
+            r#"gh pr comment 5 --body "@claude review please""#,
+            r#"gh pr comment 5 --body "@claude review" --edit-last"#,
+            // The same writes through the API.
+            "gh api repos/o/r/issues -f title=t",
+            "gh api repos/{owner}/{repo}/issues/5/comments -f body=b",
+            "gh api -X PATCH repos/o/r/issues/comments/1 -f body=b",
+            "gh api -XDELETE repos/o/r/issues/comments/1",
+            "gh api --method=PATCH repos/o/r/pulls/5 -f title=t",
+            "gh api repos/o/r/pulls/5/reviews -f event=COMMENT",
+            "gh api repos/o/r/pulls/5/comments/1/replies -f body=b",
+            r#"gh api graphql -f query='mutation{addComment(input:{subjectId:"x",body:"y"}){clientMutationId}}'"#,
+            r#"gh api graphql -f query='mutation{addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:"x",body:"y"}){clientMutationId}}'"#,
+            r#"gh api graphql -f query='mutation { createIssue (input:{repositoryId:"x",title:"y"}){clientMutationId}}'"#,
+            "gh issue reopen 5 --comment x",
+            "gh pr new --fill",
+            "gh pr $v 5",
+            "gh pr close 5 -c x",
+            "gh pr reopen 5 -c x",
+            // A write after a call the gate would only ask about.
+            "gh pr merge 5; gh issue comment 5 --body b",
+            // Each way `gh api` comes to send.
+            "gh api repos/o/r/issues --input body.json",
+            "gh api repos/o/r/issues --field title=t",
+            "gh api repos/o/r/issues --raw-field title=t",
+            "gh api repos/o/r/issues -F title=t",
+            "gh api --method DELETE repos/o/r/issues/comments/1",
+            "gh api https://api.github.com/repos/o/r/issues -f title=t",
+            "gh api -X PATCH repos/o/r/comments/1 -f body=b",
+            // A commit's comment, and a repository one variable names.
+            "gh api repos/o/r/commits/abc/comments -f body=b",
+            "gh api \"repos/$REPO/issues/5/comments\" -f body=b",
+            "gh api -H 'a: b' repos/o/r/issues?x=/merge -f title=t",
+        ],
+    );
+    for name in [
+        "updateIssue",
+        "closeIssue",
+        "reopenIssue",
+        "deleteIssue",
+        "createPullRequest",
+        "updatePullRequest",
+        "closePullRequest",
+        "reopenPullRequest",
+        "submitPullRequestReview",
+        "dismissPullRequestReview",
+        "updateIssueComment",
+        "deleteIssueComment",
+        "addPullRequestReview",
+        "addPullRequestReviewComment",
+        "addPullRequestReviewThread",
+        "updatePullRequestReview",
+        "updatePullRequestReviewComment",
+    ] {
+        let command =
+            format!("gh api graphql -f query='mutation{{{name}(input:{{}}){{clientMutationId}}}}'");
+        assert_with_app(&cwd, "deny", &[&command]);
+    }
+}
+
+#[test]
+fn with_a_github_app_leaves_the_other_calls_as_they_were() {
+    let (_dir, cwd) = with_app("gate-app-reads");
+    assert_with_app(
+        &cwd,
+        "none",
+        &[
+            r#"gh pr comment 5 --body "@claude review""#,
+            "gh pr comment 5 -b '@claude review full'",
+            r#"gh pr comment -R o/r 5 --body="@claude review""#,
+            "gh pr ready 5",
+            "gh pr view 5",
+            "gh issue list",
+            "gh issue view 5 --comments",
+            "gh api repos/o/r/issues/5/comments --paginate",
+            "gh api -X GET repos/o/r/issues -f state=open",
+            "gh api search/issues -f q=label:x",
+            r#"gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"x"}){thread{isResolved}}}'"#,
+            r#"gh api graphql -f query='query{repository(owner:"o",name:"r"){issues(first:1){totalCount}}}'"#,
+            "echo gh issue comment 5",
+            r#"git commit -m "gh pr create""#,
+        ],
+    );
+    assert_with_app(
+        &cwd,
+        "ask",
+        &[
+            "gh pr merge 5",
+            "gh api -X PUT repos/o/r/pulls/5/merge",
+            "bash -c 'gh issue comment 5'",
+            // A branch or a file write, and not a post.
+            "gh api -X PUT repos/o/r/pulls/5/update-branch",
+            r#"gh api graphql -f query='mutation{updatePullRequestBranch(input:{pullRequestId:"x"}){clientMutationId}}'"#,
+            "gh api -X PUT repos/o/r/contents/docs/issues/x.md -f message=m",
+        ],
+    );
+}
+
+#[test]
+fn with_a_github_app_leaves_a_mention_after_a_cd() {
+    let (dir, cwd) = with_app("gate-app-cd");
+    std::fs::create_dir(dir.path().join("x")).expect("make a directory");
+    write(&dir.path().join("notes"), "");
+    expect_decision(
+        hook("push-gate").env("CLAUDE_PROJECT_DIR", &cwd),
+        "none",
+        &cwd,
+        "cd ./x && grep 'gh pr comment' ../notes",
+        "",
+    );
+}
+
+#[test]
+fn with_a_github_app_denies_a_write_behind_what_hides_it() {
+    let (_dir, cwd) = with_app("gate-app-after");
+    assert_with_app(
+        &cwd,
+        "deny",
+        &[
+            "cat <<EOF\nit's text\nEOF\ngh issue comment 5 --body b",
+            "cat <<-'END' >notes\n\ttext\n\tEND\ngh pr create --fill",
+            "# the user's answer\ngh issue comment 5 --body b",
+            "echo a\n  # note\ngh issue close 5",
+            // A quoted `<<` opens no heredoc, a `<<<` is none, and a delimiter may be escaped.
+            "echo \"<<EOF\"\ngh issue comment 5 --body b\nEOF",
+            "# note\njq . <<<x\ngh issue comment 5 --body b",
+            "cat <<\\EOF\nit's\nEOF\ngh issue comment 5 --body b",
+            // A `"$(…)"` or a trailing comment before the write hides nothing.
+            "git commit -m \"$(cat <<'EOF'\nit's (a) message\nEOF\n)\" && gh pr create --fill",
+            "B=\"$(cat \"$F\")\"; gh pr comment 5 --body \"$B\"",
+            "ls # note\ngh issue comment 5 --body b",
+            "# note\necho \"issue #5\" && gh issue comment 5 --body b",
+            "cat <<EOF\nit's\nEOF\necho 'issue #5' && gh issue comment 5 --body b",
+            "# note\necho \\\" \"issue #5\" && gh issue comment 5 --body b",
+            // Text around a substitution, two levels of parentheses, `$'…'`, and a write inside.
+            "B=\"Fixed in $(git rev-parse HEAD)\"; gh pr comment 5 --body \"$B\"",
+            "git push origin \"HEAD:$(git branch --show-current)\" && gh pr create --fill",
+            "B=\"$(echo $(date (x)))\"; gh issue comment 5 --body \"$B\"",
+            "echo $'it\\'s' \"$(date)\"; gh issue comment 5 --body b",
+            "cat > b.md <<'EOF'\ntext\nEOF\nURL=\"$(gh pr create --title t --body-file b.md)\"",
+            "url=\"$(gh pr create --fill)\"",
+            // A substitution leaves the path or the subcommand around it readable.
+            "cat > b.md <<'EOF'\ntext\nEOF\ngh api \"repos/o/r/issues/$(cat n)/comments\" -F body=@b.md",
+            "# note\ngh issue $(echo comment) 5 --body b",
+            // Parentheses inside one, a `case` pattern outside, and a `#` that opens no comment.
+            "B=\"$( (date) && echo \"a #\")\"; gh issue comment 5 --body b",
+            "# note\ncase x in a) :;; esac\ngh issue comment 5 --body b",
+            "# note\necho a#b && gh issue comment 5 --body b",
+            "# n\necho a\\ #b; gh issue comment 5 --body b",
+            "ls;# it's\ngh issue comment 5 --body b",
+            // Neither a backslash-newline that glues two words nor a word ending in `gh` after
+            // an escape hides a write.
+            "echo a\\\nb; gh issue comment 5 --body b",
+            "# collect the findings\ngrep -n \"medium\\|high\" review.md\ngh issue comment 5 --body b",
+            "B=\"$(grep \"medium\\|high\" review.md)\"; gh pr comment 5 --body \"$B\"",
+            "B=\"$(printf 'Severity:\\nhigh')\"; gh pr comment 5 --body \"$B\"",
+            "N=\"$(grep -c '\\bgh\\b' README.md)\"; gh issue comment 5 --body \"$N\"",
+            // A comment on a later line, the quoting inside the pass, and two substitutions.
+            "echo a\n# the user's answer\ngh issue comment 5 --body b",
+            "# note\necho \"a \\\" #b\"; gh issue comment 5 --body b",
+            "# note\necho \"costs $'\"; gh issue comment 5 --body b",
+            "B=\"the user's $(date)\"; gh pr comment 5 --body \"$B\"",
+            "# note\necho $'a'#b; gh issue comment 5 --body b",
+            "# note\nx=\"$(gh pr create --fill) $(date)\"",
+        ],
+    );
+    // Inside the body or the comment it is text.
+    assert_with_app(
+        &cwd,
+        "ask",
+        &[
+            "cat <<EOF\ngh pr merge 5\nEOF\ngh issue view 5",
+            "cat <<EOF\ngh issue comment 5 --body b\nEOF",
+            "cat <<'END-X'\ngh issue comment 5 --body b\nEND-X",
+            "# gh issue comment 5 --body b\nls",
+            "ls # gh issue comment 5 --body b",
+            "N=\"$(grep -c '\\bgh\\b' README.md)\"",
+            "git commit -m \"$(cat <<'EOF'\ngh issue comment 5\nEOF\n)\"",
+        ],
+    );
+}
+
+#[test]
+fn the_app_setting_is_the_main_checkouts_file_alone() {
+    let (dir, cwd) = with_app("gate-app-main");
+    git(dir.path(), &["commit", "-q", "--allow-empty", "-m", "init"]);
+    git(dir.path(), &["worktree", "add", "-q", "linked"]);
+    let linked = dir.path().join("linked");
+    write(&linked.join(".claude/project.env"), "GITHUB_APP_ID=\"\"\n");
+    let linked = linked.to_str().expect("a UTF-8 path");
+    for cwd in [cwd.as_str(), linked] {
+        assert_with_app(cwd, "deny", &["gh issue comment 5 --body b"]);
+    }
+    let (_dir, cwd) = repository("gate-app-env", "");
+    expect_decision(
+        hook("push-gate").env("GITHUB_APP_ID", "123456"),
+        "none",
+        &cwd,
+        "gh issue comment 5 --body b",
+        "",
+    );
+}
+
+#[test]
+fn with_a_github_app_leaves_a_workers_writes_to_its_bot() {
+    let (_dir, cwd) = with_app("gate-app-worker");
+    expect_decision(
+        hook("push-gate").env("AGENT_WORKER", "w-1"),
+        "none",
+        &cwd,
+        "gh issue comment 5 --body b",
+        "",
+    );
 }
 
 #[test]
