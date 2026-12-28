@@ -43,7 +43,7 @@ the model buys three guarantees a model-posted review cannot make:
 | `review-conversation.script.ts` | before the model | Writes the PR's comments, reviews and review threads, with their resolved state, as JSON lines, one object a line, up to 64 000 bytes, the owner's entries kept first, then the reviews with text. The model reads that file: its managed settings deny `gh` reads of the PR's comments and reviews. |
 | `print-schema.script.ts` | before the model | Emits the structured-output contract as JSON Schema for `--json-schema`, generated from the zod source so the contract cannot drift. |
 | `post-review.script.ts` | after the model, `always()` | The review's only writer: posts each anchored inline comment on its own (a refused one's finding goes in the summary), edits the PR's summary comment, and pins the `claude-review` commit status. When the PR's base is no longer the one the preflight resolved, or cannot be read, that status is `pending` (`base changed from <ref>; comment @claude review full`) instead of the verdict; the base is read again after a verdict is written. Findings that share file, lines and `rule` are one, here and in the record, and a review step the usage limit failed names the reset time. A round whose orchestrator tried `gh pr view` for the title and body, with none known from the execution log to have succeeded, is no verdict. It carries the owner's cuts and overrules itself: an entry an earlier record closed that way stays closed while the owner's marker comment stands, whatever the model returns, and one the model calls cut or overruled with no standing marker is reopened, unless it has no file or line a marker could name. On a `@claude review` comment, it also picks the reaction the workflow leaves there. |
-| `review-metrics.script.ts` | after the poster, `always()` | Builds the normalized run record (findings, refutations, mode, requested depth and areas, reviewers returned, cost and its split by model, the orchestrator's tokens, the tool calls its permission rules refused, `is_error` with its `incomplete_reason`, each Agent call's model and effort, the preflight's diff type and the adjudicator calls that did not fail, with a process issue for a reviewer under the model floor, a mismatched tier list or a skipped adjudicator call) from the model output + execution log + poster hand-off; the workflow's fourth job appends it to the `ci/review-metrics` orphan branch for the `review-retro` skill. |
+| `review-metrics.script.ts` | after the poster, `always()` | Builds the normalized run record (findings, refutations, mode, requested depth and areas, reviewers returned, cost and its split by model, the orchestrator's tokens, the tool calls its permission rules refused, `is_error` with its `incomplete_reason`, each Agent call's model and effort, the preflight's diff type and the adjudicator calls that did not fail, with a process issue for a reviewer under the model floor, a mismatched tier list, a skipped adjudicator call, or correctness at Opus medium on a mixed diff with no readable `Changed lines:` line) from the model output + execution log + poster hand-off; the workflow's fourth job appends it to the `ci/review-metrics` orphan branch for the `review-retro` skill. |
 
 With `REVIEW_DISLIKE_LOGINS` set on the default branch, the poster marks each inline important
 with a hidden id (and, where its line is the only one of its kind in the file, a fingerprint), gives no two findings of a PR one id,
@@ -91,7 +91,7 @@ it standalone even in a pnpm workspace: the workflow runs a copy of the base bra
 Another repository can call the workflow instead of copying it, and then runs the copy of this
 package at the commit it pins: [Use the CI review from another repository](../../docs/how-to/use-the-ci-review.md).
 
-Verify locally with `pnpm --dir tools/review test` and `pnpm --dir tools/review typecheck`.
+Verify locally with `cd tools/review && pnpm test` and `cd tools/review && pnpm typecheck`.
 
 ## Measuring recall
 
@@ -101,8 +101,8 @@ PR's own tests and typecheck, so a catch is the reviewers' alone. The cases are 
 replace them with yours.
 
 ```sh
-pnpm --dir tools/review exec tsx src/review-eval.script.ts                      # print the plants, spend nothing
-pnpm --dir tools/review exec tsx src/review-eval.script.ts --run [--pipeline <ref>] [--budget <usd>] [--case <id>]
+cd tools/review && pnpm exec tsx src/review-eval.script.ts                      # print the plants, spend nothing
+cd tools/review && pnpm exec tsx src/review-eval.script.ts --run [--pipeline <ref>] [--budget <usd>] [--case <id>]
 ```
 
 `--run` opens a draft PR per case under the replayed PR's own title and body, with the plant folded

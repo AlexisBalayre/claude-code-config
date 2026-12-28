@@ -163,12 +163,20 @@ describe("the review's jobs for the App bot of REVIEW_APP_BOT", () => {
     ["an unset variable", { appBot: "" }],
     ["its comment", { event: "issue_comment" }],
     ["its push", { action: "synchronize" }],
+    ["its reopening", { action: "reopened" }],
     ["a draft", { draft: true }],
     ["a head in a fork", { head: "outsider/r" }],
   ] as const)("gate nothing for %s", (_, change) => {
     for (const variable of ["", "true"]) {
-      expect(runs("review-gate", { ...bot, variable, ...change })).toBe(false);
+      for (const association of ["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "NONE"]) {
+        expect(runs("review-gate", { ...bot, variable, association, ...change }), `${variable} ${association}`).toBe(false);
+      }
     }
+  });
+
+  it("leave a writer's push to the write-actor clause", () => {
+    const push = { ...bot, actor: "writer", association: "COLLABORATOR", variable: "true", action: "synchronize" };
+    expect(runs("review-gate", push)).toBe(true);
   });
 
   it("gives the action's bot allowance to that bot alone, and reads the ticket of its PR", () => {
