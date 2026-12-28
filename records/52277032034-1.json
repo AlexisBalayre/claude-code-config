@@ -1,0 +1,181 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T10:39:54.144Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52277032034",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52277032034",
+  "actor": "AlexisBalayre",
+  "commit_sha": "caad5cf4ee24e15d11a337a0ab7069661e36739f",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 661,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Logic change to the watch's liveness loop, 246 lines over 4 files; carries the depth lens."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix that changes testable source and tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs and comments changed alongside the code."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, well under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #657 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One test adequacy important in low-risk test code."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/watch.rs",
+      "line": "373",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-limit-plus-cycle-term",
+      "description": "Test adequacy: no test deterministically fails if the `+ secs` term at tools/hooks-rs/src/watch.rs:64 is dropped. The mutant is `now().saturating_sub(beat) > (3 * secs).max(LIMIT.as_secs())`. In the_watch_is_down_only_past_a_commands_limit (tests/watch.rs:368), row (300, 60) gives 300 > 300 = false, row (420, 60) gives true and row (700, 300) gives false, all as expected. The 300 s row fails only if the wall-clock second ticks between the test's now() and the board's read. I also checked the other callers of `down` in tests: watch.rs (stale \"1\", 500 s, 200 s and 1000 s beats), lead.rs with_watch_window (the 1000 s stale case), board.rs (a fresh beat on a one-day cycle) and board_status.rs (no beat or \"1\"). None has a 60 s cycle beat aged between 300 and 360 s. A row (330, 60, false) closes it.",
+      "body": "Test adequacy: the suite can still pass if the `+ secs` term in `watch::down` is dropped:\n\n```rust\nnow().saturating_sub(beat) > (3 * secs).max(LIMIT.as_secs())\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/caad5cf4ee24e15d11a337a0ab7069661e36739f/tools/hooks-rs/src/watch.rs#L64-L64\n\nThat extra cycle is the margin that keeps a command using its full 300 s from reading as down. In `the_watch_is_down_only_past_a_commands_limit`, the 300 s row gives `300 > 300 == false` under this change, as the test expects, unless the clock second ticks during the run. The 420 s and 700 s rows also give the expected answers. No other test uses a beat aged between 300 and 360 s on a 60 s cycle.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/caad5cf4ee24e15d11a337a0ab7069661e36739f/tools/hooks-rs/tests/watch.rs#L372-L377\n\nA 330 s row fails without the term (`330 > 300`) and passes on the current code (`330 > 360` is false, with 30 s of slack).",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "157-159",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "declared-limit-slow-after-failure",
+      "description": "A further case of the declared limit \"after a failed cycle a slow one can read as down until it succeeds\": it also happens within one pass, since a failed `merge-poll` skips the beat before `board` (a 100 s failure then a 280 s `board` leaves a 380 s old beat against a 360 s bound); widen that sentence in watch.md to cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/watch.rs",
+      "line": "208-224",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-kill-orphans-command",
+      "description": "`a_second_watch_exits_at_once_and_leaves_the_first_running` still waits for `watch.beat`, which a new watch now writes before its first command, so its SIGKILL can land mid-command and orphan it against a fixture directory being removed; stop it with SIGTERM or wait for the inbox instead.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "132-138",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "non-atomic-beat-write",
+      "description": "`beat` truncates `watch.beat` and then writes it, so a reader landing between the two sees an empty file and reports the watch down; this PR writes it more often, and writing a temporary file then renaming it would close the window.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/watch.rs",
+      "line": "375-376",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-case",
+      "description": "The `(700, 300, false)` row can move into `the_beat_carries_the_writers_cycle_so_the_reader_environment_cannot_split_them` by changing its `now() - 200` to `now() - 700` (at 200 s it now passes even if `down` ignores the beat's cycle length); delete the row only together with that edit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/watch.rs",
+      "line": "118-125",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicated-hanging-gh-setup",
+      "description": "The hanging-`gh` script setup is copied from `a_stopped_watch_ends_with_its_command_and_between_cycles`; a local `hang_gh(&fixture)` helper returning the pid file would serve both.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.0429714999999997,
+  "duration_ms": 158316,
+  "num_turns": 17,
+  "tokens": {
+    "input": 12,
+    "output": 15272,
+    "cache_read": 313587,
+    "cache_creation": 58489,
+    "total": 387360
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 54,
+      "output": 37585,
+      "cache_read": 716381,
+      "cache_creation": 277167,
+      "cost_usd": 1.2282471000000001
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 20,
+      "output": 9757,
+      "cache_read": 174722,
+      "cache_creation": 116912,
+      "cost_usd": 0.8147244000000001
+    }
+  ],
+  "permission_denials": []
+}
