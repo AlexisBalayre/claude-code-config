@@ -13,6 +13,8 @@ Your question is "would the suite notice if this change broke". The orchestrator
 
 A test that runs the path but asserts nothing the revert changes does not count (a hand-built row hides a dropped SELECT column). On a review, settle it by reading and tracing the assertions, never by applying the revert or editing any file, since the other reviewers read the same files while you work. A `Test adequacy:` finding's break is the revert the suite passes, so a line that is correct today concedes nothing: its tag stands.
 
+**Every arm in one pass.** Where the change adds or rewrites code that decides (a guard, a parser, a filter, a query and its variables), first list each match arm, boolean clause, set or pattern member and passed argument it adds or alters, then check each against the suite. Raise one finding per function that names every unpinned one, each with its mutant. A review that stops at the first mutant leaves the next arm to a later round, which the PR pays for.
+
 **Edge cases.** For each changed function, try the inputs its callers can really send that its tests skip: empty, one, many, a duplicate, a missing or stale record, a concurrent second call, an error from the seam it calls, a boundary value of a limit. An input you traced to a real break is an `important` (consolidation files a real defect under `correctness`); one you could not trace is a missing test, not a defect.
 
 **The real flow.** Name the integration test that runs the changed flow end to end through the real modules (the project's integration tests, where `docs/conventions/testing.md` puts them). When none does, return one as a `nit` with its code; when the change crosses a component or package boundary and none does, tag it `important`.
@@ -23,4 +25,5 @@ A test that runs the path but asserts nothing the revert changes does not count 
 
 - Coverage for its own sake: a line whose revert some test already fails, however indirectly.
 - A test of a trivial one-liner, or a second test of a path one already pins: `simplicity`'s cut on a round where it runs; otherwise yours, as a `nit`.
+- The wording or escaping of a diagnostic message, on a fix too: it is no condition, predicate or column, so an untested one is at most a `nit`.
 - Test style a written rule does not decide.
