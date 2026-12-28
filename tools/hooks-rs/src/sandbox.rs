@@ -687,7 +687,7 @@ fn rules(
     );
     let mut locked = vec![checkout.join(".git")];
     locked.extend(git_dirs.iter().map(real));
-    // The globs among them name files of a checkout, which `live_secrets` finds.
+    // A glob names files of a checkout, which `live_secrets` finds, or folders listed by name too.
     let mut hidden: Vec<PathBuf> = denied_reads()?
         .iter()
         .filter(|path| !path.contains('*'))
