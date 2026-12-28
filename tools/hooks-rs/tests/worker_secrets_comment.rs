@@ -170,6 +170,7 @@ fn a_clean_comment_and_every_other_call_pass() {
         "cat <<-'EOF' > notes\n\trun `gh pr review 5`\n\tEOF".to_owned(),
         "cat << \"EOF\" > notes\nrun `gh pr review 5`\nEOF".to_owned(),
         "gh api repos/o/r/issues -f title=t > comment.json".to_owned(),
+        "echo \"$(cat <<EOF\nit's done\nEOF\n)\"".to_owned(),
         "git commit -m \"$(cat <<'EOF'\nfix: refuse a gh pr comment, see `gh pr review`\nEOF\n)\"".to_owned(),
         format!(
             "gh pr comment 5 --body 'see main:src{}'",
@@ -267,6 +268,18 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "gh pr view 5 ||>log gh pr comment 6 --body ok",
         "url=\"$(gh pr view 5; gh pr comment 5 --body-file - <<EOF\nit's done\nEOF\n)\"",
         "cat <<EOF\nit's `gh pr comment 5 --body ok`\nEOF",
+        // A `gh` glued to each character that splits the bare words. The call as a whole can be
+        // split, so no other check refuses it.
+        "echo \"$(cat <<EOF\nit's done\nEOF\ntrue;gh pr comment 5 --body ok)\"",
+        "echo \"$(cat <<EOF\nit's done\nEOF\ntrue|gh pr comment 5 --body ok)\"",
+        "echo \"$(cat <<EOF\nit's done\nEOF\ntrue&gh pr comment 5 --body ok)\"",
+        "echo \"$(cat <<EOF\nit's done\nEOF\n(gh pr comment 5 --body ok))\"",
+        "echo \"$(cat <<EOF\nit's done\nEOF\n(gh pr comment))\"",
+        "echo \"$(cat <<EOF\nit's done\nEOF\n\"gh\" pr comment 5 --body ok)\"",
+        "echo \"$(cat <<EOF\nit's done\nEOF\n'gh' pr comment 5 --body ok)\"",
+        "echo \"$(cat <<EOF\nit's done\nEOF\ngh pr comment<body.md -F -)\"",
+        "echo \"$(cat <<EOF\nit's done\nEOF\ngh pr comment>log 5 --body ok)\"",
+        "echo \"$(cat <<EOF\nit's done\nEOF\necho \"a 'b\" `gh pr comment 5 --body ok` \"c' d\")\"",
     ] {
         let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("cannot read"), "{reason}");
