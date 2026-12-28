@@ -368,11 +368,20 @@ pub fn run(args: &[String]) {
         .unwrap_or_default();
     // The main checkout's file, so that every caller of the lock counts the same slots.
     let main = Path::new(&common_dir).parent().unwrap_or(Path::new(""));
-    let count = slots(&Config::load(main)).unwrap_or_else(|reason| {
-        eprintln!("gate-lock: {reason}");
-        exit(2)
-    });
+    // Verify's sandbox closes that checkout, and `hold` passes a command through there.
+    let count = if sandboxed() && !args.is_empty() {
+        1
+    } else {
+        slots(&Config::load(main)).unwrap_or_else(|reason| {
+            eprintln!("gate-lock: {reason}");
+            exit(2)
+        })
+    };
     hold(&common_dir, count, label, args)
+}
+
+fn sandboxed() -> bool {
+    std::env::var_os("VERIFY_SANDBOXED").is_some_and(|value| !value.is_empty())
 }
 
 /// Run `args` under one of the `count` slots of the gate lock of the repository `common_dir`,
@@ -380,8 +389,7 @@ pub fn run(args: &[String]) {
 pub fn hold(common_dir: &str, count: usize, label: String, args: &[String]) -> ! {
     // In verify's sandbox the lock is neither writable nor its holder visible, so no slot can be
     // taken there: the command runs under whatever slot verify took outside, if any.
-    let sandboxed = std::env::var_os("VERIFY_SANDBOXED").is_some_and(|value| !value.is_empty());
-    if !args.is_empty() && sandboxed {
+    if !args.is_empty() && sandboxed() {
         let err = Command::new(&args[0]).args(&args[1..]).exec();
         eprintln!("gate-lock: exec: {}: {err}", args[0]);
         exit(1);

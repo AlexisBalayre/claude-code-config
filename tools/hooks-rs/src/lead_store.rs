@@ -47,7 +47,12 @@ impl Lead {
             .unwrap_or_else(|| refuse(command, "could not set up the lead's store"));
         Lead {
             common,
-            config: Config::load(&main),
+            // `verify` keeps its own red line.
+            config: if command == "verify" {
+                verify::commands(Some(&main), &main)
+            } else {
+                Config::load(&main)
+            },
             work,
             pinned,
         }
@@ -395,9 +400,7 @@ pub fn verify(args: &[String]) {
     if head.len() != 40 || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
         refuse("verify", "name the head by its full commit id")
     }
-    let mut lead = Lead::new("verify");
-    let main = lead.pinned.main();
-    lead.config = verify::commands(Some(main), main);
+    let lead = Lead::new("verify");
     if !logged {
         run_logged(&lead.work, head, test)
     }

@@ -1173,7 +1173,33 @@ pub fn run() {
     // worker's can change.
     let repo = std::env::var("AGENT_GH_REPO").unwrap_or_default();
     // The keys are read from the main checkout: a worktree's project.env is its branch's copy.
-    let config = Config::load_main(project_dir());
+    let flat = command.replace('\n', ";");
+    // The settings by any path that can reach them: the directory itself, a `.` or empty segment
+    // on the way, a glob in the file's name, an expansion that can spell `..` (in a path under
+    // the directory, or at the head of any later segment), or a `..` segment anywhere after
+    // it: in a later word (a `cd` first), or glued to a short option (`cp -t..`).
+    let settings = pattern(
+        r"(?is)\.claude(/+(\./+)*\.?)?($|[^\w./-]|settings[^/]*\.json|[^/\s]*[*?\[{$])|\.claude/\S*[{$`]|\.claude/.*[^\w.-]\.[^/\s]*[{$`*?\[]|\.claude.*([^\w.-]|\s-\w+)\.\.([^\w.-]|$)",
+    );
+    let names_settings = |text: &str| settings.is_match(&text.replace(['\\', '"', '\''], ""));
+    let work = agent_work(project_dir());
+    // Before the words that keep a call the user's own: the line is text, which may well name a
+    // merge. One that names the settings gets no standing allow. Before the profile too, so
+    // that a worker can report one that cannot be read.
+    if sandboxed
+        && tool == "Bash"
+        && !names_settings(&format!("{cwd} {flat}"))
+        && work
+            .as_deref()
+            .is_some_and(|work| status_append(command, work, &worker))
+    {
+        allow();
+    }
+    let config = Config::read_main(project_dir()).unwrap_or_else(|reason| {
+        deny(&format!(
+            "rule: project.env. {reason} Only the lead or the user can repair it."
+        ))
+    });
     let github = !tracked(&config);
     if sandboxed && !repo.is_empty() && tracker_call(command, issue, &repo, github) {
         allow();
@@ -1204,41 +1230,20 @@ pub fn run() {
         allow();
     }
 
-    let flat = command.replace('\n', ";");
     let parsed = shell_words(&flat).and_then(split_commands);
     let commands: Vec<Vec<&str>> = parsed
         .iter()
         .flatten()
         .map(|command| command.iter().map(String::as_str).collect())
         .collect();
-    // The settings by any path that can reach them: the directory itself, a `.` or empty segment
-    // on the way, a glob in the file's name, an expansion that can spell `..` (in a path under
-    // the directory, or at the head of any later segment), or a `..` segment anywhere after
-    // it: in a later word (a `cd` first), or glued to a short option (`cp -t..`).
-    let settings = pattern(
-        r"(?is)\.claude(/+(\./+)*\.?)?($|[^\w./-]|settings[^/]*\.json|[^/\s]*[*?\[{$])|\.claude/\S*[{$`]|\.claude/.*[^\w.-]\.[^/\s]*[{$`*?\[]|\.claude.*([^\w.-]|\s-\w+)\.\.([^\w.-]|$)",
-    );
     // A shell call that names the settings passes only when every command in it is a known
     // read, so a write form the list does not know is refused; a file tool aimed at them is
     // refused whatever it does.
     let root = project_dir();
-    let work = agent_work(project_dir());
     let roots = Roots::new(&config, work.as_deref());
     let reads = known_reads(command, cwd, &root, &roots, work.as_deref(), &worker);
     // A file tool runs no command, so only its path can aim it at the settings.
     let reads_only = tool != "Bash" || reads.is_some();
-    let names_settings = |text: &str| settings.is_match(&text.replace(['\\', '"', '\''], ""));
-    // Before the words that keep a call the user's own: the line is text, which may well name a
-    // merge. One that names the settings gets no standing allow.
-    if sandboxed
-        && tool == "Bash"
-        && !names_settings(&format!("{cwd} {flat}"))
-        && work
-            .as_deref()
-            .is_some_and(|work| status_append(command, work, &worker))
-    {
-        allow();
-    }
     // The first rule that keeps the call the user's own, with the part of the call it matched.
     let users_own = || {
         names_merge(&shown)
@@ -1371,7 +1376,7 @@ pub fn run() {
         }
         // The approved plan is the go for every push of the worker's own branch, to the one URL
         // the lead listed and under no setting that sends it to another ref or sends more.
-        let prefix = Some(Config::load_main(project_dir()).get("WORKTREE_BRANCH_PREFIX"))
+        let prefix = Some(config.get("WORKTREE_BRANCH_PREFIX"))
             .filter(|prefix| !prefix.is_empty())
             .unwrap_or_else(|| "feature".into());
         if sandboxed

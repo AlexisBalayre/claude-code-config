@@ -32,6 +32,11 @@ pub fn run() {
         block("'git reset --hard' is destructive. Stash or revert instead.");
     }
 
+    // Only the rules below read the profile: one that cannot be read must not stop the command
+    // that repairs it.
+    if !grep(command, r"git[[:space:]]+(checkout[[:space:]]+-b|push)\b") {
+        return;
+    }
     let trunk = Some(Config::load(project_dir()).get("GIT_TRUNK"))
         .filter(|trunk| !trunk.is_empty())
         .unwrap_or_else(|| "main".into());

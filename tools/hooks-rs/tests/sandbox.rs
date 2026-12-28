@@ -819,6 +819,40 @@ fn a_linked_worktree_reads_what_the_main_checkout_names() {
     assert_eq!(out.code, 0, "{}", out.text());
 }
 
+/// The main checkout is closed to the gates. macOS refuses the read of its profile, which stops
+/// the command; Linux shows an empty folder there, which reads as no profile.
+#[test]
+fn a_gate_that_reads_the_main_checkouts_profile_is_told_it_cannot() {
+    if nested() {
+        return;
+    }
+    let fixture = Fixture::new("main-profile", "TEST_CMD=\"bash probe.sh\"\n");
+    let probe = "./hooks gate-lock true; echo \"lock $?\" >out.log\n\
+                 ./hooks pre-commit >>out.log 2>&1; echo \"commit $?\" >>out.log\n";
+    write(&fixture.path("r/probe.sh"), probe);
+    write(&fixture.path("r/.gitignore"), "out.log\nhooks\n");
+    fixture.commit();
+    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+    fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), fixture.path("wt/hooks")).expect("copy");
+
+    let mut command = hook("verify");
+    command
+        .current_dir(fixture.path("wt"))
+        .env("HOME", fixture.path("home"));
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    let log = fs::read_to_string(fixture.path("wt/out.log")).expect("the gate's log");
+    assert!(log.contains("lock 0"), "{log}");
+    if cfg!(target_os = "macos") {
+        assert!(
+            log.contains("commit 2") && log.contains("cannot read"),
+            "{log}"
+        );
+    } else {
+        assert!(log.contains("commit 0"), "{log}");
+    }
+}
+
 /// What a sibling worktree holds on `PATH` is not reopened: another branch wrote it.
 #[test]
 fn a_sibling_worktrees_path_folder_stays_closed() {
