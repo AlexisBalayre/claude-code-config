@@ -1,0 +1,183 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T22:22:49.627Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52397508702",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52397508702",
+  "actor": "AlexisBalayre",
+  "commit_sha": "eb9efc02871c9a8c91861d55f03ea4b8ba067129",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 681,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Workflow concurrency logic and a new base check across 5 files."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New job token permission and a gh api call in a job that runs PR code."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New workflow step and tests in a small mixed delta."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Comments, workflow docs and CI contracts changed."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "ee0f6d2c80b8794489cb449d3c9a1b867b712ea0",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": ".github/workflows/hooks-rs-rerun.yml",
+      "line": "68-81",
+      "description": "The \"no newer run\" check and the rerun are separate calls, with nothing to undo a run created between them. The rerun joins the PR's concurrency group with `cancel-in-progress: true`, so it cancels that newer run. The new head's `Hooks` and `Sandbox (macOS)` then end `cancelled`, and nothing retries them.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": ".github/workflows/hooks-rs-rerun.yml",
+      "line": "50, 68-75",
+      "description": "Test adequacy: in the rerun step, the one-minute wait for an unfinished newer run is unpinned, and so is the `// 0` fallback on `runner_id`. The suite still passes with `sleep 10` deleted (the wait becomes a few back-to-back API calls), with `for _ in 1 2 3 4 5 6` cut to `for _ in 1 2`, with `|| break` changed to `|| true`, with `.id > $id` or `.conclusion == null` dropped from the loop predicate, and with `(.runner_id // 0) == 0` changed to `.runner_id == 0`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "204-217",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "late-rerun-reds-retargeted-head",
+      "description": "If a retarget's run slips in just before the automatic rerun, the rerun waits behind it, then fails `Check the base`. That leaves a newer red `Sandbox (macOS)` over the valid green on the same head. It never passes the old base, but nothing clears it automatically: rerun the Mac job of the retarget's run, or push.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "19",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "rerun-cancels-no-run-overstated",
+      "description": "\"A rerun cancels no run\" is too strong: `cancel-in-progress: false` spares only the run in progress. By default GitHub still cancels a run already pending in the group when another one queues, so a rerun can replace a newer pending run. Say \"cancels no run in progress\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/workflow.md",
+      "line": "117",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "rerun-cancels-no-run-overstated",
+      "description": "\"A rerun cancels no other run\" is too strong for the same reason: a queued rerun can still replace a run that is pending in the concurrency group.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/hooks_rerun_workflow.rs",
+      "line": "233-234",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The test comment still says that with no list of runs \"the rerun could cancel a newer one\", which this change made outdated. The reason that still holds is that the old head would be rerun beside a newer run of the PR.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "204-217",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "plugins/guards/skills/ci-and-agent-config/SKILL.md live-run",
+      "description": "`Check the base` depends on a token permission and runs only on a rerun, so the PR's first run skips it. The CI checklist asks for a live run of such a step: rerun the PR's `Sandbox (macOS)` job and read the step's log, or say in the PR body that it is unproven.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".github/workflows/hooks-rs.yml",
+      "line": "44-54",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "stale-base-rerun-unguarded-jobs",
+      "description": "`Hooks` has no base check, so a manual rerun of a run from before a retarget can pass on the old base and become the newest result on the same head. `quality.yml` and `review-tooling.yml` have the same gap; the automatic rerun does not reach any of them.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.9787476,
+  "duration_ms": 190349,
+  "num_turns": 19,
+  "tokens": {
+    "input": 14,
+    "output": 14682,
+    "cache_read": 386221,
+    "cache_creation": 58680,
+    "total": 459597
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 32,
+      "output": 25234,
+      "cache_read": 555263,
+      "cache_creation": 154701,
+      "cost_usd": 0.7827027999999998
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 24,
+      "output": 22204,
+      "cache_read": 263044,
+      "cache_creation": 139852,
+      "cost_usd": 1.1960448
+    }
+  ],
+  "permission_denials": []
+}
