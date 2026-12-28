@@ -1,0 +1,288 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T17:52:33.503Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52350238565",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52350238565",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b0e917159ab440d6e2c5fe9c06f90d599f9fd746",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 647,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "889 changed lines of shell-command parsing in a guard, past the two-instance gate; whole change."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Second instance reads the depth lens: queries, ordering, callers."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "A guard on what workers publish is a trust boundary; command recognition."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Leak patterns, body file reading, MCP input and permission changes."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New source with its own test suite; starting tier."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Command docs, comments and plugin version to check against the written rules."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "About 870 added lines on a full review, under the 1,000-line raise."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket 596 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Four importants in a guard at a trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "82-87",
+      "description": "Test adequacy: no row needs any fallback split character other than whitespace and the backtick. The mutant `.split(|c: char| c.is_whitespace() || c == '`')` passes the suite, and with it `true;gh pr comment ...`, `(gh pr comment ...)` or `\"gh\" pr comment ...` after an apostrophe heredoc is no longer seen as a comment and goes unchecked.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "128-149",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "quoted-heredoc-marker-hides-lines",
+      "description": "`without_quoted_heredocs` takes any `<<'WORD'` or `<<\"WORD\"` in a line for a real heredoc, even inside a quoted search pattern. It then drops every later line when `WORD` never closes. A `\"$(gh pr comment ...)\"` on a later line is never looked at, so the leak is posted unscanned. `push-gate` does not ask on this form either.",
+      "body": "**A quoted `<<'EOF'` in an earlier line hides a comment posted by a later `\"$(gh ...)\"`.**\n\n`without_quoted_heredocs` finds `<<` with `line.split_once(\"<<\")` and does not check whether that `<<` is itself quoted text. If no later line equals the delimiter, `until` stays set and every remaining line is dropped.\n\n```sh\ngrep -n \"<<'EOF'\" docs/notes.md\nurl=\"$(gh pr comment 5 --body 'see <home path>')\"\n```\n\n- Line 1 sets `until = Some(\"EOF\")`, so line 2 is dropped from the text searched for `$(` and backticks.\n- In the whole-call scan, line 2 is one double-quoted word, so no word is `gh`.\n- `refusal` returns `None`, and `push-gate` does not ask on this form, so the comment is posted unscanned.\n\nThe second line alone is refused. The same happens with `git log -S \"<<'EOF'\"` or `echo \"use <<'EOF'\"` as the first line.\n\n`docs/conventions/core.md` §Errors: \"A guard that cannot read its input or decide fails closed.\"\n\nA heredoc whose delimiter line never comes should hide nothing: keep the dropped lines when `until` is still set at the end. A `<<` inside a quoted argument should also open no heredoc, while one inside `\"$(...)\"` still must, so `git commit -m \"$(cat <<'EOF' ...)\"` keeps passing. Please add the two-line call above to `a_comment_the_check_cannot_read_is_refused`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b0e917159ab440d6e2c5fe9c06f90d599f9fd746/tools/hooks-rs/src/comment_leak.rs#L128-L149",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "183-189",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-substitution-end",
+      "description": "Test adequacy: nothing fails if `substitution()` stops ending at its own `)`. The mutant `(None, ')') if depth == 0 => {}` (always returning `rest`) passes the suite. So does dropping `(Some('\\''), '\\'') |` from the closing-quote arm.",
+      "body": "**Test adequacy: nothing fails if `substitution()` stops ending at its own `)`.**\n\nThese mutants pass the suite: `(None, ')') if depth == 0 => {}` (the rest of the call is always returned), and dropping `(Some('\\''), '\\'') |` from the closing-quote arm.\n\nWith either, a longer tail holds an unmatched `\"`, falls back to bare words, and the later `rm -f` counts as a field of `gh api .../comments`, so a clean read is refused.\n\n`docs/conventions/testing.md` §Focus: \"A guard: what it refuses, what it lets through, and that an input it cannot parse is refused.\" Add to `a_clean_comment_and_every_other_call_pass`:\n\n```rust\n\"echo \\\"$(gh api repos/o/r/pulls/5/comments --jq 'length')\\\"; rm -f out.json\".to_owned(),\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b0e917159ab440d6e2c5fe9c06f90d599f9fd746/tools/hooks-rs/src/comment_leak.rs#L182-L194",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "160",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-backtick-double-quote-close",
+      "description": "Test adequacy: nothing fails if a double quote never closes in `backticked()`. The mutant `(Some('\\''), '\\'') => quote = None,` (dropping `| (Some('\"'), '\"')`) passes the suite.",
+      "body": "**Test adequacy: nothing fails if a double quote never closes in `backticked()`.**\n\nThe mutant `(Some('\\''), '\\'') => quote = None,` (dropping `| (Some('\"'), '\"')`) passes the suite. With it, the first `\"` stays open, later single quotes are not seen, and a literal commit message in single quotes is read as a substitution and refused.\n\n`docs/conventions/testing.md` §Focus asks a guard's tests to cover \"what it lets through\". Add to `a_clean_comment_and_every_other_call_pass`:\n\n```rust\n\"git commit -m \\\"wip\\\" -m 'see `gh pr comment`'\".to_owned(),\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/b0e917159ab440d6e2c5fe9c06f90d599f9fd746/tools/hooks-rs/src/comment_leak.rs#L159-L166",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "264-279",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "graphql-query-not-literal",
+      "description": "A `gh api graphql` call whose query comes from a file or expansion (`-F query=@reply.graphql`, `-f query=\"$Q\"`) is not seen as a comment, so its inline body is not scanned; `push-gate` and `worker-permission` still refuse it where the worker guards are wired.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "199-205, 278, 290",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "any-word-api-review-grammar",
+      "description": "`api` and `review` are matched against any argument, not gh's command and verb: `gh pr comment api --body-file <file>` (a branch named `api`) skips reading and scanning the file, and `gh pr create -l api -F <file>` with `review` in its title can be refused wrongly.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "40-44",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "single-quoted-substitution-refused",
+      "description": "`$(` is matched inside single quotes, so `git commit -m 'refuse \"$(gh pr comment 5 --body x)\"'` is refused as an unreadable comment although it posts nothing, while the backtick spelling passes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "13-14, 242-254",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "missing-gh-verb-aliases",
+      "description": "`VERBS` lacks gh's `ls` and `new` aliases, so `gh issue ls --label comment | head` reads the label as the verb and is refused.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "45-54, 128-130",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "quoted-heredoc-doc-overstates",
+      "description": "The `without_quoted_heredocs` doc says a commit message may name a `gh` call, but the whole-call scan still reads the unstripped text, so `git commit -F - <<'EOF'` with `gh pr comment` in the body is refused.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "74-77",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The `runs_comment` doc comment says a redirect's target is left out, but only an output redirect's target is; the word after `<` or `<<<` is still counted.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "174",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-substitution-doc-comment",
+      "description": "The doc comment on `substitution` names only `$(`, but its caller also passes what follows `<(` and `>(`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "234-239",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-find-gh-helper",
+      "description": "`after_gh` repeats the find-`gh`-and-slice code in `issue_write` (`worker_permission.rs:993-997`); one shared `pub(crate)` helper would serve both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets_comment.rs",
+      "line": "408-416",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-helper",
+      "description": "The `denied` closure in `a_tracker_write_key_is_scanned_and_its_ticket_key_is_not` rebuilds what the `refused` helper already does.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "92",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the `open == 0` filter on collected words is not pinned. The mutant `if !std::mem::take(&mut target) { words.push(token); }` passes the suite, and then refuses a read whose nested `$(...)` holds an `-f...` word.",
+      "refutation": "The suite already kills this mutant: the refused row `gh issue -R $(gh repo view --json nameWithOwner) comment 5 --body 'ok'` (`worker_secrets_comment.rs:238`) would pass under it, because `view` becomes the first known verb after `issue`, so the test panics."
+    }
+  ],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.554669200000001,
+  "duration_ms": 465089,
+  "num_turns": 24,
+  "tokens": {
+    "input": 12,
+    "output": 24730,
+    "cache_read": 428945,
+    "cache_creation": 121623,
+    "total": 575310
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 96,
+      "output": 82024,
+      "cache_read": 2142856,
+      "cache_creation": 546921,
+      "cost_usd": 2.5844546
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 82,
+      "output": 79662,
+      "cache_read": 2025558,
+      "cache_creation": 594307,
+      "cost_usd": 4.970214600000001
+    }
+  ],
+  "permission_denials": []
+}
