@@ -620,7 +620,7 @@ fn with_watch_window(test: &str, age: u64) -> (Fixture, Vec<String>) {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     write(
-        &fixture.work.join("watch.beat"),
+        &fixture.work.join("logs/watch.beat"),
         &format!("{}\n", now - age),
     );
     let out = fixture.run(&fixture.repo, &["workers"]);
