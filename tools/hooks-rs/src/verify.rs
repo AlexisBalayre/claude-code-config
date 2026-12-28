@@ -44,7 +44,6 @@ pub fn run(args: &[String]) {
     if std::env::set_current_dir(&top).is_err() {
         exit(1);
     }
-    let config = Config::load_main(".");
 
     if !clean() {
         eprintln!("verify: commit or drop your changes first; a dirty tree is never stamped.");
@@ -56,9 +55,7 @@ pub fn run(args: &[String]) {
         .map(PathBuf::from)
         .collect();
     let main = Config::main_checkout(Path::new("."));
-    if let Some(main) = main.as_deref() {
-        refuse_hidden_commands(main);
-    }
+    let config = commands(main.as_deref(), Path::new(&top));
     contain(&config, Path::new(&top), &git_dirs, main.as_deref(), true);
     if let Err(reason) = ensure_deps::ensure(&config, Mode::Gate) {
         eprintln!("verify: red: dependencies: {reason}");
@@ -97,10 +94,30 @@ pub fn run(args: &[String]) {
     sandbox::leave();
 }
 
+/// The profile whose commands `verify` runs: the main checkout's, else `top`'s. A missing one is
+/// empty; one that cannot be read stops the run, where `Config::load` would take it for empty.
+pub fn commands(main: Option<&Path>, top: &Path) -> Config {
+    if let Some(main) = main {
+        refuse_hidden_commands(main);
+    }
+    let profile = main.unwrap_or(top).join(".claude/project.env");
+    match std::fs::read_to_string(&profile) {
+        Ok(text) => Config::parse(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Config::parse(""),
+        Err(error) => {
+            let profile = profile.display();
+            eprintln!(
+                "verify: red: cannot read {profile}: {error}. Make it a readable UTF-8 file."
+            );
+            exit(1)
+        }
+    }
+}
+
 /// Stop where the commands cannot be found: the main checkout's branch commits a profile that its
 /// folder does not hold. git answers the parent of a git directory kept apart and named `.git`,
 /// which is no checkout, for that directory's checkouts and their worktrees alike.
-pub fn refuse_hidden_commands(main: &Path) {
+fn refuse_hidden_commands(main: &Path) {
     if main.join(".claude/project.env").is_file() {
         return;
     }
@@ -126,7 +143,7 @@ pub fn refuse_hidden_commands(main: &Path) {
             eprintln!("verify: red: git names {} the main checkout, its branch commits .claude/project.env, and the folder holds none, so none of the commands would run. If that folder only keeps the git directory, move it to one not named .git (git init --separate-git-dir=<folder> in your checkout, then git worktree repair); else restore the file.", main.display());
             exit(1);
         }
-        _ => unread("git cannot read what it has committed"),
+        _ => unread("git cannot read what it has committed; restore .claude/project.env there, commit on its branch or fetch what git lacks"),
     }
 }
 

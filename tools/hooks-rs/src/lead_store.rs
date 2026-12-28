@@ -395,8 +395,9 @@ pub fn verify(args: &[String]) {
     if head.len() != 40 || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
         refuse("verify", "name the head by its full commit id")
     }
-    let lead = Lead::new("verify");
-    verify::refuse_hidden_commands(lead.pinned.main());
+    let mut lead = Lead::new("verify");
+    let main = lead.pinned.main();
+    lead.config = verify::commands(Some(main), main);
     if !logged {
         run_logged(&lead.work, head, test)
     }

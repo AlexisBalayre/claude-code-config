@@ -60,7 +60,7 @@ fn prints_a_ready_pr_as_one_row() {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     write(
-        &fixture.tmp.path().join("work/watch.beat"),
+        &fixture.tmp.path().join("work/logs/watch.beat"),
         &format!("{now} 86400\n"),
     );
     let out = fixture.board(&[]);

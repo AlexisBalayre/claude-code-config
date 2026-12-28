@@ -256,7 +256,6 @@ impl Fixture {
             "deps-stamp.new",
             "logs",
             "board-seen.txt",
-            "watch.beat",
             "watch.lock",
             "private",
             "user-actions.md",
