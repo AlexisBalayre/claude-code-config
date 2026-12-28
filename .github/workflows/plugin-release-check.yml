@@ -4,13 +4,12 @@ name: Plugin release
 # so two PRs can raise one plugin to the same version and the second reaches no adopter. This runs
 # check-plugins on the pushed commit against the trunk before the push and fails, naming the
 # plugin, so a follow-up bump is made by hand. It writes nothing and reverts nothing.
+# No paths filter, since no list would hold: the check is built from the crate, which compiles in
+# files of its own, and the shipped list's limit lines name the other files it reads.
 on:
   push:
     branches:
       - main
-    paths:
-      - plugins/**
-      - .claude-plugin/**
 
 permissions:
   contents: read

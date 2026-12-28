@@ -71,21 +71,18 @@ jobs:
           tools/hooks-rs/target/debug/claude-hooks check-dashes "$BASE" "$HEAD_SHA"
           echo "check-dashes: no added line holds an em or en dash."
 
+      # The merged commit, not the PR head: the check is built from the merged tree, and a head
+      # behind the base would fail on files the base has since changed. Against the base tip, not
+      # the merge base: two PRs that raise a plugin to the same version merge without a conflict,
+      # and the second one's change would then reach nobody. A push to the base starts no run, and
+      # the trunk's ruleset does not require branches to be up to date, so two PRs can pass with
+      # the same version; plugin-release-check.yml fails on that after the merge.
       - name: Agent config
-        run: |
-          tools/hooks-rs/target/debug/claude-hooks check-agent-config "$BASE" "$HEAD_SHA"
-          echo "check-agent-config: green."
-
-      # Against the base tip, not the merge base: two PRs that raise a plugin to the same version
-      # merge without a conflict, and the second one's change would then reach nobody. A push to the
-      # base starts no run, and the trunk's ruleset does not require branches to be up to date, so
-      # two PRs can pass with the same version; #313 tracks a post-merge check for it.
-      - name: Plugin versions
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          tools/hooks-rs/target/debug/claude-hooks check-plugins "refs/remotes/origin/$BASE_REF" HEAD
-          echo "check-plugins: green."
+          tools/hooks-rs/target/debug/claude-hooks check-agent-config "refs/remotes/origin/$BASE_REF" HEAD
+          echo "check-agent-config: green."
 
       # What the crate's check cannot know: whether Claude Code accepts the manifests.
       - name: Plugin manifests

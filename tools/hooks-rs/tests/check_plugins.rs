@@ -1,6 +1,6 @@
 mod common;
 
-use common::{git, hook, run, write, Output, TempDir};
+use common::{git, hook, is_the_template, run, write, Output, TempDir};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -95,6 +95,32 @@ fn this_repository_passes() {
         "",
     );
     assert_eq!(out.code, 0, "{}", out.stderr);
+}
+
+const SEARCH_FAILED: &str = "check-plugins: the search for AGENTS.md sections failed";
+
+/// A clean repository passes whether its sections were searched or not: a search made to fail
+/// shows that it ran.
+#[test]
+fn this_repository_has_its_agents_md_sections_searched() {
+    if !is_the_template() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = run(
+        hook("check-plugins")
+            .args(["HEAD", "HEAD"])
+            // The id of the `limits-for` line: a clone's origin may not name this repository.
+            .env("GITHUB_REPOSITORY_ID", "1247438094")
+            // Only `git grep` reads this key.
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "grep.threads")
+            .env("GIT_CONFIG_VALUE_0", "x")
+            .current_dir(root),
+        "",
+    );
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains(SEARCH_FAILED), "{}", out.stderr);
 }
 
 #[test]
@@ -1170,6 +1196,32 @@ fn refuses_an_agents_md_section_init_does_not_write_in_this_repository_alone() {
     git(&repo.dir(), &["remote", "set-url", "origin", other]);
     let out = repo.check("HEAD^1");
     assert_eq!(out.code, 0, "another origin: {}", out.stderr);
+}
+
+/// A repository the `AGENTS.md` section search runs in, with no line for it to match.
+fn searched(name: &str) -> Repo {
+    let repo = Repo::new(name);
+    let list = "core/skills/pr-description\nlimits-for Owner/name 7\n";
+    repo.write(SHIPPED, list);
+    let url = "https://github.com/Owner/name";
+    git(&repo.dir(), &["remote", "add", "origin", url]);
+    repo.commit();
+    repo
+}
+
+#[test]
+fn passes_when_no_line_of_a_plugin_names_a_section() {
+    searched("plugins-agents-md-none").passes("a search that matches nothing");
+}
+
+#[test]
+fn a_section_search_that_fails_fails_the_check_and_says_why() {
+    let repo = searched("plugins-agents-md-failed");
+    git(&repo.dir(), &["config", "grep.threads", "x"]);
+    let out = repo.check("HEAD");
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains(SEARCH_FAILED), "{}", out.stderr);
+    assert!(out.stderr.contains("grep.threads"), "{}", out.stderr);
 }
 
 #[test]

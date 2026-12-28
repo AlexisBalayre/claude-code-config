@@ -1,7 +1,7 @@
 //! What the marketplace and `plugins/` may ship, and whether a changed plugin raised its version.
 
 use crate::added_lines::git_loud;
-use crate::common::{git, pin_repository};
+use crate::common::{git, git_command, pin_repository};
 use crate::size_limits;
 use regex_lite::Regex;
 use serde_json::Value;
@@ -276,8 +276,8 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
 }
 
 /// Adds each line of `plugins/` at `head` naming an `AGENTS.md` section that `init` writes no
-/// heading for. Missed: `§X of AGENTS.md`, the second of `§A and §B`, a reference split over lines
-/// and prose without `§`.
+/// heading for, or that the search for them failed. Missed: `§X of AGENTS.md`, the second of
+/// `§A and §B`, a reference split over lines and prose without `§`.
 fn agents_references(head: &str, found: &mut Vec<String>) {
     let template = include_str!("init/agents-template.md");
     let reference = Regex::new(r"AGENTS\.md.{0,6}§(\w+)").expect("a pattern");
@@ -291,9 +291,20 @@ fn agents_references(head: &str, found: &mut Vec<String>) {
         "--full-name",
     ];
     let scope = ["-F", "§", head, "--", ":(top)plugins"];
-    // None when no line matches.
-    let lines = git(".", &[&grep[..], &scope[..]].concat()).unwrap_or_default();
-    for line in lines.lines() {
+    // Exit 1 is no line matching. Not `git`, which gives None for that and for a failure alike.
+    let lines = match git_command().args(grep).args(scope).output() {
+        Ok(out) if matches!(out.status.code(), Some(0 | 1)) => out.stdout,
+        failed => {
+            let why = match failed {
+                Ok(out) => format!("{}: {}", out.status, String::from_utf8_lossy(&out.stderr)),
+                Err(error) => error.to_string(),
+            };
+            let why = why.trim_end().escape_debug();
+            found.push(format!("the search for AGENTS.md sections failed: {why}"));
+            return;
+        }
+    };
+    for line in String::from_utf8_lossy(&lines).lines() {
         let [path, number, text] = line.splitn(3, '\0').collect::<Vec<_>>()[..] else {
             continue;
         };
