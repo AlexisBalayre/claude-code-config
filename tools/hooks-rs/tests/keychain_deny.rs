@@ -73,6 +73,11 @@ fn a_read_deny_on_its_folder_stops_the_read_of_a_keychain_item() {
         .status
         .success()
     {
+        // A skip would pass the CI job that is there to check this.
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "sandbox-exec cannot start on this CI runner"
+        );
         // Written to the handle, which the harness does not capture.
         std::io::stderr()
             .write_all(b"SKIPPED keychain_deny: sandbox-exec cannot start here, nothing checked\n")
