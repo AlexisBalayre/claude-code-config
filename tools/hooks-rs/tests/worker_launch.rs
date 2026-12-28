@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    executable, git, git_stdout, hook, path_with, run, sandbox_refuses, wait_for_line, write, Lead,
-    Output, Refused, TempDir, TmuxServer,
+    age, executable, git, git_stdout, hook, path_with, run, sandbox_refuses, wait_for_line, write,
+    Lead, Output, Refused, TempDir, TmuxServer,
 };
 use serde_json::{json, Value};
 use std::ffi::OsStr;
@@ -14,7 +14,7 @@ use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const BINDINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/workers.tmux.conf"));
 const SETTINGS: &str = include_str!(concat!(env!("WORKER_TEMPLATES"), "/worker-settings.json"));
@@ -52,6 +52,18 @@ const GH: &str = r#"#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE/gh.log"
 printf '%s\n' "$GIT_DIR" "$GIT_COMMON_DIR" "$GIT_WORK_TREE" > "$FAKE/gh.env"
 cat "$FAKE/title.json"
+"#;
+
+// GitHub's two answers to the App, or $FAKE/curl.answer in place of both.
+const CURL: &str = r#"#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE/curl.args"
+request=$(cat)
+printf '%s\n' "$request" >> "$FAKE/curl.stdin"
+[ ! -f "$FAKE/curl.answer" ] || { cat "$FAKE/curl.answer"; exit; }
+case $request in
+  *access_tokens*) echo '{"token":"ghs_fake-bot-token"}' ;;
+  *) echo '{"id":42}' ;;
+esac
 "#;
 
 const CLAUDE: &str = r#"#!/bin/sh
@@ -97,6 +109,8 @@ impl Fixture {
         // In stay too, the one directory of fakes a real server's tests put on PATH.
         executable(&root.join("bin/gh"), GH);
         executable(&root.join("stay/gh"), GH);
+        // In every fixture, so no launch can reach GitHub.
+        executable(&root.join("bin/curl"), CURL);
         write(&root.join("title.json"), r#"{"title":"Fix the thing;"}"#);
         std::fs::create_dir_all(repo.join(".claude/bin")).expect("create bin");
         std::fs::copy(
@@ -914,7 +928,7 @@ fn allow_write_adds_the_projects_own_paths() {
 /// How many names, at the head of CREDENTIALS, are relative to a checkout.
 const HIDDEN: usize = 8;
 
-const CREDENTIALS: [&str; 34] = [
+const CREDENTIALS: [&str; 35] = [
     ".env*",
     "secrets.env*",
     "secrets.*.env",
@@ -949,6 +963,7 @@ const CREDENTIALS: [&str; 34] = [
     "~/.config/gcloud",
     "~/.azure",
     "~/Library/Keychains",
+    "~/.agent-work/*/private",
 ];
 
 // Each variable that moves a credential store, and what it moves under the path it names.
@@ -4777,6 +4792,622 @@ fn the_token_file_and_the_gh_config_are_write_denied() {
 }
 
 #[test]
+fn with_no_github_app_the_settings_window_and_prompt_are_unchanged() {
+    let fixture = Fixture::new("app-off");
+    fixture.worktree("issue-1");
+    recording_github(&fixture);
+    let launched = |project: &str| {
+        fixture.project_env(project);
+        let mut command = fixture.command(&["w5-1"]);
+        command
+            .env("GH_TOKEN", "ghp_inherited")
+            .env_remove("GH_CONFIG_DIR");
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 0, "{}", out.text());
+        let launch = |name: &str| fixture.record(&fixture.work.join("launch").join(name));
+        let window = fixture
+            .tmux_log()
+            .into_iter()
+            .rfind(|line| line.contains("new-window"));
+        (
+            launch("w5-1.settings.json"),
+            window.expect("a window"),
+            launch("w5-1.prompt.md"),
+            fixture.record(&fixture.root.join("github.env")),
+        )
+    };
+    let unset = launched("");
+    assert_eq!(launched("GITHUB_APP_ID=\"\"\n"), unset);
+    let (settings, window, prompt, github) = unset;
+    let settings: Value = serde_json::from_str(&settings).expect("settings JSON");
+    assert_eq!(settings["sandbox"]["credentials"], Value::Null);
+    // With no App too: another project of the machine may hold a key there.
+    let others = "~/.agent-work/*/private";
+    let denied = strings(&settings["sandbox"]["filesystem"]["denyRead"]);
+    assert!(denied.contains(&others.to_owned()), "{denied:?}");
+    let rules = strings(&settings["permissions"]["deny"]);
+    assert!(rules.contains(&format!("Read({others}/**)")), "{rules:?}");
+    for word in ["GH_CONFIG_DIR", "GH_TOKEN", "unset"] {
+        assert!(!window.contains(word), "{window}");
+    }
+    for verb in ["app-token", "post"] {
+        let rule = format!("Bash(claude-hooks {verb} *)");
+        assert!(!strings(&settings["permissions"]["deny"]).contains(&rule));
+    }
+    let ready = "ask the lead to mark it ready";
+    assert!(!prompt.contains(ready), "{prompt}");
+    assert_eq!(github, "ghp_inherited\n\n");
+    assert!(!fixture.work.join("gh-config").exists());
+}
+
+const BOT_TOKEN: &str = "ghs_fake-bot-token";
+const APP: &str = "GITHUB_APP_ID=\"123456\"\n";
+
+/// A fixture whose project sets an App, with a key made for the test.
+fn app_fixture(test: &str) -> Fixture {
+    let fixture = Fixture::new(test);
+    fixture.worktree("issue-1");
+    fixture.project_env(APP);
+    let key = fixture.work.join("private/github-app.pem");
+    std::fs::create_dir_all(key.parent().expect("a directory")).expect("create private");
+    let made = Command::new("openssl")
+        .args(["genrsa", "-out"])
+        .arg(&key)
+        .arg("2048")
+        .output()
+        .expect("run openssl");
+    assert!(made.status.success(), "{made:?}");
+    fixture
+}
+
+#[test]
+fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
+    let fixture = app_fixture("app-on");
+    let record = "#!/bin/sh\nprintf '%s\\n' \"$GH_TOKEN\" \"$GITHUB_TOKEN\" \"$MY_PAT$MY_CLASSIC\" \"$MY_OAUTH$MY_APP$MY_USER$MY_REFRESH\" \"$GH_CONFIG_DIR\" > \"$FAKE/github.env\"";
+    executable(
+        &fixture.root.join("bin/claude"),
+        &CLAUDE.replacen("#!/bin/sh", record, 1),
+    );
+    // Another project's key, listed by its path for the readers that take no glob.
+    let elsewhere = fixture.root.join("home/.agent-work/elsewhere/private");
+    std::fs::create_dir_all(&elsewhere).expect("create another private folder");
+    let bare = fixture.root.join("home/.agent-work/bare");
+    std::fs::create_dir_all(&bare).expect("create a project with no key");
+    let mut command = fixture.command(&["w5-1"]);
+    command
+        .env("GH_TOKEN", "inherited")
+        .env("GITHUB_TOKEN", "inherited")
+        .env("MY_PAT", "github_pat_inherited")
+        .env("MY_CLASSIC", "ghp_x")
+        .env("MY_OAUTH", "gho_x")
+        .env("MY_APP", "ghs_x")
+        .env("MY_USER", "ghu_x")
+        .env("MY_REFRESH", "ghr_x");
+    let out = run(&mut command, "");
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(
+        out.text().contains("claude-hooks workers"),
+        "{}",
+        out.text()
+    );
+
+    let config = fixture.work.join("gh-config");
+    assert_eq!(
+        fixture.record(&fixture.root.join("github.env")),
+        format!("\n\n\n\n{}\n", config.display())
+    );
+    assert_eq!(
+        fixture.record(&config.join("config.yml")),
+        "version: \"1\"\n"
+    );
+    let hosts = config.join("hosts.yml");
+    assert_eq!(
+        fixture.record(&hosts),
+        format!("github.com:\n    oauth_token: {BOT_TOKEN}\n")
+    );
+    let mode = std::fs::metadata(&hosts).expect("the token file").mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let requests = fixture.record(&fixture.root.join("curl.stdin"));
+    for part in [
+        "/repos/acme/tool/installation\"",
+        "/app/installations/42/access_tokens\"",
+        r#"data = "{\"repositories\":[\"tool\"]}""#,
+    ] {
+        assert!(requests.contains(part), "{part}: {requests}");
+    }
+    // The request is signed as the App, for ten minutes, by its key.
+    let bearer = requests
+        .split_once("Bearer ")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .expect("a bearer")
+        .0;
+    let (signed, signature) = bearer.rsplit_once('.').expect("a signature");
+    let decoded = |part: &str| {
+        assert!(!part.contains(['=', '+', '/']), "not base64url: {part}");
+        let mut text = part.replace('-', "+").replace('_', "/");
+        text.push_str(&"=".repeat((4 - text.len() % 4) % 4));
+        let file = fixture.root.join("jwt.b64");
+        write(&file, &format!("{text}\n"));
+        let out = Command::new("openssl")
+            .args(["base64", "-d", "-A", "-in"])
+            .arg(&file)
+            .output()
+            .expect("run openssl");
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let claims = signed.split_once('.').expect("claims").1;
+    let claims: Value = serde_json::from_slice(&decoded(claims)).expect("claims JSON");
+    assert_eq!(claims["iss"], "123456");
+    assert_eq!(
+        claims["exp"].as_u64().expect("exp") - claims["iat"].as_u64().expect("iat"),
+        600
+    );
+    let (public, message, mark) = (
+        fixture.root.join("public.pem"),
+        fixture.root.join("jwt.signed"),
+        fixture.root.join("jwt.signature"),
+    );
+    write(&message, signed);
+    std::fs::write(&mark, decoded(signature)).expect("write the signature");
+    let openssl = |command: &mut Command| {
+        let out = command.output().expect("run openssl");
+        assert!(out.status.success(), "{out:?}");
+    };
+    openssl(
+        Command::new("openssl")
+            .args(["rsa", "-pubout", "-in"])
+            .arg(fixture.work.join("private/github-app.pem"))
+            .arg("-out")
+            .arg(&public),
+    );
+    openssl(
+        Command::new("openssl")
+            .args(["dgst", "-sha256", "-verify"])
+            .arg(&public)
+            .arg("-signature")
+            .arg(&mark)
+            .arg(&message),
+    );
+
+    let launch = |name: &str| fixture.record(&fixture.work.join("launch").join(name));
+    let settings: Value =
+        serde_json::from_str(&launch("w5-1.settings.json")).expect("settings JSON");
+    let unset = settings["sandbox"]["credentials"]["envVars"].to_string();
+    for name in [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "MY_PAT",
+        "MY_CLASSIC",
+        "MY_OAUTH",
+        "MY_APP",
+        "MY_USER",
+        "MY_REFRESH",
+    ] {
+        assert!(
+            unset.contains(&format!("\"name\":\"{name}\"")),
+            "{name}: {unset}"
+        );
+    }
+    let denied = strings(&settings["sandbox"]["filesystem"]["denyRead"]);
+    for path in ["~/.agent-work/*/private", &elsewhere.display().to_string()] {
+        assert!(denied.contains(&path.to_owned()), "{path}: {denied:?}");
+    }
+    let absent = bare.join("private").display().to_string();
+    assert!(!denied.contains(&absent), "{denied:?}");
+    let denied = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
+    assert!(denied.contains(&config.display().to_string()));
+    let rules = strings(&settings["permissions"]["deny"]);
+    for verb in ["app-token", "post"] {
+        let rule = format!("Bash(claude-hooks {verb} *)");
+        assert!(rules.contains(&rule), "{rule}");
+    }
+    let prompt = launch("w5-1.prompt.md");
+    assert!(prompt.contains("ask the lead to mark it ready"), "{prompt}");
+
+    // Neither the token nor the JSON web token is in an argument, a file the launch writes or
+    // what it says: `eyJ` starts every JSON web token.
+    let mut seen = vec![("output".into(), out.text())];
+    seen.extend(["tmux.log", "claude.args", "curl.args"].map(|name| {
+        (
+            fixture.root.join(name),
+            fixture.record(&fixture.root.join(name)),
+        )
+    }));
+    seen.extend(texts(&fixture.work.join("launch")));
+    for (path, text) in seen {
+        for secret in [BOT_TOKEN, "eyJ", "ghp_x"] {
+            assert!(!text.contains(secret), "{secret}: {}", path.display());
+        }
+    }
+
+    // A token under half an hour old is kept, and an older one renewed.
+    let calls = || {
+        fixture
+            .record(&fixture.root.join("curl.args"))
+            .lines()
+            .count()
+    };
+    assert_eq!(calls(), 2);
+    let renew = || run(&mut fixture.verb("app-token", &[]), "");
+    assert_eq!(renew().code, 0);
+    assert_eq!(calls(), 2);
+    age(&hosts, 31);
+    let out = run(
+        fixture.verb("app-token", &[]).env("AGENT_WORKER", "w5-1"),
+        "",
+    );
+    assert!(out.text().contains("never mints"), "{}", out.text());
+    assert_eq!(calls(), 2);
+    assert_eq!(renew().code, 0);
+    assert_eq!(calls(), 4);
+    // `-q` first: no `~/.curlrc` sees the signed request.
+    for line in fixture.record(&fixture.root.join("curl.args")).lines() {
+        assert!(line.starts_with("-q "), "{line}");
+    }
+    age(&hosts, 29);
+    assert_eq!(renew().code, 0);
+    assert_eq!(calls(), 4);
+    // Replaced, never written in place: a reader sees a whole file, and nobody else reads it.
+    age(&hosts, 31);
+    std::fs::set_permissions(&hosts, std::fs::Permissions::from_mode(0o644))
+        .expect("open the token file");
+    let inode = std::fs::metadata(&hosts).expect("the token file").ino();
+    assert_eq!(renew().code, 0);
+    let renewed = std::fs::metadata(&hosts).expect("the token file");
+    assert_ne!(renewed.ino(), inode);
+    assert_eq!(renewed.mode() & 0o777, 0o600);
+    age(&hosts, 31);
+    run(&mut fixture.verb("watch", &["--once"]), "");
+    assert_eq!(calls(), 8, "the watch renews it");
+}
+
+#[test]
+fn app_token_refuses_a_repository_whose_config_a_worker_writes() {
+    let fixture = app_fixture("app-pin");
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let out = run(&mut fixture.verb("app-token", &[]), "");
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(
+        out.text().contains("extensions.worktreeConfig"),
+        "{}",
+        out.text()
+    );
+    assert!(!fixture.work.join("gh-config/hosts.yml").exists());
+}
+
+#[test]
+fn with_no_github_app_the_worktrees_settings_env_is_left_alone() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
+    let fixture = Fixture::new("app-off-own");
+    fixture.worktree("issue-1");
+    let local = PathBuf::from(fixture.tree("issue-1")).join(".claude/settings.local.json");
+    write(&local, r#"{"env":{"GH_TOKEN":"mine"}}"#);
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn a_launch_with_an_app_refuses_what_would_give_the_worker_the_users_token() {
+    let fixture = app_fixture("app-refused");
+    let home = |path: &str| fixture.root.join("home").join(path);
+    write(&home("token"), FAKE_TOKEN);
+    let refused = |project: &str, why: &str| {
+        fixture.project_env(&format!("{APP}{project}"));
+        let out = fixture.launch(&["w5-1"]);
+        assert_ne!(out.code, 0, "{project}: {}", out.text());
+        assert!(out.text().contains(why), "{project}: {}", out.text());
+        assert_eq!(fixture.started_in(), "", "{project}: claude started");
+    };
+    refused("WORKER_GH_TOKEN_FILE=\"~/token\"\n", "empty one of the two");
+    let private = fixture.work.join("private").display().to_string();
+    let reads = |path: &str| format!("WORKER_ALLOWED_READS=\"{path}\"\n");
+    for path in [
+        "~",
+        "~/.netrc",
+        "~/.git-credentials",
+        "~/.config/git/credentials",
+        "~/Library/Keychains/login.keychain-db",
+        "~/.config/g*",
+        "~/.netr?",
+        "~/.netr[c]",
+        "~/x/../.netrc",
+        private.as_str(),
+    ] {
+        refused(&reads(path), "no allowRead may reopen");
+    }
+    write(&home(".config/gh/hosts.yml"), "oauth_token: x\n");
+    refused(&reads("~/.config/gh"), "no allowRead may reopen");
+    // The stores that a variable moves.
+    for (variable, under, store, allow) in [
+        ("GH_CONFIG_DIR", "moved", "moved/hosts.yml", "~/moved"),
+        ("XDG_CONFIG_HOME", "xdg", "xdg/gh/hosts.yml", "~/xdg/gh"),
+        (
+            "XDG_CONFIG_HOME",
+            "xdg",
+            "xdg/git/credentials",
+            "~/xdg/git/credentials",
+        ),
+    ] {
+        write(&home(store), "oauth_token: x\n");
+        fixture.project_env(&format!("{APP}{}", reads(allow)));
+        let mut command = fixture.command(&["w5-1"]);
+        command.env(variable, home(under));
+        let out = run(&mut command, "");
+        assert!(
+            out.text().contains("no allowRead may reopen"),
+            "{allow}: {}",
+            out.text()
+        );
+    }
+
+    // The worker's template, which a project may rewrite.
+    let template = fixture.repo.join(".claude/worker/worker-settings.json");
+    for (pointer, key, value, why) in [
+        ("", "env", json!({"GH_TOKEN": "anything"}), "sets GH_TOKEN"),
+        (
+            "/sandbox/filesystem",
+            "allowRead",
+            json!(["~/.netrc"]),
+            "no allowRead may reopen",
+        ),
+    ] {
+        let mut changed: Value = serde_json::from_str(SETTINGS).expect("the template is JSON");
+        changed.pointer_mut(pointer).expect("the object")[key] = value;
+        write(&template, &changed.to_string());
+        refused("", why);
+    }
+    write(&template, SETTINGS);
+
+    // A relative entry is read from the checkout.
+    write(&fixture.repo.join("moved/hosts.yml"), "oauth_token: x\n");
+    fixture.project_env(&format!("{APP}{}", reads("moved")));
+    let mut command = fixture.command(&["w5-1"]);
+    command.env("GH_CONFIG_DIR", fixture.repo.join("moved"));
+    let out = run(&mut command, "");
+    assert!(
+        out.text().contains("no allowRead may reopen"),
+        "{}",
+        out.text()
+    );
+
+    if !sandbox_refuses(Refused::ClaudeSettings) {
+        let settings = home(".claude/settings.json");
+        write(
+            &settings,
+            r#"{"sandbox":{"filesystem":{"allowRead":["~/.netrc"]}}}"#,
+        );
+        refused("", "no allowRead may reopen");
+        for (name, value) in [
+            ("GH_CONFIG_DIR", "/elsewhere"),
+            ("GH_TOKEN", "anything"),
+            ("GITHUB_TOKEN", "anything"),
+            ("SETTINGS_PAT", "ghp_in-a-settings-file"),
+        ] {
+            write(&settings, &format!(r#"{{"env":{{"{name}":"{value}"}}}}"#));
+            refused("", &format!("sets {name}"));
+        }
+        std::fs::remove_file(settings).expect("remove the settings");
+        // The worktree's own settings too, which the session loads.
+        for file in ["settings.json", "settings.local.json"] {
+            let file = PathBuf::from(fixture.tree("issue-1"))
+                .join(".claude")
+                .join(file);
+            for (text, why) in [
+                (r#"{"env":{"A_PAT":"github_pat_x"}}"#, "sets A_PAT"),
+                (
+                    r#"{"sandbox":{"filesystem":{"allowRead":["~/.netrc"]}}}"#,
+                    "no allowRead may reopen",
+                ),
+                ("not json", "is not JSON"),
+            ] {
+                write(&file, text);
+                refused("", why);
+            }
+            std::fs::remove_file(file).expect("remove the settings");
+        }
+        // Those launches minted a token before they were refused; a fresh one is kept.
+        std::fs::remove_file(fixture.work.join("gh-config/hosts.yml")).expect("remove the token");
+    }
+
+    write(
+        &fixture.root.join("curl.answer"),
+        r#"{"message":"Not Found"}"#,
+    );
+    refused(
+        "",
+        "GitHub refused /repos/acme/tool/installation: Not Found",
+    );
+    write(
+        &fixture.root.join("curl.answer"),
+        r#"{"id":42,"token":"ghs_a\nuser: x"}"#,
+    );
+    refused("", "not one word");
+    std::fs::remove_file(fixture.root.join("curl.answer")).expect("remove the answer");
+    refused("GITHUB_APP_ID=\"an-app\"\n", "numeric id");
+    write(&fixture.work.join("private/github-app.pem"), "no key\n");
+    refused("", "openssl failed");
+    std::fs::remove_file(fixture.work.join("private/github-app.pem")).expect("remove the key");
+    refused("", "no private key");
+
+    // With a keychain, `hosts.yml` holds no token: the launch goes on.
+    let fixture = app_fixture("app-keychain");
+    write(
+        &fixture.root.join("home/.config/gh/hosts.yml"),
+        "github.com:\n    user: someone\n",
+    );
+    fixture.project_env(&format!(
+        "{APP}WORKER_ALLOWED_READS=\"~/.config/gh/hosts.yml\"\n"
+    ));
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn post_runs_gh_with_the_bots_token_alone() {
+    let fixture = app_fixture("app-post");
+    executable(
+        &fixture.root.join("bin/gh"),
+        "#!/bin/sh\nprintf '%s\\n' \"$GH_TOKEN\" \"$*\" \"$GH_HOST\" \"${GIT_COMMON_DIR:+pinned}\" > \"$FAKE/post.env\"\n",
+    );
+    let post = |args: &[&str]| {
+        let mut command = fixture.verb("post", args);
+        command
+            .env("GH_TOKEN", "ghp_the-users")
+            .env("GH_HOST", "elsewhere.invalid");
+        run(&mut command, "")
+    };
+    let refused = |args: &[&str], why: &str| {
+        let out = post(args);
+        assert_ne!(out.code, 0, "{args:?}");
+        assert!(out.text().contains(why), "{args:?}: {}", out.text());
+        assert!(!out.text().contains(BOT_TOKEN), "{args:?}");
+        assert!(!fixture.root.join("post.env").exists(), "{args:?}");
+    };
+    let comment = ["issue", "comment", "5", "--body", "b"];
+    refused(&comment, "claude-hooks workers");
+    assert_eq!(run(&mut fixture.verb("app-token", &[]), "").code, 0);
+    for args in [
+        &["auth", "token"][..],
+        &["-R", "o/r", "alias", "list"],
+        &["config", "get", "git_protocol"],
+        &["extension", "list"],
+        &["ext", "list"],
+    ] {
+        refused(args, "gh's setup");
+    }
+    for args in [
+        &["pr", "review", "5", "--approve"][..],
+        &["pr", "-R", "o/r", "review", "-a", "5"],
+        &["pr", "review", "5", "--approve=true"],
+        &["pr", "review", "5", "-ab", "x"],
+        &["api", "repos/o/r/pulls/5/reviews", "-f", "event=APPROVE"],
+        &["pr", "review", "5", "--body", "x", "-a"],
+        &[
+            "api",
+            "repos/o/r/pulls/5/reviews",
+            "-F",
+            "input[event]=APPROVE",
+        ],
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation($e:E){submitPullRequestReview(event:$e)}",
+            "-f",
+            "e=APPROVE",
+        ],
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation{addPullRequestReview(event:APPROVE)}",
+        ],
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation($body:E){submitPullRequestReview(event:$body)}",
+            "-f",
+            "body=APPROVE",
+        ],
+        &["api", "repos/o/r/pulls/5/reviews", "-f=event=APPROVE"],
+        &["pr", "review", "5", "-bx", "-a"],
+    ] {
+        refused(args, "approves no PR");
+    }
+    for args in [
+        &["pr", "merge", "5", "--squash"][..],
+        &["api", "-X", "PUT", "repos/o/r/pulls/5/merge"],
+        &["api", "-X", "PUT", "repos/o/r/pulls/5/Merge"],
+        &["api", "-iXPUT", "-H", "a: b", "repos/o/r/pulls/5/merge"],
+        &["api", "--method=POST", "repos/o/r/merges", "-f", "base=b"],
+        &["api", "--silent", "repos/o/r/pulls/5/merge", "-X", "PUT"],
+        &["api", "graphql", "-F=query=mutation{mergePullRequest}"],
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation{disablePullRequestAutoMerge}",
+        ],
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation{enablePullRequestAutoMerge}",
+        ],
+        &["api", "graphql", "-f", "query=mutation{mergePullRequest}"],
+        &["api", "graphql", "-f", "query=mutation{mergeBranch}"],
+        &["api", "graphql", "-f", "query=mutation{enqueuePullRequest}"],
+    ] {
+        refused(args, "merges nothing");
+    }
+    age(&fixture.work.join("gh-config/hosts.yml"), 56);
+    refused(&comment, "claude-hooks workers");
+    // Written ahead of the clock, as after the clock stepped back.
+    std::fs::File::options()
+        .write(true)
+        .open(fixture.work.join("gh-config/hosts.yml"))
+        .and_then(|file| file.set_modified(SystemTime::now() + Duration::from_secs(3600)))
+        .expect("date the token ahead");
+    refused(&comment, "claude-hooks workers");
+    age(&fixture.work.join("gh-config/hosts.yml"), 54);
+    // A token file reached through a link is not read.
+    let (hosts, kept) = (
+        fixture.work.join("gh-config/hosts.yml"),
+        fixture.root.join("kept-hosts.yml"),
+    );
+    std::fs::rename(&hosts, &kept).expect("move the token file");
+    symlink(&kept, &hosts).expect("link the token file");
+    refused(&comment, "claude-hooks workers");
+    std::fs::rename(&kept, &hosts).expect("move it back");
+    let out = post(&comment);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        fixture.record(&fixture.root.join("post.env")),
+        format!("{BOT_TOKEN}\nissue comment 5 --body b\n\npinned\n")
+    );
+    for args in [
+        &["pr", "comment", "5", "--body", "a"][..],
+        &["pr", "create", "--draft", "--base", "main"],
+        &["pr", "review", "5", "--comment", "--body", "a"],
+        // A body is a value, whatever it says.
+        &["pr", "review", "5", "--comment", "--body", "- a rename"],
+        &["pr", "review", "5", "-c", "-b", "-a"],
+        &["pr", "review", "5", "-c", "-b- a rename"],
+        &[
+            "api",
+            "repos/o/r/pulls/5/comments/1/replies",
+            "-f",
+            "body=Fixed in src/merge_poll.rs, automerge and mergePullRequest",
+        ],
+        &["api", "repos/o/r/issues/5/comments", "-f", "body=APPROVE"],
+        &[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation($b:String!){addComment(body:$b)}",
+            "-f",
+            "b=the APPROVE event",
+        ],
+        &["api", "repos/o/r/issues/5/comments", "-f", "body=approve"],
+        &["api", "graphql", "-f", "query=mutation{addComment}"],
+    ] {
+        let out = post(args);
+        assert_eq!(out.code, 0, "{args:?}: {}", out.text());
+    }
+
+    std::fs::remove_file(fixture.root.join("post.env")).expect("remove the record");
+    fixture.project_env("");
+    refused(&comment, "GITHUB_APP_ID is unset");
+}
+
+#[test]
 fn an_empty_token_file_key_leaves_the_launch_as_it_was() {
     let fixture = Fixture::new("token-unset");
     fixture.worktree("issue-1");
@@ -4956,6 +5587,16 @@ fn a_ticket_id_the_record_does_not_allow_refuses_before_any_tmux_call() {
         assert!(out.stderr.contains(why), "{name}: {}", out.stderr);
         assert!(fixture.tmux_log().is_empty(), "{name} reached tmux");
     }
+}
+
+#[test]
+fn an_mcp_config_leaves_the_bots_gh_folder() {
+    let fixture = app_fixture("app-mcp");
+    let mcp = r#"{"mcpServers":{"t":{"command":"x","args":["${GH_CONFIG_DIR}"]}}}"#;
+    fixture.project_env(&format!("{APP}WORKER_MCP_CONFIG='{mcp}'\n"));
+    let settings = fixture.settings(&["w5-1"]);
+    let unset = settings["sandbox"]["credentials"]["envVars"].to_string();
+    assert!(!unset.contains("GH_CONFIG_DIR"), "{unset}");
 }
 
 #[test]

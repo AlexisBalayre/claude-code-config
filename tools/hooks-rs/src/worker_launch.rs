@@ -1,8 +1,10 @@
 use crate::added_lines::git_loud;
+use crate::app_token;
 use crate::common::{agent_work, git, lock_within, main_pin, Config};
 use crate::installed_plugins::{enabled, install_path, installed};
 use crate::plugin_dirs::{plugin_dir, PLUGINS};
 use crate::ready_check::gh_json_within;
+use crate::watch;
 use crate::worker_permission::{is_number, issue_of, ticket_id};
 use crate::worker_sign;
 use crate::worker_tmux::Tmux;
@@ -154,7 +156,7 @@ fn reserved(arg: &str) -> bool {
 
 // The user's credentials, which a worker could read and post in a comment on its own issue.
 // WORKER_ALLOWED_READS reopens to the sandbox what a worker needs of them.
-const DENIED_READS: [&str; 26] = [
+const DENIED_READS: [&str; 27] = [
     "~/.ssh",
     "~/.config/gh",
     "~/.aws",
@@ -182,6 +184,8 @@ const DENIED_READS: [&str; 26] = [
     "~/.azure",
     // macOS opens a keychain file in the reading process, so this deny covers its items.
     "~/Library/Keychains",
+    // Every project's state directory, where a GitHub App's key sits.
+    "~/.agent-work/*/private",
 ];
 
 /// The paths a worker's sandbox hides from reads, as `Read` deny patterns: a deny added to
@@ -287,6 +291,21 @@ pub(crate) fn launch_denies(main: &Path, work: &Path, mcp: &str) -> Vec<String> 
 pub(crate) fn denied_reads() -> Result<Vec<String>, String> {
     let mut paths = DENIED_READS.map(str::to_owned).to_vec();
     paths.extend(HIDDEN_NAMES.map(str::to_owned));
+    // By name too, for the readers of this list that take no glob.
+    let projects = std::env::var_os("HOME")
+        .and_then(|home| std::fs::read_dir(Path::new(&home).join(".agent-work")).ok());
+    paths.extend(
+        projects
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|project| {
+                let private = project.path().join("private");
+                private
+                    .is_dir()
+                    .then(|| private.into_os_string().into_string().ok())?
+            }),
+    );
     for (variable, stores) in MOVED_READS {
         let Some(value) = std::env::var_os(variable).filter(|value| !value.is_empty()) else {
             continue;
@@ -371,6 +390,31 @@ fn agent_socket(config: &Config) -> Result<Option<String>, String> {
         .ok_or_else(|| {
             format!("WORKER_SSH_AGENT_SOCK must name an existing socket by an absolute or ~/ path (got '{value}')")
         })
+}
+
+/// With the App, the worker's window unsets every variable that holds a GitHub token: its
+/// environment is the tmux server's, which the launcher does not see.
+const WITHOUT_TOKENS: &str = r#"for name in $(env | sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=(gh[pousr]_|github_pat_).*/\1/p'); do unset "$name"; done; unset GH_TOKEN GITHUB_TOKEN; exec "$@""#;
+
+const BOT_PROMPT: &str = "\nYour `gh` posts as the project's bot: never run `gh pr ready` or resolve a review thread; ask the lead to mark it ready, or to resolve the thread.\n";
+
+/// `<owner>/<name>` of origin's push URL: the one repository a worker writes to.
+pub(crate) fn origin_slug(main: &Path) -> Result<String, String> {
+    let url = git(main, &["remote", "get-url", "--push", "origin"]).unwrap_or_default();
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/'),
+        None => url.split_once(':'),
+    };
+    let slug = path.and_then(|(_, path)| path.strip_suffix(".git").unwrap_or(path).split_once('/'));
+    match slug {
+        Some((owner, name)) if valid_name(owner) && valid_name(name) => {
+            Ok(format!("{owner}/{name}"))
+        }
+        _ => Err(
+            "origin's push URL is no <host>:<owner>/<name> or <scheme>://<host>/<owner>/<name>"
+                .into(),
+        ),
+    }
 }
 
 /// The paths of `WORKER_GH_TOKEN_FILE`, the file holding the token a worker's `gh` uses: as
@@ -545,9 +589,9 @@ pub(crate) fn template(main: &Path, file: &str, built_in: &str) -> Result<String
     Ok(built_in.to_owned())
 }
 
-/// The text of `dir`'s `.claude/settings.json`, none when it has no such file.
-fn project_settings(dir: &Path) -> Option<String> {
-    let file = format!("{}/.claude/settings.json", dir.display());
+/// The text of `dir`'s `.claude/<name>`, a settings file, none when it has no such file.
+fn project_settings(dir: &Path, name: &str) -> Option<String> {
+    let file = format!("{}/.claude/{name}", dir.display());
     // A missing file passes. Anything else that is no readable UTF-8 regular file refuses: a
     // dangling link, a pipe or a device, a directory.
     if Path::new(&file)
@@ -940,6 +984,10 @@ pub fn run(args: &[String]) {
     // Before anything is created too.
     let agent = agent_socket(&config).unwrap_or_else(|error| refuse(&error));
     let token = token_file(&config).unwrap_or_else(|error| refuse(&error));
+    let app = app_token::app_id(&config);
+    if app.is_some() && token.is_some() {
+        refuse("GITHUB_APP_ID and WORKER_GH_TOKEN_FILE both give a worker's gh a token: empty one of the two")
+    }
     let read = |file: &str, built_in: &str| {
         template(&main, file, built_in).unwrap_or_else(|error| refuse(&error))
     };
@@ -1021,18 +1069,7 @@ pub fn run(args: &[String]) {
     }
     // The worker's permission hook passes a tracker call and a push for this repository only,
     // and a push only to a URL whose whole path is the repository.
-    let url = git(&main, &["remote", "get-url", "--push", "origin"]).unwrap_or_default();
-    let path = match url.split_once("://") {
-        Some((_, rest)) => rest.split_once('/'),
-        None => url.split_once(':'),
-    };
-    let slug = path.and_then(|(_, path)| path.strip_suffix(".git").unwrap_or(path).split_once('/'));
-    let repo = match slug {
-        Some((owner, name)) if valid_name(owner) && valid_name(name) => format!("{owner}/{name}"),
-        _ => refuse(
-            "origin's push URL is no <host>:<owner>/<name> or <scheme>://<host>/<owner>/<name>",
-        ),
-    };
+    let repo = origin_slug(&main).unwrap_or_else(|error| refuse(&error));
     let work = agent_work(".").unwrap_or_else(|| refuse("no state directory: set AGENT_WORK"));
     for dir in ["handoffs", "launch", "private", "logs"] {
         if let Err(error) = std::fs::create_dir_all(work.join(dir)) {
@@ -1046,6 +1083,21 @@ pub fn run(args: &[String]) {
         .unwrap_or_else(|_| exit(2))
         .display()
         .to_string();
+    // The token is made before the queue lock and the worktree, which a failure must not outlive.
+    let mut bot_denies = BTreeSet::new();
+    if let Some(id) = &app {
+        let work = Path::new(&work);
+        bot_denies = app_token::worker_denies(&main, work, &config, &settings)
+            .unwrap_or_else(|error| refuse(&error));
+        app_token::refresh(&main, work, id)
+            .unwrap_or_else(|error| refuse(&format!("the bot's token could not be made: {error}")));
+        if watch::down(&main, work) {
+            eprintln!(
+                "worker-launch: the bot's token lasts an hour; {}",
+                app_token::RENEWER
+            );
+        }
+    }
     // The lead's list of private names for `audit --terms` lives in private/: a worker that read
     // it could write around the audit, or post the names in a comment on its own issue. launch/
     // holds each worker's copy of the MCP config, which can hold tokens. Both are denied whole:
@@ -1196,8 +1248,19 @@ pub fn run(args: &[String]) {
         refuse_links(Path::new(&start)).unwrap_or_else(|error| refuse(&error));
     }
     // The worktree's own settings name its hooks.
-    let own_settings = project_settings(Path::new(&start));
-    let main_settings = project_settings(&main).unwrap_or_default();
+    let own_settings = project_settings(Path::new(&start), "settings.json");
+    if app.is_some() {
+        // The session loads the worktree's settings too, not only the main checkout's.
+        let local = project_settings(Path::new(&start), "settings.local.json");
+        let files: Vec<Value> = [&own_settings, &local]
+            .into_iter()
+            .flatten()
+            .filter_map(|text| serde_json::from_str(text).ok())
+            .collect();
+        app_token::check_settings(Path::new(&start), Path::new(&work), "", &files)
+            .unwrap_or_else(|error| refuse(&error));
+    }
+    let main_settings = project_settings(&main, "settings.json").unwrap_or_default();
     if own_settings.is_none() && !enabled(&main_settings, "guards").is_empty() {
         refuse(&format!("{start} has no .claude/settings.json, while the main checkout's enables guards, so the worker would start without the project's settings; commit that file to the trunk and merge the trunk into its branch"))
     }
@@ -1283,7 +1346,12 @@ pub fn run(args: &[String]) {
         .chain(cfg!(target_os = "macos").then(|| format!("{git_dir}/commondir")));
     // The `gh` configuration of a worker with a token: its own, since the user's folder is denied
     // and `gh` stops on a config it cannot read.
-    let gh_config = token.as_ref().map(|_| format!("{work}/gh-config"));
+    // With the App, it is the folder that holds the bot's token.
+    let gh_config = (token.is_some() || app.is_some()).then(|| {
+        app_token::config_dir(Path::new(&work))
+            .display()
+            .to_string()
+    });
     // All of .git/info, not only its attributes file: the sandbox follows links, so a worker
     // denied the file alone could swap in an info directory of its own. All of the worktree's
     // .claude: its hooks and status line run outside the sandbox from there, sessions load their
@@ -1371,7 +1439,7 @@ pub fn run(args: &[String]) {
     let mut named = BTreeSet::new();
     map.values()
         .for_each(|server| named_variables(server, &mut named));
-    let hidden: Vec<Value> = named
+    let mut hidden: BTreeSet<&String> = named
         .iter()
         .filter(|name| {
             !(SHELL_VARIABLES.contains(&name.as_str())
@@ -1380,8 +1448,13 @@ pub fn run(args: &[String]) {
                 // The agent's socket is opened to these commands.
                 || (agent.is_some() && name.as_str() == "SSH_AUTH_SOCK")
                 // The worker's own `gh` needs these.
-                || (token.is_some() && ["GH_TOKEN", "GH_CONFIG_DIR"].contains(&name.as_str())))
+                || (token.is_some() && name.as_str() == "GH_TOKEN")
+                || (gh_config.is_some() && name.as_str() == "GH_CONFIG_DIR"))
         })
+        .collect();
+    hidden.extend(&bot_denies);
+    let hidden: Vec<Value> = hidden
+        .into_iter()
         .map(|name| json!({"name": name, "mode": "deny"}))
         .collect();
     if !hidden.is_empty() {
@@ -1420,6 +1493,11 @@ pub fn run(args: &[String]) {
     // which every worker reads too. A worker running grant would grant its own request. The
     // spellings below must cover every one a loaded settings file allows: the checked-in
     // .claude/settings.json allows the lead's reads as `.claude/bin/claude-hooks <verb>`.
+    let bot_verbs: &[&str] = if app.is_some() {
+        &["app-token", "post"]
+    } else {
+        &[]
+    };
     for verb in [
         "board",
         "worker-launch",
@@ -1431,7 +1509,10 @@ pub fn run(args: &[String]) {
         "lead",
         "workers",
         "launch-tick",
-    ] {
+    ]
+    .iter()
+    .chain(bot_verbs)
+    {
         deny.extend([
             format!("Bash({exe} {verb} *)"),
             format!("Bash(claude-hooks {verb} *)"),
@@ -1521,7 +1602,7 @@ pub fn run(args: &[String]) {
     };
     write_or_refuse(
         &prompt_file,
-        &prompt
+        &(prompt
             .replace("@AGENT_WORK@", &work)
             .replace("@WORKER@", name)
             .replace("@LEAD@", &lead)
@@ -1530,7 +1611,8 @@ pub fn run(args: &[String]) {
             .replace("@TICKET_COMMENT@", &comment)
             .replace("@ISSUE@", issue)
             .replace("@WORKTREE@", start.strip_prefix(&trees).unwrap_or(&key))
-            .replace("@REPO@", &repo),
+            .replace("@REPO@", &repo)
+            + app.as_ref().map_or("", |_| BOT_PROMPT)),
     );
 
     // The cheap tier unless the lead names a model: most tickets need no more, and the worker
@@ -1556,6 +1638,7 @@ pub fn run(args: &[String]) {
                 .iter()
                 .flat_map(|[_, file]| ["sh", "-c", WITH_TOKEN, "sh", file]),
         )
+        .args(app.iter().flat_map(|_| ["sh", "-c", WITHOUT_TOKENS, "sh"]))
         .args(["claude", "--name", name])
         // A system prompt alone starts no turn. The first message sits between two single-value
         // options: after a variadic one such as --mcp-config, claude would read it as a value.

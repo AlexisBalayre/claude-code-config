@@ -6,7 +6,7 @@
 //! results: the watch appends nothing there, and takes no other action.
 
 use crate::common::{agent_work, ensure_dir, write_nofollow, Config};
-use crate::pinned;
+use crate::{app_token, pinned};
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
@@ -146,11 +146,11 @@ fn beat(main: &Path, work: &Path, log: &mut dyn Write) {
     }
 }
 
-/// One pass: `merge-poll`, then `board --changes --append`, each appending what it reports to the
-/// inbox. A command past `limit` ends the pass. Returns whether both commands succeeded, and beats
-/// when they did. A `healthy` watch, one whose last pass succeeded, also beats before each command
-/// until one fails: a slow command then does not show as down, and a watch that fails every cycle
-/// still does.
+/// One pass: `app-token` with a GitHub App set, then `merge-poll` and `board --changes --append`,
+/// which append what they report to the inbox. A command past `limit` ends the pass. Returns
+/// whether every command succeeded, and beats when they did. A `healthy` watch, one whose last
+/// pass succeeded, also beats before each command until one fails: a slow command then does not
+/// show as down, and a watch that fails every cycle still does.
 fn cycle(
     exe: &Path,
     main: &Path,
@@ -162,7 +162,12 @@ fn cycle(
     let mut ok = true;
     // `--append` has board write the lines to the inbox itself, before it moves its record: a
     // line the record has passed is then always in the inbox.
-    for args in [&["merge-poll"][..], &["board", "--changes", "--append"]] {
+    let mut steps = vec![&["merge-poll"][..], &["board", "--changes", "--append"]];
+    // First, so a slow command does not delay the workers' token.
+    if app_token::app_id(&Config::load(main)).is_some() {
+        steps.insert(0, &["app-token"]);
+    }
+    for args in steps {
         if healthy && ok {
             beat(main, work, log);
         }
