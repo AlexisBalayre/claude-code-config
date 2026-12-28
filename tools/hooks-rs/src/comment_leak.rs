@@ -34,11 +34,13 @@ pub fn refusal(payload: &Value) -> Option<String> {
     }
     let command = payload["tool_input"]["command"].as_str()?;
     let joined = command.replace("\\\n", " ");
-    // `shell_tokens` opens no `$(` or backtick inside double quotes.
+    // `shell_tokens` opens no `$(` or backtick inside double quotes, and `runs_comment` leaves out
+    // what a `<(` or a `>(` holds after `gh`.
     let code = without_quoted_heredocs(&joined);
     let substituted = code
-        .match_indices("$(")
-        .map(|(at, open)| substitution(&code[at + open.len()..]))
+        .match_indices('(')
+        .filter(|(at, _)| code[..*at].ends_with(['$', '<', '>']))
+        .map(|(at, _)| substitution(&code[at + 1..]))
         .chain(backticked(&code));
     if !std::iter::once(joined.as_str())
         .chain(substituted)
@@ -71,22 +73,31 @@ fn leak(text: &str) -> Option<String> {
 
 /// Whether a `gh` command of `text` posts a comment. Only a separator ends one, or the `)` of a
 /// parenthesis opened before `gh`: a redirect does not, and what a later parenthesis holds is left
-/// out. False for text that cannot be split into words.
+/// out, as is a redirect's target. In text that cannot be split, every `gh` among its bare words
+/// counts.
 fn runs_comment(text: &str) -> bool {
-    let Some(tokens) = shell_tokens(&text.replace('\n', " ; ")) else {
-        return false;
-    };
+    let text = text.replace('\n', " ; ");
     let posts = |words: &[String]| after_gh(words).is_some_and(posts_comment);
-    let (mut words, mut open) = (Vec::new(), 0);
+    let Some(tokens) = shell_tokens(&text) else {
+        let words: Vec<String> = text
+            .split(|c: char| c.is_whitespace() || "();<>|&\"'`".contains(c))
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect();
+        return (0..words.len()).any(|at| posts(&words[at..]));
+    };
+    let (mut words, mut open, mut target) = (Vec::new(), 0, false);
     for (token, operator) in tokens {
         if !operator {
-            if open == 0 {
+            if !std::mem::take(&mut target) && open == 0 {
                 words.push(token);
             }
             continue;
         }
-        // The `&` of `2>&1` and the `|` of `>|` belong to the redirect.
+        // The `&` of `2>&1` and the `|` of `>|` belong to the redirect, `&&` and `||` never do.
         let redirect = token.contains(['<', '>']);
+        target = redirect && !token.ends_with(['(', ')']);
+        let separates = !redirect || token.contains("&&") || token.contains("||");
         for c in token.chars() {
             let ends = match c {
                 '(' if after_gh(&words).is_some() => {
@@ -99,7 +110,7 @@ fn runs_comment(text: &str) -> bool {
                 }
                 ')' => after_gh(&words).is_some(),
                 ';' => open == 0,
-                '&' | '|' => open == 0 && !redirect,
+                '&' | '|' => open == 0 && separates,
                 _ => false,
             };
             if ends {

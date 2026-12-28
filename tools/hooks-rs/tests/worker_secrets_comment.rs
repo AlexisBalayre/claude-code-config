@@ -167,6 +167,9 @@ fn a_clean_comment_and_every_other_call_pass() {
         "gh api repos/o/r/pulls/5/comments 2>/dev/null | head".to_owned(),
         "gh api repos/o/r/pulls/5/comments > out.json; rm -f out.json".to_owned(),
         "git commit -m 'describe `gh pr comment`'".to_owned(),
+        "cat <<-'EOF' > notes\n\trun `gh pr review 5`\n\tEOF".to_owned(),
+        "cat << \"EOF\" > notes\nrun `gh pr review 5`\nEOF".to_owned(),
+        "gh api repos/o/r/issues -f title=t > comment.json".to_owned(),
         "git commit -m \"$(cat <<'EOF'\nfix: refuse a gh pr comment, see `gh pr review`\nEOF\n)\"".to_owned(),
         format!(
             "gh pr comment 5 --body 'see main:src{}'",
@@ -249,6 +252,16 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "echo \"a \\` b\" `gh pr comment 5 --body ok`",
         "echo \"it's `gh pr comment 5 --body ok`\"",
         "cat <<'EOF'\nnotes\nEOF\necho \"$(gh pr comment 5 --body ok)\"",
+        "cat <<-'EOF'\n\tnotes\n\tEOF\necho \"$(gh pr comment 5 --body ok)\"",
+        // A substitution that cannot be split is read by its bare words.
+        "url=\"$(gh pr comment 5 --body-file - <<EOF\nit's done\nEOF\n)\"",
+        "url=\"$(gh pr comment 5 --body-file - <<\\EOF\nit's done\nEOF\n)\"",
+        "gh issue -R $(cat $(ls repo)) comment 5 --body 'ok'",
+        "url=$(gh pr view 5 --json url) gh pr comment 5 --body ok",
+        "gh pr view 5 | gh pr comment 6 -F -",
+        "gh pr view 5 &&>log gh pr comment 6 --body ok",
+        "gh pr view 5 > >(gh pr comment 6 -F -)",
+        "echo 'x' `gh pr comment 5 --body ok`",
     ] {
         let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("cannot read"), "{reason}");
