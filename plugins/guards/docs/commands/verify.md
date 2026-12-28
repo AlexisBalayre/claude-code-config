@@ -10,7 +10,7 @@ What `verify` does in each kind of repository, and whose commands it runs. "Own"
 | Started in | `verify` | Commands |
 | --- | --- | --- |
 | A main checkout, or a linked worktree of one, inside `.worktrees/` or outside, except as in the next row | taken | main checkout's |
-| A main checkout, or a linked worktree of one, whose main folder lacks, or holds empty, the `.claude/project.env` that its branch commits, a git directory kept apart and named `.git` included | refused: the commands cannot be found. Restore the file, or, where the folder only keeps the git directory, move that to one not named `.git`. In the main checkout itself an uncommitted deletion is refused first as a dirty tree: restore it, do not commit it | |
+| A main checkout, or a linked worktree of one, whose main folder lacks the `.claude/project.env` that its branch commits, a git directory kept apart and named `.git` included | refused: the commands cannot be found. Restore the file, or, where the folder only keeps the git directory, move that to one not named `.git`. In the main checkout itself an uncommitted deletion is refused first as a dirty tree: restore it, do not commit it | |
 | A main folder without that file, where git cannot read what its branch committed (a branch with no commit included), or whose `.git` holds a `commondir` file or has `extensions.worktreeConfig` on | refused | |
 | A git directory kept apart and named `.git` whose branch commits no profile | taken | those of the folder that holds it, so none where it has no profile |
 | A checkout with a separate git directory not named `.git`, or a linked worktree of it outside its `.worktrees/` | taken | own |

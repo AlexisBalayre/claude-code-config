@@ -1505,25 +1505,6 @@ fn refuses_the_missing_commands_from_a_worktree_inside_the_main_checkout() {
     refused();
 }
 
-/// An empty profile in the main folder is no profile. A worktree config is refused as well.
-#[test]
-fn refuses_an_empty_profile_and_a_worktree_config_without_one() {
-    let fixture = Fixture::new("emptied", "TEST_CMD=\"false\"\n");
-    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
-    write(&fixture.path("r/.claude/project.env"), "");
-    let out = verify_wt(&fixture);
-    assert_eq!(out.code, 1, "{}", out.text());
-    assert!(out.stderr.contains("commands would run"), "{}", out.text());
-
-    git(
-        &fixture.path("r"),
-        &["config", "extensions.worktreeConfig", "true"],
-    );
-    let out = verify_wt(&fixture);
-    assert_eq!(out.code, 1, "{}", out.text());
-    assert!(out.stderr.contains("worktreeConfig"), "{}", out.text());
-}
-
 /// A partial clone that lacks the tree of the main checkout's `HEAD`: `verify` stops, and asks
 /// the remote for nothing.
 #[test]

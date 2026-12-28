@@ -101,8 +101,7 @@ pub fn run(args: &[String]) {
 /// folder does not hold. git answers the parent of a git directory kept apart and named `.git`,
 /// which is no checkout, for that directory's checkouts and their worktrees alike.
 pub fn refuse_hidden_commands(main: &Path) {
-    let profile = main.join(".claude/project.env").metadata();
-    if profile.is_ok_and(|found| found.is_file() && found.len() > 0) {
+    if main.join(".claude/project.env").is_file() {
         return;
     }
     let unread = |why: &str| -> ! {
@@ -124,7 +123,7 @@ pub fn refuse_hidden_commands(main: &Path) {
     match listed {
         Ok(out) if out.status.success() && out.stdout.is_empty() => {}
         Ok(out) if out.status.success() => {
-            eprintln!("verify: red: git names {} the main checkout, its branch commits .claude/project.env, and the folder holds none or an empty one, so none of the commands would run. If that folder only keeps the git directory, move it to one not named .git (git init --separate-git-dir=<folder> in your checkout, then git worktree repair); else restore the file.", main.display());
+            eprintln!("verify: red: git names {} the main checkout, its branch commits .claude/project.env, and the folder holds none, so none of the commands would run. If that folder only keeps the git directory, move it to one not named .git (git init --separate-git-dir=<folder> in your checkout, then git worktree repair); else restore the file.", main.display());
             exit(1);
         }
         _ => unread("git cannot read what it has committed"),
