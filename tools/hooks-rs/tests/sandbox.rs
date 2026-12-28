@@ -1451,6 +1451,100 @@ fn refuses_a_git_dir_kept_apart_that_would_hide_the_commands() {
     }
 }
 
+/// Runs `verify` in the fixture's worktree `wt`, with no sandbox.
+fn verify_wt(fixture: &Fixture) -> Output {
+    let mut command = hook("verify");
+    command
+        .current_dir(fixture.path("wt"))
+        .env("HOME", fixture.path("home"))
+        .env("VERIFY_SANDBOX", "off");
+    run(&mut command, "")
+}
+
+/// A `commondir` in the main checkout's `.git` names another repository, whose branch has no
+/// profile. A linked worktree outside `.worktrees/` still runs.
+#[test]
+fn reads_what_the_main_checkout_commits_past_a_planted_commondir() {
+    let fixture = Fixture::new("redirected", "TEST_CMD=\"false\"\n");
+    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+    git(&fixture.path(""), &["clone", "-q", "r", "decoy"]);
+    git(&fixture.path("decoy"), &["rm", "-q", ".claude/project.env"]);
+    git(&fixture.path("decoy"), &["commit", "-qm", "without"]);
+    // The main repository holds the decoy's objects too, so git could read its branch there.
+    git(&fixture.path("r"), &["fetch", "-q", "../decoy"]);
+    fs::remove_file(fixture.path("r/.claude/project.env")).expect("remove");
+    let decoy = fixture.path("decoy/.git").display().to_string();
+    write(&fixture.path("r/.git/commondir"), &format!("{decoy}\n"));
+    let out = verify_wt(&fixture);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("commondir"), "{}", out.text());
+}
+
+/// An empty profile in the main folder is no profile. Without one, a worktree config stops
+/// `verify` too.
+#[test]
+fn refuses_an_empty_profile_and_a_worktree_config_without_one() {
+    let fixture = Fixture::new("emptied", "TEST_CMD=\"false\"\n");
+    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+    write(&fixture.path("r/.claude/project.env"), "");
+    let out = verify_wt(&fixture);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("commands would run"), "{}", out.text());
+
+    git(
+        &fixture.path("r"),
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let out = verify_wt(&fixture);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("worktreeConfig"), "{}", out.text());
+}
+
+/// A partial clone that lacks the tree of the main checkout's `HEAD`: `verify` stops, and asks
+/// the remote for nothing.
+#[test]
+fn refuses_what_it_cannot_read_of_the_main_checkout_and_fetches_nothing() {
+    let fixture = Fixture::new("partial", "TEST_CMD=\"false\"\n");
+    let source = fixture.path("r");
+    git(&source, &["config", "uploadpack.allowFilter", "true"]);
+    git(&source, &["branch", "-q", "old"]);
+    write(&source.join("new"), "x\n");
+    git(&source, &["add", "-A"]);
+    git(&source, &["commit", "-qm", "new"]);
+    let url = format!("file://{}", source.display());
+    git(
+        &fixture.path(""),
+        &[
+            "clone",
+            "-q",
+            "--no-checkout",
+            "--filter=tree:0",
+            &url,
+            "partial",
+        ],
+    );
+    let partial = fixture.path("partial");
+    git(&partial, &["worktree", "add", "-q", "../wt", "origin/old"]);
+    let marker = fixture.path("fetched");
+    let upload = fixture.path("upload-pack");
+    executable(
+        &upload,
+        &format!("#!/bin/sh\n: >'{}'\nexit 1\n", marker.display()),
+    );
+    git(
+        &partial,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            &upload.display().to_string(),
+        ],
+    );
+    let out = verify_wt(&fixture);
+    assert!(!marker.exists(), "fetched: {}", out.text());
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("cannot read"), "{}", out.text());
+}
+
 /// The rows of `verify.md`'s table of repositories that no test above covers. Only the branch of
 /// `ahead` has a profile.
 #[test]
@@ -1480,6 +1574,9 @@ fn takes_and_refuses_each_layout_as_the_page_says() {
         &scratch.path("moved"),
         &["config", "core.worktree", &at("elsewhere")],
     );
+    fs::create_dir(scratch.path("held")).expect("make the folder");
+    let held = format!("--separate-git-dir={}", at("held/.git"));
+    git(&root, &["clone", "-q", held.as_str(), "lib", "kept"]);
     add("lib", "linked");
     add("sep", "separate-linked");
     add("sep", "sep/.worktrees/x");
@@ -1514,6 +1611,7 @@ fn takes_and_refuses_each_layout_as_the_page_says() {
     let verify = |tree: &str| verify_as(tree, "");
     for tree in [
         "ahead",
+        "kept",
         "linked",
         "sep",
         "separate-linked",

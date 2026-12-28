@@ -10,9 +10,11 @@ What `verify` does in each kind of repository, and whose commands it runs. "Own"
 | Started in | `verify` | Commands |
 | --- | --- | --- |
 | A main checkout, or a linked worktree of one, inside `.worktrees/` or outside, except as in the next row | taken | main checkout's |
-| A main checkout, or a linked worktree of one, whose main folder lacks the `.claude/project.env` that its branch commits, a git directory kept apart and named `.git` included | refused: the commands cannot be found. Restore the file, or, where the folder only keeps the git directory, move that to one not named `.git` | |
+| A main checkout, or a linked worktree of one, whose main folder lacks, or holds empty, the `.claude/project.env` that its branch commits, a git directory kept apart and named `.git` included | refused: the commands cannot be found. Restore the file, or, where the folder only keeps the git directory, move that to one not named `.git`. In the main checkout itself an uncommitted deletion is refused first as a dirty tree: restore it, do not commit it | |
+| A main folder without that file, where git cannot read what its branch committed (a branch with no commit included), or whose `.git` holds a `commondir` file or has `extensions.worktreeConfig` on | refused | |
+| A git directory kept apart and named `.git` whose branch commits no profile | taken | those of the folder that holds it, so none where it has no profile |
 | A checkout with a separate git directory not named `.git`, or a linked worktree of it outside its `.worktrees/` | taken | own |
-| A linked worktree under `.worktrees/` of a checkout with a separate git directory | refused outside a worker, taken in a worker's own run | own |
+| A linked worktree under `.worktrees/` of a checkout with a separate git directory not named `.git` | refused outside a worker, taken in a worker's own run | own |
 | A linked worktree of a bare repository, one cloned into `<dir>/.git` included | taken | own |
 | A bare repository's own folder, or the folder `<dir>` that holds a bare `<dir>/.git` | refused | |
 | With `core.worktree` elsewhere: a linked worktree | taken | own |
@@ -96,7 +98,7 @@ A skipped run stamps its own tree as any green run does, in the same format.
 The whole output goes to `logs/verify-<first 7 of the id>.log` in the state directory, which the next run of that head replaces, and the command prints the verdict and the log's path: `verify: tree <tree> of <head> is green. Sandbox: <what>.` and `log: <path>` on exit 0, or the last `verify: ` line (`verify: red: <gates>`, with ` -- failing: <names>` as for `verify`) and `log: <path>` on stderr, with the status of the run.
 The log opens without following a link and is refused when it has another hard link, and `logs` is refused when it is a link: a refusal exits 2 with `cannot write the log`, before any gate runs.
 The branch's code (install scripts, build script, tests) runs in [the sandbox](#the-sandbox).
-It refuses as `store` does.
+It refuses as `store` does, and, as `verify` does, where the commands cannot be found.
 
 Each locked gate step is announced by a `# step <nonce> <n>: <command>` line in the output, the nonce unique to the run, and the detail comes from the text after the red step's own marker, so a green step's output never names a red one and the markers of a nested verify in a step's output are ignored.
 The detail has no control character and at most 160 characters.

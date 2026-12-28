@@ -1504,6 +1504,21 @@ fn refuses_to_verify_without_the_commands_the_main_checkout_commits() {
 }
 
 #[test]
+fn reads_what_the_main_checkout_commits_past_a_replace_ref() {
+    let fixture = Fixture::new("lead-replaced");
+    let main = &fixture.main;
+    let head = git_stdout(main, &["rev-parse", "HEAD"]);
+    git(main, &["rm", "-q", ".claude/project.env"]);
+    let tree = git_stdout(main, &["write-tree"]);
+    let without = git_stdout(main, &["commit-tree", &tree, "-m", "without"]);
+    git(main, &["replace", &head, &without]);
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("commands would run"), "{}", out.text());
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+}
+
+#[test]
 fn refuses_all_but_a_full_commit_id() {
     let fixture = Fixture::new("lead-not-an-id");
     // The store holds SHA-1 ids alone.
