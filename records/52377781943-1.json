@@ -1,0 +1,268 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T20:26:13.239Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52377781943",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52377781943",
+  "actor": "AlexisBalayre",
+  "commit_sha": "3e6366f6d27765ff492c3d7d308c11f7eb5b7c42",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 647,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Over 800 changed lines of new shell parsing: the whole-change instance."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Depth lens over data reads, ordering and callers of changed functions."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Publication guard at a trust boundary: command recognition."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Leak patterns, file reads and MCP scanning."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New guard with its own test file: starting tier."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New command docs and comments to check against the written rules."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, under 1,000 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The PR claims one Done item of issue #596."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "128-149",
+      "description": "`without_quoted_heredocs` takes any `<<'WORD'` or `<<\"WORD\"` in a line for a real heredoc, even inside a quoted search pattern. It then drops every later line when `WORD` never closes. A `\"$(gh pr comment ...)\"` on a later line is never looked at, so the leak is posted unscanned. `push-gate` does not ask on this form either. Still open on 898e113: an unclosed heredoc now hides nothing, but quoted text with a space or one of `)|;&<>` after the delimiter still opens one, and the comment's own `EOF` can close it. `grep -rn \"cat <<'EOF' >\" docs` followed by `url=\"$(gh pr comment 5 --body \"$(cat <<'EOF'` ... `EOF` ... `)\")\"` posts the body unscanned. A `<<'EOF'` in a comment, or in the body of an unquoted heredoc, does the same.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "136",
+      "description": "Test adequacy: deleting `until = None;` (line 136) now passes the suite. The rows at test lines 265-266 used to catch it, but the new end-of-input append masks it: after the terminator, later lines go into `body` and are appended, so they are still scanned. No row opens a second quoted heredoc after a first one closes. Under the mutant that second body is scanned and a clean call is refused.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "265-294",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "gh-argument-parsing-looser-than-gh",
+      "description": "`read_apart` reads arguments more loosely than gh: any word `api` (a branch of that name) stops `--body-file` being read, so its text is posted unscanned; a `-F`/`--field` value is split at the first `=@` anywhere, so inline text before it goes unscanned or a clean call is refused; and a body starting with `-F` is taken for a file name. `unclustered` tests `api` and `review` the same way.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "238-255",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "graphql-query-file-field-not-seen",
+      "description": "A graphql query read by field (`-F query=@<file>`) holds neither `mutation` nor `--input`, so neither the file nor an inline `-f body=` is scanned. `push-gate` and `worker-permission` already stop this form today.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "307-321",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "input-json-escapes-not-decoded",
+      "description": "A `gh api --input` JSON file is scanned as raw bytes, so a home path written with `\\/` or an email written with `\\u0040` passes and is published decoded.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "39-43",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "substitution-search-ignores-single-quotes",
+      "description": "The `$(`, `<(` and `>(` search ignores single quotes, unlike `backticked`, so `git commit -m 'describe $(gh pr comment 5)'` is refused as an unreadable comment although nothing expands.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "103-112",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unmatched-paren-swallows-later-commands",
+      "description": "An unmatched `(` after a `gh` word, as in a `#` comment, stops later `;` and newlines from separating, so a following `gh pr comment` is not judged; `push-gate` still asks on that call.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "14",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "gh-verb-aliases-missing",
+      "description": "`VERBS` omits gh's aliases `new`, `ls` and `co`, so `gh pr new --label review ...` or `gh pr ls --label review | head` reads the label as the verb and is wrongly refused.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "11",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unreadable-refusal-advice",
+      "description": "The refusal advises putting a body with an apostrophe in a `handoffs/` file, but `worker-permission` sends a `--body-file` post to the grant route. A double-quoted inline body would pass both, so the message could offer that first.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": ".claude/project.env",
+      "line": "207-217",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Structure",
+      "description": "The comment on `WORKER_TRACKER_OWN_KEYS` does not say that every listed key but the first is now also scanned for leaks in every MCP call.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "73-76",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The doc comment of `runs_comment` says a redirect's target is left out, but only an output redirect's target is; a `<` or `<<<` target is kept.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets_comment.rs",
+      "line": "414-420",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-duplicates-refused-helper",
+      "description": "The `denied` closure rebuilds the file's `refused` helper; `refused(&work, \"mcp__t__save\", input).is_some()` does the same and also checks the exit code (-6 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets_comment.rs",
+      "line": "340-350",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-input-file-row",
+      "description": "The `handoffs/review.json` row is re-asserted unchanged on each escape iteration and adds no coverage beyond `q.json` and the `--input {leak}` row (about -4 lines).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 6.141060100000001,
+  "duration_ms": 244878,
+  "num_turns": 24,
+  "tokens": {
+    "input": 16,
+    "output": 20265,
+    "cache_read": 668520,
+    "cache_creation": 119141,
+    "total": 807942
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 90,
+      "output": 57996,
+      "cache_read": 2301298,
+      "cache_creation": 454926,
+      "cost_usd": 2.1262963000000004
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 62,
+      "output": 64629,
+      "cache_read": 1400629,
+      "cache_creation": 488362,
+      "cost_usd": 4.0147638
+    }
+  ],
+  "permission_denials": []
+}
