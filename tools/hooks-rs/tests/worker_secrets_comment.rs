@@ -62,6 +62,11 @@ fn a_comment_holding_a_leak_is_refused_by_its_kind_and_never_repeated() {
             format!("gh pr comment 5 -b'{leak}'"),
             format!("gh pr review 5 -cb'{leak}'"),
             format!("gh issue comment 5 --body 'file://{leak}'"),
+            // A quoted argument of punctuation, or empty, ends no command.
+            format!("gh api repos/o/r/issues/5/comments --jq '' -f body='{leak}'"),
+            format!("gh api repos/o/r/issues/5/comments --jq '()' -f body='{leak}'"),
+            format!("gh issue close 5 -r '' -c '{leak}'"),
+            format!("gh issue close 5 -r ';' -c '{leak}'"),
             // A repository's folder before the leak does not hide it.
             format!(
                 "gh pr comment 5 --body 'see src{} and {leak}'",
@@ -110,11 +115,25 @@ fn a_comment_holding_a_leak_is_refused_by_its_kind_and_never_repeated() {
         "/a/My%20Disk",
         "\u{1b}[?25h",
         "\u{1b}[1;1H",
+        // Codes whose escape byte was lost.
+        "[0m[35m",
+        "[35m[K",
+        "[2K",
+        "[m",
+        "error[0m",
     ] {
         let command = format!("gh pr comment 5 --body 'at {before}{HOME_PATH}'");
         let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("holding a path"), "{reason}");
     }
+}
+
+#[test]
+fn a_token_glued_to_its_option_is_refused() {
+    let work = TempDir::new("leak-glued");
+    let command = format!("gh pr comment 5 -bsk-{}", "a1".repeat(8));
+    let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
+    assert!(reason.contains("holding a token"), "{reason}");
 }
 
 #[test]
@@ -142,6 +161,10 @@ fn a_clean_comment_and_every_other_call_pass() {
         "n=$(gh api repos/o/r/pulls/5/comments --jq length); rm -f out.json".to_owned(),
         "gh pr comment 5 -bFixed".to_owned(),
         // A repository's own `home` folder is no home path.
+        format!(
+            "gh pr comment 5 --body 'see platform{h} and ./home/index.ts'",
+            h = concat!("/ho", "me/x")
+        ),
         format!(
             "gh pr comment 5 --body 'see src{}'",
             concat!("/ho", "me/index.ts")
@@ -190,6 +213,9 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "echo \"$(gh api -f body=\")\" repos/o/r/issues/5/comments)\"",
         "echo \"$(gh api repos/o/r/issues/$(cat n)/comments -f body=ok)\"",
         "echo \"$(gh api -f body=a\\) repos/o/r/issues/5/comments)\"",
+        "echo \"$(gh api -f body=\"\\\")\" repos/o/r/issues/5/comments)\"",
+        "echo \"$(/usr/bin/gh issue comment 5 --body ok)\"",
+        "echo \"$(GH issue comment 5 --body ok)\"",
     ] {
         let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("cannot read"), "{reason}");

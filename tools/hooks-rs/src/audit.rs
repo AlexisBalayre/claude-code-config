@@ -72,10 +72,8 @@ fn in_relative_path(before: &str) -> bool {
     let head = before.trim_end_matches(|c: char| c.is_alphanumeric() || "._-/@()[]~+".contains(c));
     let mut run = &before[head.len()..];
     // `](/x` and `f(/x` open a path of their own.
-    for open in ["(/", "[/"] {
-        if let Some(at) = run.rfind(open) {
-            run = &run[at + 1..];
-        }
+    if let Some(at) = run.rfind("(/") {
+        run = &run[at + 1..];
     }
     if run.starts_with("//") && (head.ends_with("http:") || head.ends_with("https:")) {
         return true;
@@ -84,16 +82,14 @@ fn in_relative_path(before: &str) -> bool {
     if head.ends_with(|c: char| "\\&,;?%".contains(c) || c.is_control() && !c.is_whitespace()) {
         return false;
     }
-    let run = run.trim_start_matches(['(', '[']);
-    // The end of a colour code, as `36m`.
-    let colour = run
-        .strip_suffix('m')
-        .is_some_and(|code| !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit()));
-    // `@/` is an import alias, `=@/` names a file.
-    run == "@" && !head.ends_with('=')
-        || !colour
+    let run = run.trim_start_matches('(');
+    // `./` is relative; `@/` is an import alias, `=@/` names a file.
+    run == "."
+        || run == "@" && !head.ends_with('=')
+        // A `[` never closed is a colour or erase code, as `[35m[K`, or unclear.
+        || run.rfind('[') <= run.rfind(']')
             && !run.starts_with(['-', '/'])
-            && !run.ends_with(['(', '['])
+            && !run.ends_with('(')
             && run.contains(|c: char| c.is_ascii_alphanumeric())
 }
 

@@ -3,7 +3,7 @@
 
 use crate::audit::leak_kind;
 use crate::common::{agent_work, project_dir, Config};
-use crate::worker_permission::{basename, literal_words, shell_words};
+use crate::worker_permission::{basename, literal_words, shell_tokens};
 use serde_json::Value;
 use std::path::Path;
 
@@ -33,12 +33,12 @@ pub fn refusal(payload: &Value) -> Option<String> {
     }
     let command = payload["tool_input"]["command"].as_str()?;
     let joined = command.replace("\\\n", " ");
-    let words = shell_words(&joined.replace('\n', " ; "))?;
-    let separator = |word: &String| word.chars().all(|c| "();<>|&".contains(c));
-    let posts = words
-        .split(separator)
-        .any(|segment| after_gh(segment).is_some_and(posts_comment));
-    // `shell_words` opens no `$(` inside double quotes.
+    let tokens = shell_tokens(&joined.replace('\n', " ; "))?;
+    let posts = tokens.split(|(_, operator)| *operator).any(|segment| {
+        let words: Vec<String> = segment.iter().map(|(word, _)| word.clone()).collect();
+        after_gh(&words).is_some_and(posts_comment)
+    });
+    // `shell_tokens` opens no `$(` inside double quotes.
     let substituted = joined.match_indices("$(").any(|(at, open)| {
         let words: Vec<String> = substitution(&joined[at + open.len()..])
             .split_whitespace()
