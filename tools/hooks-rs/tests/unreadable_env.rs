@@ -124,6 +124,17 @@ fn a_link_that_points_nowhere_is_no_missing_file() {
 }
 
 #[test]
+fn a_link_through_a_file_is_no_missing_file() {
+    let (_tmp, repo) = repo("env-through");
+    fs::remove_file(repo.join(".claude/project.env")).expect("remove the profile");
+    write(&repo.join("plain"), "");
+    symlink(repo.join("plain/x"), repo.join(".claude/project.env")).expect("link");
+    let out = call(hook("pre-commit"), &repo, "");
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    names_the_file("pre-commit", &out);
+}
+
+#[test]
 fn git_safety_leaves_the_commands_that_repair_the_file() {
     let (_tmp, repo) = repo("env-repair");
     spoil(&repo, Broken::Closed);
@@ -202,8 +213,37 @@ fn the_board_table_says_so_and_goes_on_but_its_records_stop() {
         assert_eq!(out.code, 0, "{how:?}: {}", out.stderr);
         assert!(out.stdout.contains("#1 "), "{how:?}: {}", out.stdout);
         names_the_file("board", &out);
-        let out = fixture.board(&["--changes"]);
-        assert_eq!(out.code, 2, "{how:?}: {}", out.stdout);
-        names_the_file("board --changes", &out);
+        // The branch prefix is unknown, so the workers' window tree is left as it was.
+        assert!(!fixture.tmp.path().join("work/board-prs.json").exists());
+        let sent = fixture.tmp.path().join("sent").display().to_string();
+        for records in [&["--changes"][..], &["--notify", &sent]] {
+            let out = fixture.board(records);
+            assert_eq!(out.code, 2, "{how:?} {records:?}: {}", out.stdout);
+            names_the_file("board", &out);
+        }
     }
+}
+
+#[test]
+fn a_command_that_only_reports_says_so_and_goes_on() {
+    let (tmp, repo) = repo("env-reports");
+    spoil(&repo, Broken::NotUtf8);
+    fs::create_dir(repo.join("logs")).expect("logs");
+    let mut retro = hook("cost-retro");
+    retro.args(["--dir", "logs"]);
+    let out = call(retro, &repo, "");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    names_the_file("cost-retro", &out);
+
+    let body = tmp.path().join("pr.md");
+    write(&body, "## Merge danger\n");
+    let mut check = hook("ready-check");
+    check.arg("--body-file").arg(&body);
+    let out = call(check, &repo, "");
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stdout.contains("FAIL body:") && out.stdout.contains("cannot read"),
+        "{}",
+        out.stdout
+    );
 }

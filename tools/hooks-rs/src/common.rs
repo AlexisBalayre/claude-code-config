@@ -488,14 +488,12 @@ impl Config {
             Ok(text) => return Ok(Config::parse(&text)),
             Err(error) => error,
         };
-        // A link that points nowhere also answers NotFound, and `.claude` may be a file, as
-        // a Linux sandbox can leave one.
+        // A link that points nowhere answers the same as a missing file, and `.claude` may be a
+        // file, as a Linux sandbox can leave one.
         let dangles = |at: &Path| at.is_symlink() && !at.exists();
-        let missing = match error.kind() {
-            ErrorKind::NotFound => !dangles(&path) && !path.parent().is_some_and(dangles),
-            ErrorKind::NotADirectory => true,
-            _ => false,
-        };
+        let missing = matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+            && !path.is_symlink()
+            && !path.parent().is_some_and(dangles);
         if missing {
             return Ok(Config::parse(""));
         }

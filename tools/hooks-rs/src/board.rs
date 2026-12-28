@@ -700,13 +700,10 @@ pub fn run(args: &[String]) {
         .map(|(pr, (_, word, _, _))| (pr, word.as_str()));
     // The board is whole without it: only the tree shows what it holds.
     // A guessed prefix would save a wrong tree.
-    let saved = if unread {
-        Ok(())
-    } else {
-        worker_tree::save(&work, &prefix, words)
-    };
-    if let Err(error) = saved {
-        eprintln!("board: the window tree keeps its older PR states: {error}");
+    if !unread {
+        if let Err(error) = worker_tree::save(&work, &prefix, words) {
+            eprintln!("board: the window tree keeps its older PR states: {error}");
+        }
     }
     let mut overlap = Overlap::default();
     let mut pr_branches = Vec::new();

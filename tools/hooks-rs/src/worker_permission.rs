@@ -1172,7 +1172,6 @@ pub fn run() {
     // The launcher names the repository in the session's environment, which no call of the
     // worker's can change.
     let repo = std::env::var("AGENT_GH_REPO").unwrap_or_default();
-    // The keys are read from the main checkout: a worktree's project.env is its branch's copy.
     let flat = command.replace('\n', ";");
     // The settings by any path that can reach them: the directory itself, a `.` or empty segment
     // on the way, a glob in the file's name, an expansion that can spell `..` (in a path under
@@ -1195,6 +1194,7 @@ pub fn run() {
     {
         allow();
     }
+    // The keys are read from the main checkout: a worktree's project.env is its branch's copy.
     let config = Config::read_main(project_dir()).unwrap_or_else(|reason| {
         deny(&format!(
             "rule: project.env. {reason} Only the lead or the user can repair it."
