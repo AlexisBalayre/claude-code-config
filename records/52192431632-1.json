@@ -1,0 +1,130 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T00:10:22.160Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52192431632",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52192431632",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f5cff948655062c4771949763304fef5c9dfb4b0",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 630,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Sandbox path-walking logic changed across 4 files, above the small-change floor."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The delta changes the check that keeps planted repository programs from running outside the verify sandbox."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Source and tests changed in a fix PR."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Command doc and code comments changed."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "8da4977acb44ebfec6f249672cd4664a3a8b604c",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "1068-1073, 480-517, 846-852, 1043-1059, 1170-1177",
+      "description": "The `removed` exemption covers only the pin of the worktree folder itself. `live_secrets` also walks into that worktree and pins each `.env*` or `credentials*` file in it, and those pins have no `admin`. Removing a worktree that holds such a file, even a committed `.env.example`, during a run in the main checkout therefore still ends red with \"a step moved or replaced …\". On Linux, a sandbox started after the removal also still carries mount arguments for the missing folder.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "267-276",
+      "description": "The new check looks only at links that `PWD` spells out. A link that another link's target goes through is never examined.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "270-276",
+      "description": "Test adequacy: no test fails if `|| !reached` is dropped, i.e. the mutant `.find(|left| !holds(left) && ours(left))` passes. So does `let reached = checkout_above(&cwd).is_some();`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "1113",
+      "description": "Test adequacy: no test fails if `\"--bind\" |` is dropped from `\"--bind\" | \"--ro-bind\" => 3`, i.e. the mutant `\"--ro-bind\" => 3` passes.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.8520398,
+  "duration_ms": 141035,
+  "num_turns": 24,
+  "tokens": {
+    "input": 14,
+    "output": 12809,
+    "cache_read": 362096,
+    "cache_creation": 77444,
+    "total": 452363
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 42,
+      "output": 23610,
+      "cache_read": 766897,
+      "cache_creation": 218981,
+      "cost_usd": 0.9764921999999999
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 22,
+      "output": 15645,
+      "cache_read": 224548,
+      "cache_creation": 103530,
+      "cost_usd": 0.8755476000000001
+    }
+  ],
+  "permission_denials": []
+}
