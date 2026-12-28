@@ -46,4 +46,4 @@ paths:
 
 - A guard: what it refuses, what it lets through, and that an input it cannot parse is refused.
 - A path or name from a worker or a PR: a link, a `..`, a hostile quoting.
-- A shell script or parser that runs on macOS and Linux: CI runs Linux only, so test the macOS case on a Mac.
+- A shell script or parser that runs on macOS and Linux: test the macOS case on a Mac, unless the crate's tests run it and the change is on the Scope list of `hooks-rs.yml`, whose `Sandbox (macOS)` job then runs them on macOS.
