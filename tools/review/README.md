@@ -101,8 +101,9 @@ PR's own tests and typecheck, so a catch is the reviewers' alone. The cases are 
 replace them with yours.
 
 ```sh
-cd tools/review && pnpm exec tsx src/review-eval.script.ts                      # print the plants, spend nothing
-cd tools/review && pnpm exec tsx src/review-eval.script.ts --run [--pipeline <ref>] [--budget <usd>] [--case <id>]
+cd tools/review
+pnpm exec tsx src/review-eval.script.ts                      # print the plants, spend nothing
+pnpm exec tsx src/review-eval.script.ts --run [--pipeline <ref>] [--budget <usd>] [--case <id>]
 ```
 
 `--run` opens a draft PR per case under the replayed PR's own title and body, with the plant folded

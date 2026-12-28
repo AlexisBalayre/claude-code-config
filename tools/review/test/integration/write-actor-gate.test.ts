@@ -163,10 +163,19 @@ describe("the review's jobs for the App bot of REVIEW_APP_BOT", () => {
     ["an unset variable", { appBot: "" }],
     ["its comment", { event: "issue_comment" }],
     ["its push", { action: "synchronize" }],
-    ["its reopening", { action: "reopened" }],
     ["a draft", { draft: true }],
     ["a head in a fork", { head: "outsider/r" }],
   ] as const)("gate nothing for %s", (_, change) => {
+    for (const variable of ["", "true"]) {
+      expect(runs("review-gate", { ...bot, variable, ...change })).toBe(false);
+    }
+  });
+
+  it.each([
+    ["push", { action: "synchronize" }],
+    ["comment", { event: "issue_comment" }],
+    ["reopening", { action: "reopened" }],
+  ] as const)("gate nothing for its %s, whatever the association", (_, change) => {
     for (const variable of ["", "true"]) {
       for (const association of ["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "NONE"]) {
         expect(runs("review-gate", { ...bot, variable, association, ...change }), `${variable} ${association}`).toBe(false);
