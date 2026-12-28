@@ -1,0 +1,207 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T14:54:27.167Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52318489573",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52318489573",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ed2d9c44f46822d82d1db8b8a89fa80d2282373e",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 648,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Hand-written shell-text parser in a guard; 5 files, so above the small-change floor."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The delta rewrites what the push gate denies, a trust boundary."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New parser source with added tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A command doc, the skeleton security model and new comments changed."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "The important findings sit in a trust-boundary guard."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "dc33df52ce8b2330e347996b7ca987940450e215",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "502-521",
+      "description": "The second reading of `gh_posts` removes only a string that is exactly `\"$(…)\"`, and removes it with its contents. This has two effects: A string with text around the substitution still hides the write after it. A `gh` write inside a removed `\"$(…)\"` disappears from the second reading, while the first reading is already blinded by the heredoc, comment or string before it. In both cases the call gets the generic `ask`, not the deny that names `claude-hooks post`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "510",
+      "description": "Test adequacy: removing the `\\\\.|` alternative from the comment regex passes the suite. An escaped quote then opens a false string, and a later quoted `#` hides the write.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "253",
+      "description": "Test adequacy: the mutant `word.contains(\"/merge\")`, with `to_ascii_lowercase()` dropped, passes the suite.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "522-531",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "escape-before-gh-word-cancels-deny",
+      "description": "`gh_scan` returns `(false, false)` for the whole text when a backslash is followed by a word ending in `gh`. `unhidden` now feeds it such text in two new ways: it rewrites `\\|high` to `\\Qhigh`, and it keeps the contents of each `\"$(…)\"`, which the old regex removed. Writes that `dc33df5` denied now get only the generic `ask`.",
+      "body": "**An escape before a word ending in `gh` (`\\|high`, `\\nhigh`, `\\bgh\\b`) now turns the deny back into an ask**\n\nTicket #595: \"With the setting on, a hook refuses a lead's comment, issue or PR made with the user's login and names the command to use\".\n\n[`gh_scan`](https://github.com/AlexisBalayre/claude-code-config/blob/ed2d9c44f46822d82d1db8b8a89fa80d2282373e/tools/hooks-rs/src/push_gate.rs#L413-L423) returns `(false, false)` for the whole text as soon as a `\\` is followed by word characters ending in `gh`. The second value is `posts`, so this early return discards every write in the text. [`unhidden`](https://github.com/AlexisBalayre/claude-code-config/blob/ed2d9c44f46822d82d1db8b8a89fa80d2282373e/tools/hooks-rs/src/push_gate.rs#L522-L531) now triggers it in two ways the old reading did not.\n\n**The escaped separator becomes a letter.** `\\|high` is rewritten to `\\Qhigh`:\n\n```sh\n# collect the findings\ngrep -n \"medium\\|high\" review.md\ngh issue comment 5 --body b\n```\n\n**The contents of a `\"$(…)\"` are now scanned**, so an escape in them cancels the write outside:\n\n```sh\nB=\"$(grep \"medium\\|high\" review.md)\"; gh pr comment 5 --body \"$B\"\nB=\"$(printf 'Severity:\\nhigh')\"; gh pr comment 5 --body \"$B\"\nN=\"$(grep -c '\\bgh\\b' README.md)\"; gh issue comment 5 --body \"$N\"\n```\n\nAll four were denied at `dc33df5`. They now get the generic `ask`, which does not name `claude-hooks post`, and approving it posts under your login. `push-gate.md` declares no such limit.\n\n**Fix:** let an unlisted `gh` set `listed` to false without ending the scan, so `posts` is still computed. The [backslash-newline check](https://github.com/AlexisBalayre/claude-code-config/blob/ed2d9c44f46822d82d1db8b8a89fa80d2282373e/tools/hooks-rs/src/push_gate.rs#L390-L395) above returns the same pair and needs the same change. Changing only the `Q` placeholder would fix the first two commands, not the last two. Add these commands to `with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line`.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "551",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-comment-after-newline",
+      "description": "Test adequacy: dropping '\\n' from the comment predicate (`out.ends_with([' ', '\\t', ';', '&', '|', '(', ')'])`) passes the suite. No App deny row has an unindented `#` after the first line. Rows 218, 228, 230 and 240-245 start the command with it, row 219 indents it and row 246 puts it after `;`.",
+      "body": "**No test pins a comment at the start of a later line**\n\nDropping `'\\n'` from the [comment predicate](https://github.com/AlexisBalayre/claude-code-config/blob/ed2d9c44f46822d82d1db8b8a89fa80d2282373e/tools/hooks-rs/src/push_gate.rs#L551) passes the suite. This is a common comment shape, and with the mutant the write below it is only asked. `docs/conventions/testing.md` §Focus: a guard is tested on what it refuses.\n\nAdd to the deny list of `with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line`:\n\n```rust\n\"echo a\\n# the user's answer\\ngh issue comment 5 --body b\",\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "523-545",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-unhidden-quoting-arms",
+      "description": "Test adequacy: four mutants of the quoting arms pass the suite. (a) `'\\\\' if !quoted =>`. (b) The `$'` arm moved above `_ if quoted`. (c) The `'` arm moved above `_ if quoted`. (d) `out.push('Q')` removed from the `$'` arm. No deny row has an escaped quote, `$'` or an apostrophe inside double quotes (outside a removed heredoc body), or a `#` glued to a `$'…'` string.",
+      "body": "**The quoting rules inside `unhidden` are not pinned**\n\nEach of these changes to [the quoting arms](https://github.com/AlexisBalayre/claude-code-config/blob/ed2d9c44f46822d82d1db8b8a89fa80d2282373e/tools/hooks-rs/src/push_gate.rs#L523-L545) passes the suite. `docs/conventions/testing.md` §Focus: a guard is tested on what it refuses.\n\n- (a) the `'\\\\'` arm applies only outside double quotes;\n- (b) the `$'` arm moves above `_ if quoted`;\n- (c) the `'` arm moves above `_ if quoted`, so an apostrophe in a double-quoted string opens a false string;\n- (d) `out.push('Q')` is removed from the `$'` arm.\n\nAdd to the deny list of `with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line`, one row per mutant in that order:\n\n```rust\n\"# note\\necho \\\"a \\\\\\\" #b\\\"; gh issue comment 5 --body b\",\n\"# note\\necho \\\"costs $'\\\"; gh issue comment 5 --body b\",\n\"B=\\\"the user's $(date)\\\"; gh pr comment 5 --body \\\"$B\\\"\",\n\"# note\\necho $'a'#b; gh issue comment 5 --body b\",\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "529",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-sibling-substitutions",
+      "description": "Test adequacy: keeping only the last substitution's commands (`ran` replaced instead of appended to) passes the suite; no deny row has a hidden write in the first of two substitutions.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "526-551",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-unhidden-character-sets",
+      "description": "Test adequacy: only some members of the comment-predicate set and of the escape set `\" ;&|()\"` are pinned, so dropping tab, `&`, `|` or a parenthesis passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "514-562",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "undeclared-ask-only-shapes",
+      "description": "Backtick substitutions, an unquoted `GH_REPO=$(…) gh …` prefix, a one-line `case` arm and a function body still get only the generic `ask`, and `push-gate.md` does not name these limits.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/push_gate_gh.rs",
+      "line": "210, 231-246",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/testing.md test names",
+      "description": "The test name `with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line` no longer covers its new rows, several of which have neither and test substitutions.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.9569783999999992,
+  "duration_ms": 393313,
+  "num_turns": 20,
+  "tokens": {
+    "input": 12,
+    "output": 17663,
+    "cache_read": 394337,
+    "cache_creation": 85243,
+    "total": 497255
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 36,
+      "output": 38460,
+      "cache_read": 825259,
+      "cache_creation": 237876,
+      "cost_usd": 1.1897524000000002
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 48,
+      "output": 48661,
+      "cache_read": 727095,
+      "cache_creation": 329679,
+      "cost_usd": 2.7672259999999995
+    }
+  ],
+  "permission_denials": []
+}
