@@ -436,6 +436,20 @@ fn a_beat_is_not_written_through_a_link_at_its_path() {
 }
 
 #[test]
+fn a_beat_is_not_written_through_a_linked_log_folder() {
+    let fixture = LeadRepo::new("watch-logs-link");
+    serve(&fixture);
+    let elsewhere = fixture.tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("make the folder");
+    let work = fixture.tmp.path().join("work");
+    std::fs::create_dir_all(&work).expect("make the state directory");
+    std::os::unix::fs::symlink(&elsewhere, work.join("logs")).expect("plant the link");
+    let out = watch_once(&fixture);
+    assert!(out.stderr.contains("logs/watch.beat: "), "{}", out.text());
+    assert!(!elsewhere.join("watch.beat").exists(), "{}", out.text());
+}
+
+#[test]
 fn a_worker_with_no_pr_sees_the_watch_down_on_the_screen() {
     let fixture = LeadRepo::new("watch-worker-screen");
     fixture.serve(&[], &head_state("SUCCESS", "x", &[]));

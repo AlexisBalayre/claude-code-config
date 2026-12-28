@@ -259,6 +259,26 @@ mod tests {
         !found && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
     }
 
+    /// The temporary beat is written without following a link, under this process's own name,
+    /// and removed when the write fails.
+    #[test]
+    fn a_beat_is_not_written_through_a_link_at_its_temporary_name() {
+        let dir = folder("new-link");
+        script(&dir, "merge-poll", "exit 0\n");
+        script(&dir, "board", "exit 0\n");
+        let target = dir.join("target");
+        fs::write(&target, "kept\n").expect("write the target");
+        fs::create_dir_all(dir.join("logs")).expect("create logs/");
+        let link = dir.join(format!("logs/watch.beat.{}", std::process::id()));
+        std::os::unix::fs::symlink(&target, &link).expect("plant the link");
+        let (ok, log) = pass(&dir, 60, false);
+        assert!(ok && log.contains("logs/watch.beat: "), "{log}");
+        assert_eq!(fs::read_to_string(&target).expect("target"), "kept\n");
+        assert!(!dir.join("logs/watch.beat").exists(), "no beat");
+        assert!(fs::symlink_metadata(&link).is_err(), "the link is removed");
+        fs::remove_dir_all(&dir).expect("remove the directory");
+    }
+
     /// The signal is sent from the forked child, so it lands while `spawn` runs. The test runs
     /// itself again, for that process to die of it.
     #[test]
