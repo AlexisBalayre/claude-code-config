@@ -1,6 +1,6 @@
 <!-- House style: the pr-description skill.
-     Title: <type>(<scope>): <summary> (<KEY>-NNN)   80 chars max, no trailing period.
-     The ticket key is optional: a PR with no ticket has none. -->
+     Title: <type>(<scope>): <summary> (<id>)   80 chars max, no trailing period.
+     The ticket id is optional: a PR with no ticket has none. -->
 
 ## Goal
 
@@ -30,6 +30,7 @@
      Part of #N    the ticket stays open after the merge.
      Refs #N       the PR only mentions the ticket.
      No issue      the PR has no ticket.
+     With TRACKER_ID_PATTERN set, a tracker ticket's id replaces #N, with no #.
      Then a blank line and, last, the proof:
      Proof: <test|check|removal>: <evidence>
      test: a test that fails without the fix. check: a manual or browser check, required for
