@@ -1,0 +1,311 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T01:52:59.390Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52204151564",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52204151564",
+  "actor": "AlexisBalayre",
+  "commit_sha": "dda665bdcf245d6b9e3902fc9ea8960d80951b7b",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 647,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New command parsing and path matching at about 690 changed lines; also carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "A hook that guards what workers publish is a trust boundary."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Changed source with its own test suite; standard starting tier."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Changed docs and refusal messages to check against the written rules."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, under 1,000 changed lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The PR is part of issue 596 and claims one Done item."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Six importants in a guard at a trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "62-74",
+      "description": "`home_path()` drops any match that follows a letter, digit, `.`, `_` or `-`, apart from six listed prefixes. Real home paths that the previous head refused now pass: `-I/home/alice/include`, `_/home/alice/x_`, a colour code before the path, `\\u000a/home/alice` in JSON, `/usr/home/alice`, `/c/Users/alice`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "91",
+      "description": "Test adequacy: double-quote tracking in `substitution()` is not pinned. The suite still passes the mutant `(None, '\\'') => quote = Some(c),` (was `(None, '\\'' | '\"')`). With it, a `)` inside a double-quoted argument ends the substitution early, and the posting call passes unscanned.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "37",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "empty-word-splits-gh-command",
+      "description": "`separator` is true for an empty word (`all` on no characters), so a quoted empty argument splits the gh command in two: `gh api repos/o/r/issues/5/comments --jq '' -f body='<leak>'` and `gh issue close 5 -r '' -c '<leak>'` are not seen as comments and pass unscanned. Requiring `!word.is_empty()`, as `split_commands` does, closes it.",
+      "body": "**A quoted empty argument splits the `gh` command, so the comment is never scanned.**\n\n`separator` uses `word.chars().all(..)`, which is true for the empty word that `shell_words` emits for `''`:\n\n- `gh api repos/o/r/issues/5/comments --jq '' -f body='<leak>'`: the segment with `gh` has no field option, and the segment with the field has no `gh`.\n- `gh issue close 5 -r '' -c '<leak>'`: `-c` falls outside the `gh` segment.\n\nBoth are single, literal `gh` calls of forms `worker-secrets.md` says are read, so they pass and publish the leak.\n\nRequiring `!word.is_empty()`, as `split_commands` does, fixes `''` only. A quoted argument made only of `();<>|&` (such as `--jq '()'`) splits the same way, because `shell_words` drops the quoting. Please cover both, with a test row for each.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/dda665bdcf245d6b9e3902fc9ea8960d80951b7b/tools/hooks-rs/src/comment_leak.rs#L37-L40",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "89",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "colour-code-without-esc-reads-as-relative-path",
+      "description": "A home path pasted from coloured output whose ESC bytes were lost still passes when more than one code, or any code but `[<digits>m`, comes before it (`[0m[35m/home/alice/x` from ripgrep, `[0m[0m/home/...` from rustc, `[35m[K/home/...` from grep): `in_relative_path` knows one code form only and reads the rest as a relative path.",
+      "body": "**A home path after two colour codes, or after an erase code, is read as a relative path and published.**\n\nThis applies to pasted text whose ESC bytes were lost. `in_relative_path` recognises a colour code only when the whole run is one `[<digits>m`. For `gh pr comment 5 --body 'at [0m[35m/home/alice/x'`:\n\n- `run` is `[0m[35m`, or `0m[35m` once the leading `[` is trimmed.\n- `strip_suffix('m')` leaves `0m[35`, which is not all digits, so `colour` is false.\n- The run does not start with `-` or `/` and holds a digit, so the path does not count.\n\n`[0m[0m/home/...`, `[35m[K/home/...`, `[2K/home/...`, `[m/home/...` and `error[0m/home/...` pass the same way. Codes holding `;` or `?` (such as `[1;36m`) are still refused, and so are all of these when the ESC byte is present.\n\n`worker-secrets.md` says a comment holding a home path is denied, and this is not one of its stated limits.\n\nOne closed rule, instead of more code shapes: count the path when the run holds a `[` that it never closes. `app/[locale]` still passes. A link text such as `[src/home/x](...)` needs an exemption for a single leading `[` that is not followed by a code. Add test rows for `[0m[35m`, `[35m[K`, `[2K`, `[m` and `error[0m`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/dda665bdcf245d6b9e3902fc9ea8960d80951b7b/tools/hooks-rs/src/audit.rs#L87-L97",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "224-227",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-glued-option-value-scan",
+      "description": "Test adequacy: the scan of a value glued to a short option is not pinned. Deleting `if arg.starts_with('-') && !arg.starts_with(\"--\") { texts.extend(arg.get(2..)); }` passes the suite, and `gh pr comment 5 -bsk-<key>` would then publish an OpenAI (or Slack) token.",
+      "body": "**Test adequacy: nothing fails if the glued-value scan is removed.**\n\nThe glued rows (`-b'{leak}'`, `-cb'{leak}'`) still pass without it, because a path, an email and a `ghp_` token all match in the whole argument. The `sk-`, `xox` and `xapp-` rules need a non-alphanumeric character before the token, and in `-bsk-...` that character is `b`, so only this line catches it.\n\n`docs/conventions/testing.md` §Focus: \"A guard: what it refuses\". Add to `tests/worker_secrets_comment.rs`:\n\n```rust\n#[test]\nfn a_token_glued_to_its_option_is_refused() {\n    let work = TempDir::new(\"leak-glued\");\n    let command = format!(\"gh pr comment 5 -bsk-{}\", \"a1\".repeat(8));\n    let reason = bash(&work, &command).unwrap_or_else(|| panic!(\"passed: {command}\"));\n    assert!(reason.contains(\"holding a token\"), \"{reason}\");\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/dda665bdcf245d6b9e3902fc9ea8960d80951b7b/tools/hooks-rs/src/comment_leak.rs#L224-L227",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "89",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-backslash-in-double-quotes",
+      "description": "Test adequacy: a backslash escape inside double quotes within `$(` is not pinned. Changing `(_, '\\\\') => escaped = true` to `(None, '\\\\') => escaped = true` passes the suite, and `echo \"$(gh api -f body=\"\\\")\" repos/o/r/issues/5/comments)\"` would then pass the hook.",
+      "body": "**Test adequacy: nothing shows that `\\\"` inside double quotes does not close the quote in a `$(`.**\n\nThis mutant passes the suite:\n\n```rust\n(None, '\\\\') => escaped = true,   // was: (_, '\\\\') => escaped = true,\n```\n\nThe only backslash row that reaches `substitution()` is `body=a\\)`, which is unquoted. With the mutant, `\\\"` closes the quote and the next `)` cuts the segment before the endpoint, so the call passes.\n\n`docs/conventions/testing.md` §Focus: \"A guard: what it refuses\". Add this row to `a_comment_the_check_cannot_read_is_refused`:\n\n```rust\n\"echo \\\"$(gh api -f body=\\\"\\\\\\\")\\\" repos/o/r/issues/5/comments)\\\"\",\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/dda665bdcf245d6b9e3902fc9ea8960d80951b7b/tools/hooks-rs/src/comment_leak.rs#L86-L96",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "49",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-gh-path-or-case-in-substitution",
+      "description": "Test adequacy: a `gh` named by path or in another case inside `$(` is not pinned. `.is_some_and(|word| word == \"gh\")` passes the suite, and `echo \"$(/usr/bin/gh issue comment 5 --body ok)\"` would then pass the hook.",
+      "body": "**Test adequacy: the substitution branch is only tested with a bare `gh`.**\n\nThis mutant passes the suite:\n\n```rust\n.is_some_and(|word| word == \"gh\")   // was: basename(word).eq_ignore_ascii_case(\"gh\")\n```\n\nThe `/opt/homebrew/bin/gh` and `GH` rows go through `after_gh`, not this closure.\n\n`docs/conventions/testing.md` §Focus: \"A guard: what it refuses\". Add these rows to `a_comment_the_check_cannot_read_is_refused`:\n\n```rust\n\"echo \\\"$(/usr/bin/gh issue comment 5 --body ok)\\\"\",\n\"echo \\\"$(GH issue comment 5 --body ok)\\\"\",\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/dda665bdcf245d6b9e3902fc9ea8960d80951b7b/tools/hooks-rs/src/comment_leak.rs#L47-L50",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "91",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-colour-code-digits-condition",
+      "description": "Test adequacy: the digits-only condition of the colour-code filter is not pinned. `.is_some_and(|code| !code.is_empty())` passes the suite, and a repository path such as `platform/home/x` would then be refused.",
+      "body": "**Test adequacy: no clean row has a folder ending in `m` before `home`.**\n\nThis mutant passes the suite:\n\n```rust\n.is_some_and(|code| !code.is_empty());   // drops: && code.bytes().all(|b| b.is_ascii_digit())\n```\n\nThe only clean run ending in `m` is a bare `m`. With the mutant, a longer folder name ending in `m` reads as a colour code.\n\n`docs/conventions/testing.md` §Focus asks a guard's tests to cover what it lets through. Add this to the list in `a_clean_comment_and_every_other_call_pass`:\n\n```rust\nformat!(\n    \"gh pr comment 5 --body 'see platform{}'\",\n    concat!(\"/ho\", \"me/x\")\n),\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/dda665bdcf245d6b9e3902fc9ea8960d80951b7b/tools/hooks-rs/src/audit.rs#L89-L91",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "80",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "http-address-exemption-too-narrow",
+      "description": "`worker-secrets.md` says a home path in an `http(s)` address does not count, but the address is recognised only when no character outside the run set stands between `//` and `/home/`. A permalink with encoded brackets (`https://github.com/o/r/blob/main/app/%5Blocale%5D/home/page.tsx`) or a hash route (`http://localhost:4200/#/home/dashboard`) is refused as a home path.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "97",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "dot-slash-home-folder-refused",
+      "description": "A repository's top-level `home` folder written `./home/index.ts` (an ordinary import path) is refused as a home path, because the run `.` holds no letter or digit; `**/home/x` and `<rootDir>/home/x` are refused too. `./` can never start an absolute path, and the doc lists `./x` among the relative forms that pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "36",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "email-exemption-refuses-version-ranges",
+      "description": "The version exemption takes digits and dots only, so an ordinary comment naming a prerelease or a range (`react@19.0.0-rc.1`, `actions/checkout@v4.1.0-beta`, `node@20.x`), an asset such as `icon@2x.png`, or an `ssh://git@github.com/o/r` remote is refused as holding an email. The audit doc states these exact shapes, but the rule now also blocks comments.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "182",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "api-word-anywhere-means-gh-api",
+      "description": "The word `api` anywhere in the arguments makes the call a `gh api` one (also at lines 105 and 194), so `gh pr create --label api --title 'fix: replace x' -F <home>/.../pr.md` is refused as \"a comment holding a path\": `-F` counts as a field, `replace` holds `repl`, and the file's own path is scanned as text. PR creation is meant to pass, and the long `--body-file` form does; only gh's first command word should decide.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "178",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "endpoint-in-variable-unscanned",
+      "description": "A leak in the command's own text passes when the endpoint is in a variable, as in `U=repos/o/r/pulls/5/comments/9/replies; gh api \"$U\" -f body='<leak>'`, since only the gh segment is searched for `comment`, `repl` or `review`. This falls under the PR's declared limit that the check reads the command's text only.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "42",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "mention-of-comment-command-refused",
+      "description": "A call that only mentions a comment command can be refused as an unreadable comment, such as a heredoc that writes a file with a line starting `gh pr comment ...` (each line is read as a command). The reason then tells the worker how to post a comment it is not posting.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "35",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "escaped-backslash-read-as-continuation",
+      "description": "`command.replace(\"\\\\\\n\", \" \")` treats every backslash-newline as a continuation, including one whose backslash is itself escaped. In `echo a\\\\<newline>gh pr comment 5 --body '<home path>'` the shell sees a literal backslash, then a new command. Here `joined` becomes `echo a\\ gh pr comment ...`, `shell_words` reads the word `a gh`, `after_gh` finds no `gh`, and the comment passes unscanned. `run_secrets` handles this case with its `escaped` flag when it builds `flat` (worker_permission.rs:757-767). Reusing that flattening closes it. Nit only: the form is contrived and the check is declared a habit guard, not a boundary.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets_comment.rs",
+      "line": "318-324",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-helper",
+      "description": "The `denied` closure (lines 318-324) rebuilds the `refused` helper at the top of the same file: same `worker-secrets` call, same `cwd` \"/\", same CLAUDE_PROJECT_DIR and AGENT_WORK. Replace it with `let denied = |input| refused(&work, \"mcp__t__save\", input).is_some();` (-7 +1). No coverage is lost, and `refused` is stricter because it also asserts exit 0 and a `deny` decision. The worktree case below sets a different CLAUDE_PROJECT_DIR and stays as it is.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "138",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-find-gh-helper",
+      "description": "`after_gh` is the same find-`gh`-by-basename-and-slice logic that `issue_write` still spells inline (worker_permission.rs:987-990), so the change leaves two copies. Move `after_gh` beside `basename` in worker_permission.rs as `pub(crate)`, import it in comment_leak.rs, and replace the four lines in `issue_write` with `let rest = after_gh(command)?;` (about -4 +1; the helper only moves). Behavior is identical: the same case-insensitive basename match, the same `None` when there is no `gh`, and the same tail.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "qa",
+      "description": "Three findings cited line numbers past the end of comment_leak.rs (363, 226, 186), apparently diff output positions; the orchestrator corrected the lines and permalinks."
+    },
+    {
+      "component": "correctness",
+      "description": "Two nit descriptions held claims the adjudicator showed wrong or covered by a documented limit (a `grep` example that in fact passes, and a `bash -c` form the doc declares unread); the orchestrator trimmed those clauses instead of carrying them verbatim."
+    }
+  ],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.318615400000001,
+  "duration_ms": 506709,
+  "num_turns": 27,
+  "tokens": {
+    "input": 18,
+    "output": 26575,
+    "cache_read": 701269,
+    "cache_creation": 101384,
+    "total": 829246
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 90,
+      "output": 68193,
+      "cache_read": 1818063,
+      "cache_creation": 414183,
+      "cost_usd": 2.0514498
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 34,
+      "output": 45204,
+      "cache_read": 485898,
+      "cache_creation": 253154,
+      "cost_usd": 2.2671656
+    }
+  ],
+  "permission_denials": []
+}
