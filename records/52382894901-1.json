@@ -1,0 +1,91 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T20:53:16.255Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52382894901",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52382894901",
+  "actor": "AlexisBalayre",
+  "commit_sha": "600f297b9de7b6fb6562234971d346b067d5ba8f",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 680,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "13 changed lines of agent instructions and a version bump: prose and contract audit."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #678 was read and the PR claims three Done items on a small diff."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/review/agents/review-qa.md",
+      "line": "16",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "grouped-test-gap-finding-contract",
+      "description": "\"Raise one finding per function naming every unpinned one with its mutant\" puts several mutants in one finding, but the contracts around it assume one. `plugins/review/agents/review-validator.md:13` says \"A `Test adequacy:` finding claims the suite passes the revert it spells out: refute it when ... a test's assertions fail on that revert\", and the validator returns only `confirmed` or `refuted` per finding. So one wrongly listed arm can get the whole finding refuted, including its real gaps, or confirmed with the false arm left in. Line 12 of the manifest also tags per line on a non-fix change (\"tag a gap `nit` unless the line is a guard, a filter or a write\"), and the new paragraph does not say which tag a group mixing both takes. One clause would settle the tag (the strongest of its arms), and one in the validator would say to confirm while any listed mutant survives, correcting the list.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.46487080000000003,
+  "duration_ms": 69994,
+  "num_turns": 12,
+  "tokens": {
+    "input": 10,
+    "output": 6035,
+    "cache_read": 196001,
+    "cache_creation": 32895,
+    "total": 234941
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 30,
+      "output": 13542,
+      "cache_read": 398683,
+      "cache_creation": 96072,
+      "cost_usd": 0.46487080000000003
+    }
+  ],
+  "permission_denials": []
+}
