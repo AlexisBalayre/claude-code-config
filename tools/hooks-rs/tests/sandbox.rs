@@ -1399,6 +1399,154 @@ fn verifies_from_a_subfolder_of_what_is_not_planted() {
     verifies("r/docs");
 }
 
+/// git names `apart` the main checkout of `apart/.git`, so `verify` cannot find the project's
+/// commands there, whatever else the folder holds.
+#[test]
+fn refuses_a_git_dir_kept_apart_that_would_hide_the_commands() {
+    let fixture = Fixture::new("apart", "TEST_CMD=\"false\"\n");
+    fs::create_dir(fixture.path("apart")).expect("make the folder");
+    let apart = format!(
+        "--separate-git-dir={}",
+        fixture.path("apart/.git").display()
+    );
+    git(
+        &fixture.path(""),
+        &["clone", "-q", apart.as_str(), "r", "sep"],
+    );
+    git(&fixture.path("sep"), &["worktree", "add", "-q", "../wt"]);
+
+    // Beside the git dir, other files change nothing.
+    write(&fixture.path("apart/notes"), "x\n");
+    for tree in ["sep", "wt"] {
+        let mut command = hook("verify");
+        command
+            .current_dir(fixture.path(tree))
+            .env("HOME", fixture.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 1, "{tree}: {}", out.text());
+        assert!(
+            out.stderr.contains("commands would run"),
+            "{tree}: {}",
+            out.text()
+        );
+    }
+
+    // What the message says to do: the project's own command, `false`, then runs.
+    let moved = format!("--separate-git-dir={}", fixture.path("store").display());
+    git(&fixture.path("sep"), &["init", "-q", moved.as_str()]);
+    git(&fixture.path("sep"), &["worktree", "repair", "../wt"]);
+    for tree in ["sep", "wt"] {
+        let mut command = hook("verify");
+        command
+            .current_dir(fixture.path(tree))
+            .env("HOME", fixture.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        let out = run(&mut command, "");
+        assert!(
+            out.stderr.contains("verify: red: false"),
+            "{tree}: {}",
+            out.text()
+        );
+    }
+}
+
+/// The rows of `verify.md`'s table of repositories that no test above covers. Only the branch of
+/// `ahead` has a profile.
+#[test]
+fn takes_and_refuses_each_layout_as_the_page_says() {
+    let scratch = Fixture(TempDir::new("layouts"));
+    let root = scratch.path("");
+    let at = |name: &str| scratch.path(name).display().to_string();
+    git(&root, &["init", "-q", "-b", "feature/x", "lib"]);
+    write(&scratch.path("lib/page"), "x\n");
+    write(&scratch.path("lib/.gitignore"), ".worktrees/\n");
+    git(&scratch.path("lib"), &["add", "-A"]);
+    git(&scratch.path("lib"), &["commit", "-qm", "lib"]);
+    let add = |repository: &str, tree: &str| {
+        let branch = tree.replace(['/', '.'], "-");
+        git(
+            &scratch.path(repository),
+            &["worktree", "add", "-q", "-b", &branch, &at(tree)],
+        );
+    };
+    let separate = format!("--separate-git-dir={}", at("store"));
+    git(&root, &["clone", "-q", separate.as_str(), "lib", "sep"]);
+    git(&root, &["clone", "-q", "--bare", "lib", "bare.git"]);
+    git(&root, &["clone", "-q", "--bare", "lib", "dir/.git"]);
+    git(&root, &["clone", "-q", "lib", "moved"]);
+    write(&scratch.path("elsewhere/page"), "x\n");
+    git(
+        &scratch.path("moved"),
+        &["config", "core.worktree", &at("elsewhere")],
+    );
+    add("lib", "linked");
+    add("sep", "separate-linked");
+    add("sep", "sep/.worktrees/x");
+    add("bare.git", "bare-linked");
+    add("dir/.git", "dir-linked");
+    add("moved", "moved-linked");
+    // A main checkout whose branch has no profile, with a worktree whose branch has one.
+    git(&root, &["clone", "-q", "lib", "behind"]);
+    add("behind", "ahead");
+    fs::create_dir(scratch.path("ahead/.claude")).expect("make the folder");
+    write(
+        &scratch.path("ahead/.claude/project.env"),
+        "TEST_CMD=\"false\"\n",
+    );
+    git(&scratch.path("ahead"), &["add", "-A"]);
+    git(&scratch.path("ahead"), &["commit", "-qm", "profile"]);
+
+    let verify_as = |tree: &str, worker: &str| {
+        let mut command = hook("verify");
+        command
+            .env("AGENT_WORKER", worker)
+            .current_dir(scratch.path(tree))
+            .env("HOME", scratch.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        run(&mut command, "")
+    };
+    let verify = |tree: &str| verify_as(tree, "");
+    for tree in [
+        "ahead",
+        "linked",
+        "sep",
+        "separate-linked",
+        "bare-linked",
+        "dir-linked",
+        "moved",
+        "moved-linked",
+    ] {
+        let out = verify(tree);
+        assert_eq!(out.code, 0, "{tree}: {}", out.text());
+        assert!(out.stdout.contains("is green"), "{tree}: {}", out.text());
+    }
+    // A worker's own run pins no repository.
+    let out = verify_as("sep/.worktrees/x", "x");
+    assert_eq!(out.code, 0, "as a worker: {}", out.text());
+    for (tree, said) in [
+        ("moved", "not a git repository"),
+        ("dir", "must be run in a work tree"),
+    ] {
+        let out = verify_as(tree, "x");
+        assert!(
+            out.stderr.contains(said),
+            "{tree} as a worker: {}",
+            out.text()
+        );
+    }
+    for (tree, said) in [
+        ("sep/.worktrees/x", "is not a directory"),
+        ("elsewhere", "not a git repository"),
+        ("bare.git", "work tree"),
+        ("dir", "commit or drop your changes"),
+    ] {
+        let out = verify(tree);
+        assert_ne!(out.code, 0, "{tree}: {}", out.text());
+        assert!(out.stderr.contains(said), "{tree}: {}", out.text());
+    }
+}
+
 /// Each canary refuses a tool that contains all but what that canary tries.
 #[test]
 fn every_canary_decides() {

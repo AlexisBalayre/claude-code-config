@@ -55,6 +55,10 @@ pub fn run(args: &[String]) {
         .map(PathBuf::from)
         .collect();
     let main = Config::main_checkout(Path::new("."));
+    if let Some(main) = main.as_deref().filter(|main| hides_the_commands(main)) {
+        eprintln!("verify: red: git names {} the main checkout, its branch commits .claude/project.env, and the folder holds none, so none of the commands would run. If that folder only keeps the git directory, move it to one not named .git (git init --separate-git-dir=<folder>, then git worktree repair); else restore the file.", main.display());
+        exit(1);
+    }
     contain(&config, Path::new(&top), &git_dirs, main.as_deref(), true);
     if let Err(reason) = ensure_deps::ensure(&config, Mode::Gate) {
         eprintln!("verify: red: dependencies: {reason}");
@@ -91,6 +95,23 @@ pub fn run(args: &[String]) {
         leave(code)
     }
     sandbox::leave();
+}
+
+/// Whether the commands cannot be found: the main checkout's branch commits a profile that its
+/// folder does not hold. git answers the parent of a git directory kept apart and named `.git`,
+/// which is no checkout, for that directory's checkouts and their worktrees alike.
+fn hides_the_commands(main: &Path) -> bool {
+    !main.join(".claude/project.env").exists()
+        && git(
+            main,
+            &[
+                "--git-dir=.git",
+                "cat-file",
+                "-e",
+                "HEAD:.claude/project.env",
+            ],
+        )
+        .is_some()
 }
 
 /// Make the sandbox that the branch's code runs in, or stop and say why there is none.
@@ -199,8 +220,10 @@ pub fn gates(
     // Template release and Plugin tag workflows, and compile in files of plugins/guards/worker/
     // and the review package's kept-verdict line and summary comment. They also read
     // upstream-sync.sh and skeleton/. The Hooks workflow's Scope step adds the docs skeleton/
-    // holds a twin of, which the tests read only there. The plugin's pages are read by none of
-    // them.
+    // holds a twin of, which the tests read only there. `this_repository_passes` reads every
+    // file of plugins/, the pages of plugins/guards/docs included, for the `AGENTS.md` sections
+    // they name. Those pages are left out because `check-agent-config` makes that check on every
+    // run.
     let read_by_crate = [
         krate,
         "setup.sh",

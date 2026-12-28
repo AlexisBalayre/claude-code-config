@@ -5,13 +5,31 @@ Event: run before a push
 Gates the committed tree of the current checkout: `check-agent-config` and `LINT_CMD` on what the branch changed, then, under `gate-lock`, the crate's cargo gates when the branch touches them, [the review tooling's gates](#the-review-toolings-gates) when it touches those, `TYPECHECK_CMD` and `TEST_CMD`.
 The commands (`LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD`, `INSTALL_CMD`) come from the main checkout's `project.env`, never the worktree's own, and a command key left out stays empty: the environment is not consulted.
 The git hooks `pre-commit` and `pre-push` that `setup.sh` writes run the main checkout's `.claude/bin/claude-hooks`, from a worktree too, while `verify`, run by hand, and the session hooks of the `guards` plugin run the checkout's own copy.
-Where there is no main checkout (a separate git dir, a bare repository, one cloned into `<dir>/.git` included, a `core.worktree` elsewhere, a submodule), the commands and the git hooks' binary are the checkout's own.
-`verify` stops where git takes, for the folder it is started in, no repository, or one other than that of the checkout around it: the outermost folder that holds `.git` and either is a linked worktree or holds `.claude/project.env`, else the outermost that holds `.git`. A step can leave a repository below a checkout, a bare one included, and its config names programs git runs. A submodule or a separate clone kept inside a checkout is refused too: run `verify` from the checkout. So is a repository with no profile kept inside another one, a home folder under git say. It stops as well where that checkout's `.git` folder holds a `commondir` file or its repository has `extensions.worktreeConfig` on, as git would read config a worker writes. It also stops where the folder is reached through a link that leaves its checkout (what a linked `.worktrees` leads to counts where it shares the repository; a link held by a repository with no profile that is no linked worktree may lead into a checkout that is one or has one), which it reads from the shell's `PWD`: a caller whose `PWD` does not name the folder is not checked. Two cases are not covered. Below a checkout that holds no profile and is no linked worktree (a branch that deletes its profile leaves a main checkout so), or reached from it through a link, a planted repository that brings a profile, or is laid out as a linked worktree, counts as the checkout. Where `.git` is a file, a `commondir` in the folder it names is followed, though no step can write there.
+What `verify` does in each kind of repository, and whose commands it runs. "Own" means those of the checkout it is started in, which is where there is no main checkout; the git hooks' binary is then the checkout's own too.
+
+| Started in | `verify` | Commands |
+| --- | --- | --- |
+| A main checkout, or a linked worktree of one, inside `.worktrees/` or outside | taken | main checkout's |
+| A checkout with a separate git directory, or a linked worktree of it outside its `.worktrees/` | taken | own |
+| A linked worktree under `.worktrees/` of a checkout with a separate git directory | refused outside a worker, taken in a worker's own run | own |
+| A separate git directory itself named `.git`, or a worktree of it, where its branch commits `.claude/project.env` and the folder holding it has none | refused: the commands cannot be found. Move the git directory to one not named `.git`, or restore the file | |
+| A linked worktree of a bare repository, one cloned into `<dir>/.git` included | taken | own |
+| A bare repository's own folder, or the folder `<dir>` that holds a bare `<dir>/.git` | refused | |
+| With `core.worktree` elsewhere: a linked worktree | taken | own |
+| With `core.worktree` elsewhere: the folder that holds `.git` | taken outside a worker, refused in a worker's own run | own |
+| The folder `core.worktree` names, which holds no `.git` | refused | |
+| A submodule, or a separate clone kept inside a checkout | refused: run `verify` from the checkout. A submodule's git hooks still run, with its own binary | |
+| A repository with no profile kept inside another one, a home folder under git say | refused | |
+| A project with no profile that is no linked worktree, reached through a link in a home folder under git | refused: start it from the project's real path | |
+
+A worktree kept inside a bare repository's folder is taken, but the sandbox locks that folder, so a gate cannot write in its checkout.
+
+`verify` stops where git takes, for the folder it is started in, no repository, or one other than that of the checkout around it: the outermost folder that holds `.git` and either is a linked worktree or holds `.claude/project.env`, else the outermost that holds `.git`. A step can leave a repository below a checkout, a bare one included, and its config names programs git runs. It stops as well where that checkout's `.git` folder holds a `commondir` file or its repository has `extensions.worktreeConfig` on, as git would read config a worker writes. It also stops where the folder is reached through a link that leaves its checkout (what a linked `.worktrees` leads to counts where it shares the repository; a link held by a repository with no profile that is no linked worktree may lead into a checkout that is one or has one), which it reads from the shell's `PWD`: a caller whose `PWD` does not name the folder is not checked. Two cases are not covered. Below a checkout that holds no profile and is no linked worktree (a branch that deletes its profile leaves a main checkout so), or reached from it through a link, a planted repository that brings a profile, or is laid out as a linked worktree, counts as the checkout. Where `.git` is a file, a `commondir` in the folder it names is followed, though no step can write there.
 A green run stamps the tree in the checkout's `verify-stamp`.
 A dirty tree, or a HEAD or tree that changed during the run, stamps nothing.
 The locked gates run without `AGENT_WORKER`, so no suite leaves a test out because a worker started the run.
 With `GATE_SLOTS` above 1, verifies of different worktrees run their locked gates side by side, each in its own checkout.
-The crate's cargo gates always run when the branch touches the crate or a file its tests read: this run never skips them for docs, because `verify-stamp` is a file the worktree's worker can write. Only the lead's run of `verify <commit id>`, below, may skip them.
+The crate's cargo gates always run when the branch touches the crate or a file its tests read (the pages of `plugins/guards/docs` excepted): this run never skips them for docs, because `verify-stamp` is a file the worktree's worker can write. Only the lead's run of `verify <commit id>`, below, may skip them.
 A red run's last stderr line is `verify: red: <gate>`, followed by ` -- failing: <names>` when the gate's output names a failure: the failing cargo test binaries and, after a colon, up to three failing tests (`+N more` for the rest), else the first `error` or `Diff in` line of the output, else its first line, cut to 160 characters.
 
 ## The sandbox
@@ -33,7 +51,7 @@ A tool that keeps a store under `XDG_DATA_HOME`, as pnpm does, may then find ano
 Before any command of its own, `verify` drops from `PATH` each relative entry and each one in the main checkout, any worktree of the repository, the tree it verifies or `CARGO_TARGET_DIR`; the branch's commands get the whole `PATH`. It stops if none is left.
 A run that a signal ends leaves its `HOME` and `TMPDIR` under `/tmp`; a run a day or more later deletes them.
 
-Before any of the branch's code, `verify` checks the sandbox: it must refuse a read of a file outside, a read through a hard link and a write outside. Where it cannot sandbox, `verify` stops with `verify: red: cannot run the branch's code in a sandbox: <reason>`: an unsupported system, `bwrap` not installed, or user namespaces that AppArmor restricts (Ubuntu 24.04: `sysctl kernel.apparmor_restrict_unprivileged_userns=0`).
+Before any of the branch's code, `verify` checks the sandbox: it must refuse a read of a file outside, a read through a hard link and a write outside. Where it cannot sandbox, `verify` stops with `verify: red: cannot run the branch's code in a sandbox: <reason>`: an unsupported system, `bwrap` not installed, user namespaces that AppArmor restricts (Ubuntu 24.04: `sysctl kernel.apparmor_restrict_unprivileged_userns=0`), or a container that allows no user namespaces.
 `VERIFY_SANDBOX="off"` in the environment runs the code with no sandbox; no `project.env` can.
 `VERIFY_ALLOWED_READS` and, for what stays hidden, `DEPS_DIRS` come from the main checkout's `project.env`, or the environment for a key it leaves out. Where the tree verified is the main checkout itself, or git names none, the branch wrote that file: only the environment is read. `verify` says which key of the file it left aside.
 A worker's own `verify` on macOS cannot start a sandbox inside the worker's: where `sandbox-exec` refuses for that reason, `~/.ssh` cannot be listed and the home folder cannot be written, it says so and runs under the worker's sandbox alone. Any other failure stops it.
@@ -64,6 +82,7 @@ A checkout whose `.git` is not an entry this store made is made again from scrat
 There it runs `INSTALL_CMD`, then the gates of `verify`; a green tree is stamped in `stamps` in the state directory, which `pre-push` accepts as it does a worktree's `verify-stamp`.
 To clear the folders, delete `verify` in the state directory with no verify running; the next run builds from scratch.
 A worker's sandbox cannot write them.
+On Linux, a worktree of the main checkout removed while this run is going can turn a later step red: where `bwrap` cannot make its mount point again (a worktree kept outside every folder the sandbox closes), or where `VERIFY_ALLOWED_READS` names a path in it. Run it again.
 
 The crate's cargo gates are skipped when `stamps` holds a green tree of an ancestor of the head, and `git diff --name-only` from that commit to the head lists only `.md` files under `docs/` that no file of the crate names.
 The top-level `README.md` and every other path (`plugins/`, `.claude/`, `setup.sh`, `tools/hooks-rs/`, an `.md` file anywhere else) can be read by a gate, so a change to one runs the cargo gates in full.
