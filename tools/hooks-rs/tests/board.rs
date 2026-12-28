@@ -215,6 +215,19 @@ fn the_snapshot_reads_issues_under_the_configured_branch_prefix() {
 }
 
 #[test]
+fn a_link_at_the_snapshot_temporary_file_is_not_written_through() {
+    let fixture = LeadRepo::new("board-snapshot-link");
+    let outside = fixture.tmp.path().join("outside");
+    std::fs::write(&outside, "keep\n").expect("outside");
+    let logs = fixture.tmp.path().join("work/logs");
+    std::fs::create_dir_all(&logs).expect("logs");
+    std::os::unix::fs::symlink(&outside, logs.join("board-prs.json.tmp")).expect("link");
+    fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
+    fixture.board(&[]);
+    assert_eq!(std::fs::read_to_string(&outside).expect("read"), "keep\n");
+}
+
+#[test]
 fn a_snapshot_that_cannot_be_written_warns_and_the_board_still_prints() {
     let fixture = LeadRepo::new("board-snapshot-unwritable");
     std::fs::create_dir_all(fixture.tmp.path().join("work/logs/board-prs.json.tmp"))

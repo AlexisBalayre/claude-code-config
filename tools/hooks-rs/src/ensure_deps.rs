@@ -155,34 +155,44 @@ fn write_stamp(stamp: &Path, text: &str) -> io::Result<()> {
     fs::rename(new, stamp)
 }
 
-/// Write main's stamp into the file already there. Its readers hold a shared lock on main's git
-/// directory and its writer holds that lock alone, so none reads a half-written one, and one cut
-/// short matches nothing. Anything else at the path (nothing, a link, a FIFO, a file that has
-/// another hard link or another owner, or cannot be opened) is replaced by `write_stamp`, so the
-/// path is never left without what was there or the new stamp. A folder there fails the write.
-#[allow(unsafe_code)]
-fn write_main_stamp(stamp: &Path, text: &str) -> io::Result<()> {
+/// Write main's stamp into the file already there. A run of this checkout reads it only under the
+/// lock its writer holds alone, and a first line cut short matches nothing. Anything else at the
+/// path (nothing, a link, a FIFO, a file that has another hard link or another owner than `uid`, or
+/// cannot be opened) is replaced by `write_stamp`, so the path is never left without what was there
+/// or the new stamp. A folder there fails the write.
+fn write_main_stamp_as(stamp: &Path, text: &str, uid: u32) -> io::Result<()> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     let open = |options: &mut fs::OpenOptions| {
         options
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(stamp)
     };
-    let own = open(fs::File::options().read(true)).and_then(|found| {
-        let meta = found.metadata()?;
-        let uid = unsafe { libc::geteuid() };
+    let check = |file: &fs::File| {
+        let meta = file.metadata()?;
         if !meta.is_file() || meta.nlink() != 1 || meta.uid() != uid {
             return Err(io::Error::other("not a stamp to write into"));
         }
+        Ok(())
+    };
+    let own = open(fs::File::options().read(true)).and_then(|found| {
+        check(&found)?;
         // What the reader accepts, and what lets an empty file of another mode be written.
         found.set_permissions(fs::Permissions::from_mode(0o600))?;
-        open(fs::File::options().write(true))
+        let file = open(fs::File::options().write(true))?;
+        // The path may name another file by now.
+        check(&file)?;
+        Ok(file)
     });
     let Ok(mut file) = own else {
         return write_stamp(stamp, text);
     };
     file.set_len(0)?;
     file.write_all(text.as_bytes())
+}
+
+#[allow(unsafe_code)]
+fn write_main_stamp(stamp: &Path, text: &str) -> io::Result<()> {
+    write_main_stamp_as(stamp, text, unsafe { libc::geteuid() })
 }
 
 /// The first line of main's stamp: the state and the main checkout, so that two clones sharing a
@@ -548,8 +558,7 @@ fn sync(
                     if command.is_empty() {
                         return Ok(());
                     }
-                    write_stamp(&stamp, "installing\n")
-                        .map_err(|error| format!("{}: {error}", stamp.display()))
+                    put("installing\n")
                 })
                 .and_then(|()| {
                     dirs.iter().try_for_each(|dir| {

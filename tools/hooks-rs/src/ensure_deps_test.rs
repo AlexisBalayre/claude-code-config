@@ -236,6 +236,18 @@ fn what_is_no_stamp_at_mains_path_is_replaced_and_never_written_through() {
 }
 
 #[test]
+fn mains_stamp_of_another_user_is_replaced_not_written_into() {
+    use std::os::unix::fs::MetadataExt;
+    let trees = Trees::new("uid-write", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let stamp = trees.state.join("deps-stamp");
+    std::fs::write(&stamp, "old\n").expect("stamp");
+    let found = std::fs::metadata(&stamp).expect("stat");
+    write_main_stamp_as(&stamp, "new\n", found.uid().wrapping_add(1)).expect("stamp");
+    assert_ne!(std::fs::metadata(&stamp).expect("stat").ino(), found.ino());
+}
+
+#[test]
 fn a_stamp_of_another_user_is_refused() {
     let trees = Trees::new("uid", &["node_modules"]);
     let good = mains_good_stamp(&trees);

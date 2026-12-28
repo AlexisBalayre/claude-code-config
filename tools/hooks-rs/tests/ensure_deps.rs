@@ -657,6 +657,17 @@ fn a_link_planted_at_the_stamp_is_not_written_through() {
 }
 
 #[test]
+fn a_worktrees_stamp_is_replaced_and_not_written_into() {
+    use std::os::unix::fs::MetadataExt;
+    let fixture = Fixture::new("deps-wt-inode");
+    let stamp = fixture.main.join(".git/worktrees/x/deps-stamp");
+    write(&stamp, "old\n");
+    let inode = fs::metadata(&stamp).expect("stat").ino();
+    fixture.green(&fixture.wt);
+    assert_ne!(fs::metadata(&stamp).expect("stat").ino(), inode);
+}
+
+#[test]
 fn mains_stamp_is_written_outside_its_git_directory_and_read_nonblocking() {
     let fixture = Fixture::new("deps-main-stamp");
     let out = fixture.call(&fixture.main, &["ensure-deps"]);
@@ -681,6 +692,8 @@ fn mains_gate_fills_an_empty_stamp_once_and_then_installs_nothing() {
     let inode = fs::metadata(&stamp).expect("stat").ino();
     assert_eq!(fixture.call(&fixture.main, &["ensure-deps"]).code, 0);
     let once = fixture.log();
+    assert!(!once.is_empty(), "the first run installs");
+    assert_ne!(fs::read_to_string(&stamp).expect("read"), "");
     assert_eq!(fixture.call(&fixture.main, &["ensure-deps"]).code, 0);
     assert_eq!(fixture.log(), once, "the second run installs nothing");
     assert_eq!(fs::metadata(&stamp).expect("stat").ino(), inode);
