@@ -5,7 +5,7 @@
 //! commands append what they report to `lead-inbox.txt`, as `verify-queue run` appends its own
 //! results: the watch appends nothing there, and takes no other action.
 
-use crate::common::{agent_work, write_nofollow, Config};
+use crate::common::{agent_work, ensure_dir, write_nofollow, Config};
 use crate::pinned;
 use std::io::Write;
 use std::os::fd::AsRawFd;
@@ -46,12 +46,12 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// Whether the watch has gone quiet: no beat in `watch.beat`, or one older than both three
+/// Whether the watch has gone quiet: no beat in `logs/watch.beat`, or one older than both three
 /// cycles and a command's `LIMIT` plus one cycle.
 /// The beat is `<time> <secs>`: the cycle length is the writer's own, so no environment splits
 /// the writer from its readers; a beat without one falls back to `cycle_secs`.
 pub fn down(main: &Path, work: &Path) -> bool {
-    let text = std::fs::read_to_string(work.join("watch.beat")).unwrap_or_default();
+    let text = std::fs::read_to_string(work.join("logs/watch.beat")).unwrap_or_default();
     let mut parts = text.split_whitespace();
     let Some(beat) = parts.next().and_then(|time| time.parse::<u64>().ok()) else {
         return true;
@@ -128,11 +128,20 @@ fn run_within(command: &mut Command, limit: Duration) -> std::io::Result<Option<
     ended
 }
 
-/// Write `<time> <secs>` to `watch.beat`.
+/// Write `<time> <secs>` to `logs/watch.beat`: to a new file, then renamed over the last beat,
+/// since `down` reads a file emptied for writing as no beat. It lives in `logs/`, which a worker
+/// is denied whole: on Linux a rename over a file denied by name removes that deny.
 fn beat(main: &Path, work: &Path, log: &mut dyn Write) {
-    let beat = work.join("watch.beat");
+    let logs = work.join("logs");
+    let beat = logs.join("watch.beat");
+    // Named for the process: `--once` takes no lock, so two can write at once.
+    let new = logs.join(format!("watch.beat.{}", std::process::id()));
     let line = format!("{} {}\n", now(), cycle_secs(main));
-    if let Err(error) = write_nofollow(&beat, line.as_bytes()) {
+    let written = ensure_dir(&logs)
+        .and_then(|()| write_nofollow(&new, line.as_bytes()))
+        .and_then(|()| std::fs::rename(&new, &beat));
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&new);
         let _ = writeln!(log, "watch: {}: {error}", beat.display());
     }
 }
@@ -346,7 +355,10 @@ mod tests {
         assert!(!ok, "a timeout is a failure");
         assert!(started.elapsed().as_secs() < 20, "the sleeps ran out");
         assert!(dir.join("term.seen").exists(), "SIGTERM comes first");
-        assert!(!dir.join("watch.beat").exists(), "no beat after a timeout");
+        assert!(
+            !dir.join("logs/watch.beat").exists(),
+            "no beat after a timeout"
+        );
         let deadline = Instant::now() + Duration::from_secs(10);
         for name in ["git.pid", "ssh.pid", "grandchild.pid"] {
             let text = fs::read_to_string(dir.join(name)).expect(name);
@@ -364,30 +376,31 @@ mod tests {
         let dir = folder("healthy");
         // Each command records a beat it finds, and takes it away.
         for name in ["merge-poll", "board"] {
-            let text = format!("[ -f watch.beat ] && echo {name} >> seen\nrm -f watch.beat\n");
+            let text =
+                format!("[ -f logs/watch.beat ] && echo {name} >> seen\nrm -f logs/watch.beat\n");
             script(&dir, name, &text);
         }
         assert_eq!(pass(&dir, 60, false), (true, String::new()));
         assert!(!dir.join("seen").exists(), "no beat before a success");
-        assert!(dir.join("watch.beat").exists(), "a success beats");
+        assert!(dir.join("logs/watch.beat").exists(), "a success beats");
 
-        fs::remove_file(dir.join("watch.beat")).expect("remove the beat");
+        fs::remove_file(dir.join("logs/watch.beat")).expect("remove the beat");
         assert_eq!(pass(&dir, 60, true), (true, String::new()));
         let seen = fs::read_to_string(dir.join("seen")).expect("seen");
         assert_eq!(seen, "merge-poll\nboard\n");
-        assert!(dir.join("watch.beat").exists(), "a success beats");
+        assert!(dir.join("logs/watch.beat").exists(), "a success beats");
         fs::remove_dir_all(&dir).expect("remove the directory");
     }
 
     #[test]
     fn a_failing_merge_poll_writes_no_beat() {
         let dir = folder("failed");
-        script(&dir, "merge-poll", "rm -f watch.beat\nexit 1\n");
+        script(&dir, "merge-poll", "rm -f logs/watch.beat\nexit 1\n");
         script(&dir, "board", "echo > board.ran\n");
         for healthy in [false, true] {
             assert_eq!(pass(&dir, 60, healthy), (false, String::new()));
             assert!(dir.join("board.ran").exists(), "the cycle goes on");
-            assert!(!dir.join("watch.beat").exists(), "healthy: {healthy}");
+            assert!(!dir.join("logs/watch.beat").exists(), "healthy: {healthy}");
         }
         fs::remove_dir_all(&dir).expect("remove the directory");
     }
@@ -400,7 +413,10 @@ mod tests {
         let log = "watch: merge-poll: no answer after 1 s, ended\n";
         assert_eq!(pass(&dir, 1, false), (false, log.to_owned()));
         assert!(!dir.join("board.ran").exists(), "the cycle stops there");
-        assert!(!dir.join("watch.beat").exists(), "no beat after a timeout");
+        assert!(
+            !dir.join("logs/watch.beat").exists(),
+            "no beat after a timeout"
+        );
         fs::remove_dir_all(&dir).expect("remove the directory");
     }
 }
