@@ -1,9 +1,9 @@
 // flock, setsid and signals have no safe std form.
 #![allow(unsafe_code)]
 //! `watch [--once]`: the lead's watch, run in the `watch` window of the workers' tmux session.
-//! Each cycle it runs `merge-poll` and `board --changes` as the lead would, and appends what
-//! they report to `lead-inbox.txt`; `verify-queue run` appends its own results. It takes no
-//! other action.
+//! Each cycle it runs `merge-poll` and `board --changes --append` as the lead would. Those
+//! commands append what they report to `lead-inbox.txt`, as `verify-queue run` appends its own
+//! results: the watch appends nothing there, and takes no other action.
 
 use crate::common::{agent_work, write_nofollow, Config};
 use crate::{app_token, pinned};
@@ -46,7 +46,8 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// Whether the watch has gone quiet: no beat in `watch.beat`, or one older than three cycles.
+/// Whether the watch has gone quiet: no beat in `watch.beat`, or one older than both three
+/// cycles and a command's `LIMIT` plus one cycle.
 /// The beat is `<time> <secs>`: the cycle length is the writer's own, so no environment splits
 /// the writer from its readers; a beat without one falls back to `cycle_secs`.
 pub fn down(main: &Path, work: &Path) -> bool {
@@ -60,7 +61,7 @@ pub fn down(main: &Path, work: &Path) -> bool {
         .and_then(|secs| secs.parse::<u64>().ok())
         .filter(|secs| *secs > 0)
         .unwrap_or_else(|| cycle_secs(main));
-    now().saturating_sub(beat) > 3 * secs
+    now().saturating_sub(beat) > (3 * secs).max(LIMIT.as_secs() + secs)
 }
 
 /// Send the signal on to the running command's group, then die of it: the command has a session
@@ -127,10 +128,28 @@ fn run_within(command: &mut Command, limit: Duration) -> std::io::Result<Option<
     ended
 }
 
-/// One pass: `app-token` with a GitHub App set, `merge-poll`, then `board --changes --append`, each appending what it reports to the
-/// inbox. The beat is written only when every command succeeded, so a watch that fails every cycle
-/// shows as down. A command past `limit` ends the pass.
-fn cycle(exe: &Path, main: &Path, work: &Path, limit: Duration, log: &mut dyn Write) {
+/// Write `<time> <secs>` to `watch.beat`.
+fn beat(main: &Path, work: &Path, log: &mut dyn Write) {
+    let beat = work.join("watch.beat");
+    let line = format!("{} {}\n", now(), cycle_secs(main));
+    if let Err(error) = write_nofollow(&beat, line.as_bytes()) {
+        let _ = writeln!(log, "watch: {}: {error}", beat.display());
+    }
+}
+
+/// One pass: `app-token` with a GitHub App set, then `merge-poll` and `board --changes --append`,
+/// which append what they report to the inbox. A command past `limit` ends the pass. Returns
+/// whether every command succeeded, and beats when they did. A `healthy` watch, one whose last
+/// pass succeeded, also beats before each command until one fails: a slow command then does not
+/// show as down, and a watch that fails every cycle still does.
+fn cycle(
+    exe: &Path,
+    main: &Path,
+    work: &Path,
+    limit: Duration,
+    healthy: bool,
+    log: &mut dyn Write,
+) -> bool {
     let mut ok = true;
     // `--append` has board write the lines to the inbox itself, before it moves its record: a
     // line the record has passed is then always in the inbox.
@@ -140,6 +159,9 @@ fn cycle(exe: &Path, main: &Path, work: &Path, limit: Duration, log: &mut dyn Wr
         steps.insert(0, &["app-token"]);
     }
     for args in steps {
+        if healthy && ok {
+            beat(main, work, log);
+        }
         let mut command = Command::new(exe);
         command.args(args).current_dir(main);
         match run_within(&mut command, limit) {
@@ -151,7 +173,7 @@ fn cycle(exe: &Path, main: &Path, work: &Path, limit: Duration, log: &mut dyn Wr
                     args.join(" "),
                     limit.as_secs()
                 );
-                return;
+                return false;
             }
             Err(error) => {
                 ok = false;
@@ -159,14 +181,10 @@ fn cycle(exe: &Path, main: &Path, work: &Path, limit: Duration, log: &mut dyn Wr
             }
         }
     }
-    if !ok {
-        return;
+    if ok {
+        beat(main, work, log);
     }
-    let beat = work.join("watch.beat");
-    let line = format!("{} {}\n", now(), cycle_secs(main));
-    if let Err(error) = write_nofollow(&beat, line.as_bytes()) {
-        let _ = writeln!(log, "watch: {}: {error}", beat.display());
-    }
+    ok
 }
 
 pub fn run(args: &[String]) {
@@ -196,9 +214,14 @@ pub fn run(args: &[String]) {
             }
         }
     }
-    let pass = || cycle(&exe, main, &work, LIMIT, &mut std::io::stderr());
+    let pass = |healthy| {
+        let log = &mut std::io::stderr();
+        cycle(&exe, main, &work, LIMIT, healthy, log)
+    };
     if once {
-        return pass();
+        // Not healthy: runs that keep failing must show as down.
+        pass(false);
+        return;
     }
     // Held for the whole run: a second watch finds it taken and leaves the first to it.
     let lock = std::fs::File::options()
@@ -209,8 +232,10 @@ pub fn run(args: &[String]) {
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         exit(0)
     }
+    // A new watch counts as healthy: a slow first cycle is not down.
+    let mut healthy = true;
     loop {
-        pass();
+        healthy = pass(healthy);
         std::thread::sleep(Duration::from_secs(cycle_secs(main)));
     }
 }
@@ -220,7 +245,7 @@ mod tests {
     use super::{cycle, forward, run_within, GROUP};
     use std::fs;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
@@ -274,14 +299,33 @@ mod tests {
         }
     }
 
+    /// An empty folder of the test's own, which is the main checkout and the state directory.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("watch-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create the directory");
+        dir
+    }
+
+    /// `/bin/sh` stands in for the binary: it runs the file the subcommand names.
+    fn script(dir: &Path, name: &str, text: &str) {
+        fs::write(dir.join(name), text).expect(name);
+    }
+
+    /// One pass in `dir`: whether it succeeded, and what it logged.
+    fn pass(dir: &Path, limit: u64, healthy: bool) -> (bool, String) {
+        let mut log = Vec::new();
+        let limit = Duration::from_secs(limit);
+        let ok = cycle(Path::new("/bin/sh"), dir, dir, limit, healthy, &mut log);
+        (ok, String::from_utf8(log).expect("a UTF-8 log"))
+    }
+
     #[test]
     fn ends_a_command_that_never_returns_with_all_it_started() {
-        let dir = std::env::temp_dir().join(format!("watch-limit-{}", std::process::id()));
-        fs::create_dir_all(&dir).expect("create the directory");
-        let write = |name: &str, text: &str| fs::write(dir.join(name), text).expect(name);
-        // `/bin/sh` stands in for the binary: it runs the file the subcommand names.
-        write("merge-poll", "exit 0\n");
-        write(
+        let dir = folder("limit");
+        script(&dir, "merge-poll", "exit 0\n");
+        script(
+            &dir,
             "board",
             "export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1\n\
              export GIT_SSH_COMMAND='exec sh ssh.sh' GIT_SSH_VARIANT=simple\n\
@@ -289,25 +333,22 @@ mod tests {
         );
         // One grandchild records a SIGTERM and one ignores it. Every sleep ends by itself, so a
         // broken kill cannot hang the test.
-        write(
+        script(
+            &dir,
             "ssh.sh",
             "echo $$ > ssh.pid\necho $PPID > git.pid\n\
              sh -c 'trap \"echo > term.seen; exit\" TERM; sleep 30 & wait' &\n\
              sh -c 'trap \"\" TERM; echo $$ > grandchild.pid; exec sleep 30' &\n\
              exec sleep 30\n",
         );
-        let run = |limit| {
-            let mut log = Vec::new();
-            let limit = Duration::from_secs(limit);
-            cycle(Path::new("/bin/sh"), &dir, &dir, limit, &mut log);
-            String::from_utf8(log).expect("a UTF-8 log")
-        };
 
         let started = Instant::now();
+        let (ok, log) = pass(&dir, 5, false);
         assert_eq!(
-            run(5),
+            log,
             "watch: board --changes --append: no answer after 5 s, ended\n"
         );
+        assert!(!ok, "a timeout is a failure");
         assert!(started.elapsed().as_secs() < 20, "the sleeps ran out");
         assert!(dir.join("term.seen").exists(), "SIGTERM comes first");
         assert!(!dir.join("watch.beat").exists(), "no beat after a timeout");
@@ -320,20 +361,51 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
+        fs::remove_dir_all(&dir).expect("remove the directory");
+    }
 
-        write("board", "exit 0\n");
-        assert_eq!(run(60), "");
-        assert!(dir.join("watch.beat").exists(), "the next cycle beats");
+    #[test]
+    fn a_healthy_watch_beats_before_each_command() {
+        let dir = folder("healthy");
+        // Each command records a beat it finds, and takes it away.
+        for name in ["merge-poll", "board"] {
+            let text = format!("[ -f watch.beat ] && echo {name} >> seen\nrm -f watch.beat\n");
+            script(&dir, name, &text);
+        }
+        assert_eq!(pass(&dir, 60, false), (true, String::new()));
+        assert!(!dir.join("seen").exists(), "no beat before a success");
+        assert!(dir.join("watch.beat").exists(), "a success beats");
 
         fs::remove_file(dir.join("watch.beat")).expect("remove the beat");
-        write("merge-poll", "exit 1\n");
-        assert_eq!(run(60), "");
-        assert!(!dir.join("watch.beat").exists(), "merge-poll failed");
+        assert_eq!(pass(&dir, 60, true), (true, String::new()));
+        let seen = fs::read_to_string(dir.join("seen")).expect("seen");
+        assert_eq!(seen, "merge-poll\nboard\n");
+        assert!(dir.join("watch.beat").exists(), "a success beats");
+        fs::remove_dir_all(&dir).expect("remove the directory");
+    }
 
-        write("merge-poll", "exec sleep 30\n");
-        write("board", "echo > board.ran\n");
-        assert_eq!(run(1), "watch: merge-poll: no answer after 1 s, ended\n");
+    #[test]
+    fn a_failing_merge_poll_writes_no_beat() {
+        let dir = folder("failed");
+        script(&dir, "merge-poll", "rm -f watch.beat\nexit 1\n");
+        script(&dir, "board", "echo > board.ran\n");
+        for healthy in [false, true] {
+            assert_eq!(pass(&dir, 60, healthy), (false, String::new()));
+            assert!(dir.join("board.ran").exists(), "the cycle goes on");
+            assert!(!dir.join("watch.beat").exists(), "healthy: {healthy}");
+        }
+        fs::remove_dir_all(&dir).expect("remove the directory");
+    }
+
+    #[test]
+    fn a_merge_poll_past_the_limit_ends_the_cycle() {
+        let dir = folder("timeout");
+        script(&dir, "merge-poll", "exec sleep 30\n");
+        script(&dir, "board", "echo > board.ran\n");
+        let log = "watch: merge-poll: no answer after 1 s, ended\n";
+        assert_eq!(pass(&dir, 1, false), (false, log.to_owned()));
         assert!(!dir.join("board.ran").exists(), "the cycle stops there");
+        assert!(!dir.join("watch.beat").exists(), "no beat after a timeout");
         fs::remove_dir_all(&dir).expect("remove the directory");
     }
 }

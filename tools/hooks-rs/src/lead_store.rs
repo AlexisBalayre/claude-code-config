@@ -396,6 +396,7 @@ pub fn verify(args: &[String]) {
         refuse("verify", "name the head by its full commit id")
     }
     let lead = Lead::new("verify");
+    verify::refuse_hidden_commands(lead.pinned.main());
     if !logged {
         run_logged(&lead.work, head, test)
     }

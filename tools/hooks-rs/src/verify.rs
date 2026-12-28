@@ -1,8 +1,9 @@
 use crate::added_lines::git_loud;
 use crate::check_agent_config::spawn_captured;
-use crate::common::{git, git_command, pin_repository, Config};
+use crate::common::{git, git_command, main_pin, pin_repository, Config};
 use crate::ensure_deps::{self, Mode};
 use crate::lead_store;
+use crate::pinned;
 use crate::quality_checks::xargs;
 use crate::sandbox;
 use regex_lite::Regex;
@@ -10,7 +11,7 @@ use std::io::Write;
 use std::os::unix::fs::FileExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{exit, Command, ExitStatus};
+use std::process::{exit, Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 // An explicit mode, since status.showUntrackedFiles=no would hide a new file
@@ -55,6 +56,9 @@ pub fn run(args: &[String]) {
         .map(PathBuf::from)
         .collect();
     let main = Config::main_checkout(Path::new("."));
+    if let Some(main) = main.as_deref() {
+        refuse_hidden_commands(main);
+    }
     contain(&config, Path::new(&top), &git_dirs, main.as_deref(), true);
     if let Err(reason) = ensure_deps::ensure(&config, Mode::Gate) {
         eprintln!("verify: red: dependencies: {reason}");
@@ -91,6 +95,39 @@ pub fn run(args: &[String]) {
         leave(code)
     }
     sandbox::leave();
+}
+
+/// Stop where the commands cannot be found: the main checkout's branch commits a profile that its
+/// folder does not hold. git answers the parent of a git directory kept apart and named `.git`,
+/// which is no checkout, for that directory's checkouts and their worktrees alike.
+pub fn refuse_hidden_commands(main: &Path) {
+    if main.join(".claude/project.env").is_file() {
+        return;
+    }
+    let unread = |why: &str| -> ! {
+        eprintln!(
+            "verify: red: cannot check the commands of the main checkout {}: {why}.",
+            main.display()
+        );
+        exit(1)
+    };
+    let pin = main_pin(main).unwrap_or_else(|reason| unread(&reason));
+    // Held to that folder, and to what is on disk.
+    let listed = pinned::git()
+        .envs(pin)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args(["ls-tree", "--full-tree", "--name-only", "HEAD", "--"])
+        .arg(".claude/project.env")
+        .stderr(Stdio::null())
+        .output();
+    match listed {
+        Ok(out) if out.status.success() && out.stdout.is_empty() => {}
+        Ok(out) if out.status.success() => {
+            eprintln!("verify: red: git names {} the main checkout, its branch commits .claude/project.env, and the folder holds none, so none of the commands would run. If that folder only keeps the git directory, move it to one not named .git (git init --separate-git-dir=<folder> in your checkout, then git worktree repair); else restore the file.", main.display());
+            exit(1);
+        }
+        _ => unread("git cannot read what it has committed"),
+    }
 }
 
 /// Make the sandbox that the branch's code runs in, or stop and say why there is none.
@@ -199,8 +236,10 @@ pub fn gates(
     // Template release and Plugin tag workflows, and compile in files of plugins/guards/worker/
     // and the review package's kept-verdict line and summary comment. They also read
     // upstream-sync.sh and skeleton/. The Hooks workflow's Scope step adds the docs skeleton/
-    // holds a twin of, which the tests read only there. The plugin's pages are read by none of
-    // them.
+    // holds a twin of, which the tests read only there. `this_repository_passes` reads every
+    // file of plugins/, the pages of plugins/guards/docs included, for the `AGENTS.md` sections
+    // they name. Those pages are left out because `check-agent-config` makes that check on every
+    // run.
     let read_by_crate = [
         krate,
         "setup.sh",

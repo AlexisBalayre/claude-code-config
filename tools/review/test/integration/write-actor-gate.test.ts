@@ -171,6 +171,23 @@ describe("the review's jobs for the App bot of REVIEW_APP_BOT", () => {
     }
   });
 
+  it.each([
+    ["push", { action: "synchronize" }],
+    ["comment", { event: "issue_comment" }],
+    ["reopening", { action: "reopened" }],
+  ] as const)("gate nothing for its %s, whatever the association", (_, change) => {
+    for (const variable of ["", "true"]) {
+      for (const association of ["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "NONE"]) {
+        expect(runs("review-gate", { ...bot, variable, association, ...change }), `${variable} ${association}`).toBe(false);
+      }
+    }
+  });
+
+  it("leave a writer's push to the write-actor clause", () => {
+    const push = { ...bot, actor: "writer", association: "COLLABORATOR", variable: "true", action: "synchronize" };
+    expect(runs("review-gate", push)).toBe(true);
+  });
+
   it("gives the action's bot allowance to that bot alone, and reads the ticket of its PR", () => {
     expect(WORKFLOW).toContain(
       "\n          allowed_bots: ${{ github.actor == vars.REVIEW_APP_BOT && vars.REVIEW_APP_BOT || '' }}\n",
