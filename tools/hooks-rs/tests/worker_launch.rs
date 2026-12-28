@@ -4204,17 +4204,16 @@ fn a_launch_whose_claude_exits_keeps_its_queued_line() {
 }
 
 #[test]
-fn a_real_tmux_fails_the_launch_of_a_claude_that_exits_after_the_check() {
+fn a_real_tmux_fails_the_launch_of_a_claude_that_exits_before_the_check_that_stops_keeping_its_pane(
+) {
     let fixture = Fixture::new("real-checked");
     fixture.worktree("issue-1");
     fixture.enqueue("[\"w5-1\"]\n");
     let exit = fixture.root.join("exit");
     let claude = format!(
         r#"#!/bin/sh
-[ "$1" = plugin ] && {{ echo '[]'; exit; }}
 echo 'error: claude gave up'
-n=0
-while [ ! -e '{}' ] && [ $n -lt 1200 ]; do sleep 0.1; n=$((n + 1)); done
+while [ ! -e '{}' ]; do sleep 0.1; done
 exit 1
 "#,
         exit.display()
@@ -4227,29 +4226,31 @@ exit 1
     };
     // The launcher's own tmux has claude exit as it is about to turn remain-on-exit off, and
     // runs that call once the pane is dead: the order of the two does not depend on the load.
+    // Only a pane seen dead leaves this file: a wait that times out fails the launch too.
+    let dead = fixture.root.join("dead");
     let wrapper = format!(
         r##"#!/bin/sh
-real() {{ '{tmux}' -S '{socket}' "$@"; }}
-wait_for() {{
-  n=0
-  until eval "$1"; do [ $n -lt 1200 ] || exit 1; sleep 0.1; n=$((n + 1)); done
-}}
 case "$*" in *-wu*)
-  wait_for "real capture-pane -p -t =workers:=w5-1 | grep -q 'gave up'"
   : > '{exit}'
-  wait_for '[ "$(real display-message -p -t =workers:=w5-1 "#{{pane_dead}}")" = 1 ]' ;;
+  n=0
+  until [ "$('{tmux}' -S '{socket}' display-message -p -t =workers:=w5-1 '#{{pane_dead}}')" = 1 ]; do
+    [ $n -lt 1200 ] || exit 1; sleep 0.1; n=$((n + 1))
+  done
+  : > '{dead}' ;;
 esac
 exec '{tmux}' "$@"
 "##,
         tmux = common::find_on_path("tmux").display(),
         socket = fixture.socket(),
         exit = exit.display(),
+        dead = dead.display(),
     );
     executable(&fixture.root.join("wrap/tmux"), &wrapper);
     let launcher = path_with(&[&fixture.root.join("wrap"), &fixture.root.join("stay")]);
     let out = run(fixture.command(&["w5-1"]).env("PATH", launcher), "");
     assert_eq!(
         (
+            dead.exists(),
             out.code,
             out.stderr.contains("error: claude gave up"),
             out.stdout.contains("started"),
@@ -4257,6 +4258,7 @@ exec '{tmux}' "$@"
             server.tmux(&["list-windows", "-t", "=workers", "-F", "#W"])
         ),
         (
+            true,
             1,
             true,
             false,
