@@ -185,7 +185,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 
 A `Stop` hook's exit-0 output never reaches the model, so an advisory `Stop` hook does nothing: block or stay silent. Each `Stop` block costs a turn, and consecutive blocks are capped. The [`guards` plugin](../../plugins/guards/README.md) wires them in its `hooks/hooks.json`, where `"onFailure": "block"` makes a hook's crash or timeout block instead of pass.
 
-**Project profile:** hooks never hardcode a toolchain. They read `.claude/project.env` (committed), and an empty key turns its check off. `.env` (gitignored) holds personal keys such as `TRACKER_ISSUE_PREFIX`, which `pr-description` reads.
+**Project profile:** hooks never hardcode a toolchain. They read `.claude/project.env` (committed), and an empty key turns its check off. `.env` (gitignored) holds personal keys. The issue tracker is recorded once for the team: `TRACKER_ID_PATTERN` (empty for GitHub Issues), which the hooks, `file-ticket` and `pr-description` read, and `docs/agents/issue-tracker.md`, which says how to use that tracker.
 
 **When to add a hook:** For deterministic checks that should always run. If it doesn't need LLM reasoning, it's a hook.
 
