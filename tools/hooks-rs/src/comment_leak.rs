@@ -7,7 +7,7 @@ use crate::worker_permission::{basename, literal_words, shell_words};
 use serde_json::Value;
 use std::path::Path;
 
-const UNREADABLE: &str = "a comment this check cannot read: post it as the whole call, one gh command with no pipe, redirect or expansion, the body in single quotes or in a file named by its full path under the state directory's handoffs/";
+const UNREADABLE: &str = "a comment this check cannot read: post it as the whole call, one gh command with no pipe, redirect or expansion, and no backslash or brace outside quotes (quote '{owner}/{repo}'), the body in single quotes or, when it holds an apostrophe, in a file named by its full path under the state directory's handoffs/";
 
 /// The verbs of `gh issue` and `gh pr`.
 const VERBS: &str = "checkout checks close comment create delete develop diff edit list lock merge pin ready reopen review status transfer unlock unpin update-branch view";
@@ -39,8 +39,11 @@ pub fn refusal(payload: &Value) -> Option<String> {
         .split(separator)
         .any(|segment| after_gh(segment).is_some_and(posts_comment));
     // `shell_words` opens no `$(` inside double quotes.
-    let substituted = joined.split("$(").skip(1).any(|inner| {
-        let words: Vec<String> = inner.split_whitespace().map(str::to_owned).collect();
+    let substituted = joined.match_indices("$(").any(|(at, open)| {
+        let words: Vec<String> = substitution(&joined[at + open.len()..])
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
         words
             .first()
             .is_some_and(|word| basename(word).eq_ignore_ascii_case("gh"))
@@ -53,7 +56,8 @@ pub fn refusal(payload: &Value) -> Option<String> {
     let Some(args) = words.as_deref().and_then(after_gh) else {
         return Some(UNREADABLE.to_owned());
     };
-    let (texts, files) = read_apart(args);
+    let args = unclustered(args);
+    let (texts, files) = read_apart(&args);
     texts.iter().find_map(|text| leak(text)).or_else(|| {
         files.iter().find_map(|file| match handoff(file) {
             Some(text) => leak(&text),
@@ -64,8 +68,59 @@ pub fn refusal(payload: &Value) -> Option<String> {
 
 fn leak(text: &str) -> Option<String> {
     leak_kind(text).map(|kind| {
-        format!("a comment holding a {kind}: post it without (a home path can be written ~/...)")
+        let article = if kind == "email" { "an" } else { "a" };
+        format!(
+            "a comment holding {article} {kind}: post it without (a home path can be written ~/...)"
+        )
     })
+}
+
+/// What follows a `$(`, up to its own `)`, quotes read; all of it when none closes.
+fn substitution(rest: &str) -> &str {
+    let (mut depth, mut quote, mut escaped) = (0, None, false);
+    for (at, c) in rest.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match (quote, c) {
+            (Some('\''), '\'') | (Some('"'), '"') => quote = None,
+            (Some('\''), _) => {}
+            (_, '\\') => escaped = true,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') if depth == 0 => return &rest[..at],
+            (None, ')') => depth -= 1,
+            _ => {}
+        }
+    }
+    rest
+}
+
+/// The arguments with each cluster of short options spelt apart, as gh reads it: `-dc` is `-d -c`.
+fn unclustered(args: &[String]) -> Vec<String> {
+    let has = |name: &str| args.iter().any(|word| word == name);
+    // The options that take no value, by command.
+    let flags = match (has("api"), has("review")) {
+        (true, _) => "i",
+        (_, true) => "acr",
+        _ => "dew",
+    };
+    let mut apart = Vec::new();
+    for arg in args {
+        match arg.strip_prefix('-').filter(|rest| !rest.starts_with('-')) {
+            Some(mut rest) => {
+                while rest.len() > 1 && rest.starts_with(|c| flags.contains(c)) {
+                    apart.push(format!("-{}", &rest[..1]));
+                    rest = &rest[1..];
+                }
+                apart.push(format!("-{rest}"));
+            }
+            None => apart.push(arg.clone()),
+        }
+    }
+    apart
 }
 
 /// The strings an MCP input holds under one of `keys`, at any depth.
@@ -89,6 +144,7 @@ fn after_gh(words: &[String]) -> Option<&[String]> {
 
 /// Whether gh's arguments post a comment, a review or a thread reply.
 fn posts_comment(args: &[String]) -> bool {
+    let args = &unclustered(args);
     // The verb is the first one gh knows after the group, so a label named `review` is none.
     let after = |group: &str, verbs: &[&str]| {
         args.iter()
@@ -109,8 +165,9 @@ fn posts_comment(args: &[String]) -> bool {
     // Over REST any field publishes, under whatever key; a graphql read has fields too.
     let api = || {
         let text = args.join(" ").to_ascii_lowercase();
-        let writes = if args.iter().any(|word| word == "graphql") {
-            text.contains("mutation") || text.contains("--input")
+        let graphql = args.iter().any(|word| word == "graphql");
+        let writes = if graphql {
+            text.contains("mutation")
         } else {
             args.iter().any(|word| {
                 ["-f", "-F", "--field", "--raw-field", "--input"]
@@ -118,11 +175,12 @@ fn posts_comment(args: &[String]) -> bool {
                     .any(|option| word.starts_with(option))
             })
         };
-        writes
-            && args.iter().any(|word| word == "api")
-            && ["comment", "repl", "review"]
-                .iter()
-                .any(|name| text.contains(name))
+        let named = ["comment", "repl", "review"]
+            .iter()
+            .any(|name| text.contains(name));
+        // A graphql body in a file may hold any mutation, whatever the file is called.
+        args.iter().any(|word| word == "api")
+            && (writes && named || graphql && text.contains("--input"))
     };
     after("issue", &["comment"])
         || after("pr", &["comment", "review"])
@@ -161,7 +219,13 @@ fn read_apart(args: &[String]) -> (Vec<&str>, Vec<&str>) {
                 Some((_, file)) => files.push(file),
                 None => texts.push(field),
             },
-            None => texts.push(arg),
+            None => {
+                texts.push(arg);
+                // A value glued to its option, `-b/x`, starts a word of its own.
+                if arg.starts_with('-') && !arg.starts_with("--") {
+                    texts.extend(arg.get(2..));
+                }
+            }
         }
     }
     (texts, files)

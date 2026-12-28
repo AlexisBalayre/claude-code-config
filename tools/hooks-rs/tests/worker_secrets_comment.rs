@@ -55,9 +55,18 @@ fn a_comment_holding_a_leak_is_refused_by_its_kind_and_never_repeated() {
             format!("gh api repos/o/r/issues/5/comments -f body='{leak}'"),
             format!("gh api repos/o/r/pulls/5/comments/9/replies --raw-field 'body={leak}'"),
             format!("gh api graphql -f query='mutation($b:String!){{addPullRequestReviewThreadReply(input:{{body:$b}}){{clientMutationId}}}}' -f b='{leak}'"),
+            format!("gh api repos/o/r/issues/5/comments -F body='{leak}'"),
+            format!("gh api repos/o/r/issues/5/comments --field=body='{leak}'"),
+            format!("gh pr close 5 -dc '{leak}'"),
+            format!("gh api repos/o/r/issues/5/comments -if body='{leak}'"),
+            format!("gh pr comment 5 -b'{leak}'"),
+            format!("gh pr review 5 -cb'{leak}'"),
+            format!("gh issue comment 5 --body 'file://{leak}'"),
         ] {
             let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
-            assert!(reason.contains(&format!("holding a {kind}")), "{reason}");
+            let article = if kind == "email" { "an" } else { "a" };
+            let named = format!("holding {article} {kind}");
+            assert!(reason.contains(&named), "{reason}");
             assert!(!reason.contains(leak), "{reason}");
         }
     }
@@ -83,6 +92,15 @@ fn a_clean_comment_and_every_other_call_pass() {
         "gh issue comment 5 \\\n --body ok\n".to_owned(),
         "gh issue comment 5 --body 'a \u{2014} b'".to_owned(),
         format!("grep -r 'gh issue comment' {HOME_PATH}"),
+        format!("gh pr create --title 'review bot' -F {HOME_PATH}"),
+        "gh api repos/o/r/issues -f title=t -f body=b | head".to_owned(),
+        "n=$(gh api repos/o/r/pulls/5/comments --jq length); rm -f out.json".to_owned(),
+        "gh pr comment 5 -bFixed".to_owned(),
+        // A repository's own `home` folder is no home path.
+        format!(
+            "gh pr comment 5 --body 'see src{}'",
+            concat!("/ho", "me/index.ts")
+        ),
     ] {
         assert_eq!(bash(&work, &command), None, "{command}");
     }
@@ -100,6 +118,9 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "gh pr comment 5 --body ok > out",
         "url=\"$(gh pr comment 5 --body 'ok')\"",
         "echo \"$(gh issue comment 5 --body ok)\"",
+        "gh pr view 5 && gh pr comment 5 --body ok",
+        "gh pr view 5\ngh pr comment 5 --body ok",
+        "echo \"$(gh api graphql -f query='mutation($b:String!){addPullRequestReviewThreadReply(input:{body:$b}){clientMutationId}}' -f b=ok)\"",
     ] {
         let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("cannot read"), "{reason}");
@@ -139,10 +160,31 @@ fn a_comment_file_is_scanned_under_handoffs_and_refused_elsewhere() {
         format!("gh api repos/o/r/issues/5/comments -Fbody=@{leak}"),
         format!("gh api repos/o/r/issues/5/comments --field=body=@{leak}"),
         format!("gh api repos/o/r/issues/5/comments --input {leak}"),
+        format!("gh pr review 5 -cF {leak}"),
+        format!("gh api repos/o/r/issues/5/comments -iF body=@{leak}"),
     ] {
         let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("holding a path"), "{reason}");
     }
+    // A graphql body from a file is read whatever its name, an escaped newline before the path
+    // included.
+    write(&work.path().join("handoffs/review.json"), HOME_PATH);
+    write(
+        &work.path().join("handoffs/q.json"),
+        &format!("{{\"b\":\"see\\n{HOME_PATH}\"}}"),
+    );
+    for name in ["handoffs/review.json", "handoffs/q.json"] {
+        let command = format!("gh api graphql --input {}", at(name));
+        let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
+        assert!(reason.contains("holding a path"), "{reason}");
+    }
+    write(&work.path().join("handoffs/q.json"), "{}");
+    let command = format!("gh api graphql --input={}", at("handoffs/q.json"));
+    assert_eq!(bash(&work, &command), None, "{command}");
+    write(&work.path().join("q.json"), "{}");
+    let command = format!("gh api graphql --input {}", at("q.json"));
+    let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
+    assert!(reason.contains("handoffs/"), "{reason}");
     for file in [
         at("outside.md"),
         at("handoffs/link.md"),
@@ -207,4 +249,27 @@ fn a_tracker_write_key_is_scanned_and_its_ticket_key_is_not() {
     };
     assert!(denied(json!({"id": "5", "commentBody": HOME_PATH})));
     assert!(!denied(json!({"id": EMAIL})));
+
+    // A worktree, which holds no `project.env` here, does not decide which keys are scanned.
+    git(
+        work.path(),
+        &["commit", "--quiet", "--allow-empty", "-m", "a"],
+    );
+    git(
+        work.path(),
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "feature/w",
+            ".worktrees/w",
+        ],
+    );
+    let payload = json!({"cwd": "/", "tool_name": "mcp__t__save",
+        "tool_input": {"commentBody": HOME_PATH}});
+    let mut call = hook("worker-secrets");
+    call.env("CLAUDE_PROJECT_DIR", work.path().join(".worktrees/w"))
+        .env("AGENT_WORK", work.path());
+    assert!(run(&mut call, &payload.to_string()).stdout.contains("deny"));
 }

@@ -47,9 +47,27 @@ fn email_hit(regex: &Regex, text: &str) -> bool {
 pub fn leak_kind(text: &str) -> Option<&'static str> {
     let mut audit = Audit::labelled(&[], false);
     audit.text("", text);
-    ["token", "path", "email"]
-        .into_iter()
-        .find(|kind| audit.hits.iter().any(|hit| hit.starts_with(kind)))
+    ["token", "path", "email"].into_iter().find(|kind| {
+        if *kind == "path" {
+            home_path(text)
+        } else {
+            audit.hits.iter().any(|hit| hit.starts_with(kind))
+        }
+    })
+}
+
+/// The path rule for a comment, where one that follows a name, as in `src/home/x`, is a
+/// repository's own folder. An escaped newline or tab is no name.
+fn home_path(text: &str) -> bool {
+    let regex = Regex::new(LEAKS[0].1).expect("the path rule");
+    let found = regex.find_iter(text).any(|found| {
+        let before = &text[..found.start()];
+        !before.ends_with(|c: char| c.is_ascii_alphanumeric() || "._-".contains(c))
+            || ["\\n", "\\r", "\\t"]
+                .iter()
+                .any(|escape| before.ends_with(escape))
+    });
+    found
 }
 
 /// The text to read, and what to read it for.
