@@ -248,7 +248,7 @@ Everything project-specific lives in a few well-known places, so tuning is editi
 .
 ├── AGENTS.md                  # tool-agnostic always-on memory (any coding agent)
 ├── CLAUDE.md                  # thin Claude Code layer: @AGENTS.md + Claude-only notes
-├── .env.example               # personal skill values (the tracker's ticket prefix)
+├── .env.example               # personal, per-machine skill values
 ├── .github/
 │   ├── CODEOWNERS             # default reviewer for every path
 │   └── workflows/
