@@ -1173,6 +1173,51 @@ fn refuses_an_agents_md_section_init_does_not_write_in_this_repository_alone() {
 }
 
 #[test]
+fn reads_agents_md_references_from_head_not_the_checkout() {
+    let repo = Repo::new("plugins-agents-md-head");
+    let list = "core/skills/pr-description\nlimits-for Owner/name 7\n";
+    repo.write(SHIPPED, list);
+    let url = "https://github.com/Owner/name";
+    git(&repo.dir(), &["remote", "add", "origin", url]);
+    repo.commit();
+    repo.write(SKILL, &format!("{NAMED}See `AGENTS.md` §Altitude.\n"));
+    let out = repo.check("HEAD");
+    assert_eq!(out.code, 0, "uncommitted: {}", out.stderr);
+}
+
+#[test]
+fn an_agents_md_section_is_a_heading_named_by_its_first_word() {
+    let repo = Repo::new("plugins-agents-md-heading");
+    let list = "core/skills/pr-description\nlimits-for Owner/name 7\n";
+    repo.write(SHIPPED, list);
+    let url = "https://github.com/Owner/name";
+    git(&repo.dir(), &["remote", "add", "origin", url]);
+    let text = "See `AGENTS.md` §Testing and `AGENTS.md` §Git workflow.\n";
+    repo.write(SKILL, &format!("{NAMED}{text}"));
+    repo.write(MANIFEST, &manifest("1.3.0"));
+    repo.commit();
+    let out = repo.check("HEAD^1");
+    assert!(out.stderr.contains("AGENTS.md §Testing"), "{}", out.text());
+    assert!(!out.stderr.contains("AGENTS.md §Git"), "{}", out.stderr);
+}
+
+#[test]
+fn deleting_the_limits_line_leaves_the_agents_md_check_on() {
+    let repo = Repo::new("plugins-agents-md-base");
+    let list = "core/skills/pr-description\n";
+    repo.write(SHIPPED, &format!("{list}limits-for Owner/name 7\n"));
+    let url = "https://github.com/Owner/name";
+    git(&repo.dir(), &["remote", "add", "origin", url]);
+    repo.commit();
+    repo.write(SHIPPED, list);
+    repo.write(SKILL, &format!("{NAMED}See `AGENTS.md` §Altitude.\n"));
+    repo.write(MANIFEST, &manifest("1.3.0"));
+    repo.commit();
+    let out = repo.check("HEAD^1");
+    assert!(out.stderr.contains("AGENTS.md §Altitude"), "{}", out.text());
+}
+
+#[test]
 fn prints_no_control_character_of_a_file_naming_a_missing_section() {
     let repo = Repo::new("plugins-agents-md-raw");
     let list = "core/skills/pr-description\nlimits-for Owner/name 7\n";

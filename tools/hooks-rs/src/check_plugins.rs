@@ -267,7 +267,8 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
             ));
         }
     }
-    if size_limits::is_home(&list) {
+    // The base's list too, so that deleting its `limits-for` line cannot turn the check off.
+    if size_limits::is_home(&list) || base_list.as_deref().is_some_and(size_limits::is_home) {
         agents_references(head, &mut found);
     }
     size_limits::check(head, &base_list.unwrap_or_default(), &list, &mut found)?;
