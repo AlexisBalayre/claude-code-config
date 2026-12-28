@@ -1,0 +1,160 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T14:13:38.173Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52312045766",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52312045766",
+  "actor": "AlexisBalayre",
+  "commit_sha": "397f042918c46a4dd3680382fb852787d79470e3",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 668,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Rust logic change to the verify gate across 5 files; carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Changes which profile the push gate reads and when it refuses."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with new integration tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, comments and error messages changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A new function added on a full review."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Issue #664 was read and is closed by the PR."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "121-145",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unreadable-profile-reported-as-missing",
+      "description": "If `.claude/` in the main checkout cannot be searched and the branch commits `project.env`, `is_file()` returns false, so `verify` says the folder holds no profile and to restore it instead of naming the read error. It still exits 1; matching on `metadata()` and returning on any error other than NotFound would let the new read report the real cause.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "97-98",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The doc comment on `commands` says \"A missing one is empty\", but a missing profile that the main checkout's branch commits stops the run through `refuse_hidden_commands`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/sandbox.rs",
+      "line": "1472-1483",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/testing.md §Principles",
+      "description": "`refuses_a_profile_that_is_not_utf_8_and_takes_an_empty_one` pins two behaviours (refusing non-UTF-8, accepting an empty file); the convention asks for one reason to fail per test, so split it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "102",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Errors",
+      "description": "The `verify <commit id>` section (a line the PR does not touch) lists only \"where the commands cannot be found\" among the refusals shared with `verify`; it now also exits 1 on a profile that cannot be read or is not UTF-8.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.0477813,
+  "duration_ms": 94858,
+  "num_turns": 16,
+  "tokens": {
+    "input": 12,
+    "output": 11244,
+    "cache_read": 288634,
+    "cache_creation": 47497,
+    "total": 347387
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 46,
+      "output": 26980,
+      "cache_read": 542198,
+      "cache_creation": 216376,
+      "cost_usd": 0.9362972999999998
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 22,
+      "output": 9917,
+      "cache_read": 246180,
+      "cache_creation": 172764,
+      "cost_usd": 1.1114840000000001
+    }
+  ],
+  "permission_denials": []
+}
