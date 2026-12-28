@@ -36,12 +36,11 @@ pub fn refusal(payload: &Value) -> Option<String> {
     let joined = command.replace("\\\n", " ");
     // `shell_tokens` opens no `$(` or backtick inside double quotes, and `runs_comment` leaves out
     // what a `<(` or a `>(` holds after `gh`.
-    let code = without_quoted_heredocs(&joined);
-    let substituted = code
+    let substituted = joined
         .match_indices('(')
-        .filter(|(at, _)| code[..*at].ends_with(['$', '<', '>']))
-        .map(|(at, _)| substitution(&code[at + 1..]))
-        .chain(backticked(&code));
+        .filter(|(at, _)| joined[..*at].ends_with(['$', '<', '>']))
+        .map(|(at, _)| substitution(&joined[at + 1..]))
+        .chain(backticked(&joined));
     if !std::iter::once(joined.as_str())
         .chain(substituted)
         .any(runs_comment)
@@ -123,34 +122,6 @@ fn runs_comment(text: &str) -> bool {
         }
     }
     posts(&words)
-}
-
-/// The command without the body of each heredoc whose delimiter is quoted: the shell expands
-/// nothing there, so a commit message may name a `gh` call. A heredoc that never ends hides
-/// nothing, and a delimiter followed by more of a word, as in `"<<'EOF'"`, opens none.
-fn without_quoted_heredocs(command: &str) -> String {
-    let (mut until, mut code, mut body) = (None, Vec::new(), Vec::new());
-    for line in command.split('\n') {
-        if let Some(word) = until {
-            if line.trim_start_matches('\t') == word {
-                until = None;
-                body.clear();
-            } else {
-                body.push(line);
-            }
-            continue;
-        }
-        until = line.split_once("<<").and_then(|(_, rest)| {
-            let rest = rest.trim_start_matches('-').trim_start();
-            let quote = rest.chars().next().filter(|c| "'\"".contains(*c))?;
-            let (word, after) = rest[1..].split_once(quote)?;
-            let ends = |c: char| c.is_whitespace() || ")|;&<>".contains(c);
-            (after.is_empty() || after.starts_with(ends)).then_some(word)
-        });
-        code.push(line);
-    }
-    code.append(&mut body);
-    code.join("\n")
 }
 
 /// What each pair of backticks holds, those in single quotes or escaped apart.

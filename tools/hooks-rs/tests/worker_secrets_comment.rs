@@ -167,21 +167,12 @@ fn a_clean_comment_and_every_other_call_pass() {
         "gh api repos/o/r/pulls/5/comments 2>/dev/null | head".to_owned(),
         "gh api repos/o/r/pulls/5/comments > out.json; rm -f out.json".to_owned(),
         "git commit -m 'describe `gh pr comment`'".to_owned(),
-        "cat <<-'EOF' > notes\n\trun `gh pr review 5`\n\tEOF".to_owned(),
-        "cat << \"EOF\" > notes\nrun `gh pr review 5`\nEOF".to_owned(),
         "gh api repos/o/r/issues -f title=t > comment.json".to_owned(),
         "echo \"$(cat <<EOF\nit's done\nEOF\n)\"".to_owned(),
-        "git commit -m \"$(cat <<'EOF'\nfix: refuse a gh pr comment, see `gh pr review`\nEOF\n)\"".to_owned(),
+        "git commit -m \"$(cat <<'EOF'\nfix: refuse a leak in a comment, see `gh pr view`\nEOF\n)\"".to_owned(),
         // A substitution ends at its own `)`, and a double quote closes.
         "echo \"$(gh api repos/o/r/pulls/5/comments --jq 'length')\"; rm -f out.json".to_owned(),
         "git commit -m \"wip\" -m 'see `gh pr comment`'".to_owned(),
-        // What may follow the quoted delimiter of a heredoc.
-        "cat <<'EOF'|cat\nrun `gh pr review 5`\nEOF".to_owned(),
-        "cat <<'EOF';true\nrun `gh pr review 5`\nEOF".to_owned(),
-        "cat <<'EOF'&\nrun `gh pr review 5`\nEOF".to_owned(),
-        "cat <<'EOF'>notes\nrun `gh pr review 5`\nEOF".to_owned(),
-        "cat <<'EOF'<in\nrun `gh pr review 5`\nEOF".to_owned(),
-        "(cat <<'EOF')\nrun `gh pr review 5`\nEOF".to_owned(),
         format!(
             "gh pr comment 5 --body 'see main:src{}'",
             concat!("/ho", "me/x")
@@ -263,12 +254,12 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "echo \"a \\` b\" `gh pr comment 5 --body ok`",
         "echo \"it's `gh pr comment 5 --body ok`\"",
         "cat <<'EOF'\nnotes\nEOF\necho \"$(gh pr comment 5 --body ok)\"",
-        "cat <<-'EOF'\n\tnotes\n\tEOF\necho \"$(gh pr comment 5 --body ok)\"",
-        // A `<<'EOF'` that is only quoted text opens no heredoc, and one that never ends hides
-        // nothing.
-        "grep -n \"<<'EOF'\" docs/notes.md\nurl=\"$(gh pr comment 5 --body 'ok')\"",
-        "grep -n \"<<'EOF'\" n\nurl=\"$(gh pr comment 5 --body ok)\"\ncat <<'EOF'\nEOF",
-        "echo \"use <<'EOF' here\"\nurl=\"$(gh pr comment 5 --body ok)\"",
+        // No heredoc body is skipped, whatever its delimiter: quoted text can look like one.
+        "grep -rn \"cat <<'EOF' >\" docs\nurl=\"$(gh pr comment 5 --body \"$(cat <<'EOF'\nok\nEOF\n)\")\"",
+        "cat << \"EOF\" > notes\nrun `gh pr review 5`\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nfix: see `gh pr review`\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nfix: refuse a gh pr comment\nEOF\n)\"",
+        "gh pr create --title t --body \"$(cat <<'EOF'\nsee `gh pr comment`\nEOF\n)\"",
         // A substitution that cannot be split is read by its bare words.
         "url=\"$(gh pr comment 5 --body-file - <<EOF\nit's done\nEOF\n)\"",
         "url=\"$(gh pr comment 5 --body-file - <<\\EOF\nit's done\nEOF\n)\"",
