@@ -1,0 +1,101 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T18:24:21.101Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52355473092",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52355473092",
+  "actor": "AlexisBalayre",
+  "commit_sha": "128260122b8b8a236ee42505ae47e50d437b573c",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 675,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "quality",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "quality",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf",
+    "simplicity"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff of 160 lines rewriting the orchestrator's instructions; carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The rewritten skill holds the rules that keep PR text from steering the review."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Prose, cross-references and written rules changed."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review closing issue #672, which has a Done list."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.4932593999999995,
+  "duration_ms": 134157,
+  "num_turns": 16,
+  "tokens": {
+    "input": 10,
+    "output": 9642,
+    "cache_read": 256963,
+    "cache_creation": 64351,
+    "total": 330966
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 42,
+      "output": 32035,
+      "cache_read": 1106857,
+      "cache_creation": 251732,
+      "cost_usd": 1.1569762000000003
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 30,
+      "output": 16223,
+      "cache_read": 501591,
+      "cache_creation": 182277,
+      "cost_usd": 1.3362832
+    }
+  ],
+  "permission_denials": []
+}
