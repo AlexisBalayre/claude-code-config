@@ -2976,6 +2976,26 @@ fn a_launch_writes_a_placeholder_for_mains_stamp_and_leaves_one_that_is_there() 
 }
 
 #[test]
+fn a_launch_refuses_where_mains_stamp_cannot_be_made() {
+    let fixture = Fixture::new("stamp-refused");
+    for dir in ["handoffs", "launch", "private", "logs"] {
+        std::fs::create_dir_all(fixture.work.join(dir)).expect("the state directory");
+    }
+    let mode = |mode| {
+        std::fs::set_permissions(&fixture.work, std::fs::Permissions::from_mode(mode))
+            .expect("chmod")
+    };
+    mode(0o555);
+    let out = fixture.launch(&["w5-3"]);
+    mode(0o755);
+    assert!(
+        out.code == 2 && out.stderr.contains("deps-stamp"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
 fn a_relaunch_starts_in_the_worktree_the_first_launch_created() {
     let fixture = Fixture::new("relaunch-created");
     fixture.launch(&["w5-3"]);

@@ -139,6 +139,19 @@ fn a_matching_lockfile_clones_the_main_checkouts_folders() {
 }
 
 #[test]
+fn a_matching_lockfile_clones_past_the_launchers_placeholder() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("deps-placeholder");
+    let stamp = fixture.tmp.path().join("work/deps-stamp");
+    write(&stamp, "none\n");
+    // Whatever the umask: a stamp another user can write is refused.
+    fs::set_permissions(&stamp, fs::Permissions::from_mode(0o600)).expect("mode");
+    fixture.green(&fixture.wt);
+    assert_eq!(pkg(&fixture.wt), fixture.matched());
+    assert_eq!(fixture.log().is_empty(), clones(fixture.tmp.path()));
+}
+
+#[test]
 fn a_second_run_with_nothing_changed_does_nothing() {
     let fixture = Fixture::new("deps-noop");
     fixture.green(&fixture.wt);
