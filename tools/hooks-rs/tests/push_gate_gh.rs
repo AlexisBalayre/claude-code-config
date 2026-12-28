@@ -202,6 +202,10 @@ fn with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line() {
             "cat <<-'END' >notes\n\ttext\n\tEND\ngh pr create --fill",
             "# the user's answer\ngh issue comment 5 --body b",
             "echo a\n  # note\ngh issue close 5",
+            // A quoted `<<` opens no heredoc, a `<<<` is none, and a delimiter may be escaped.
+            "echo \"<<EOF\"\ngh issue comment 5 --body b\nEOF",
+            "# note\njq . <<<x\ngh issue comment 5 --body b",
+            "cat <<\\EOF\nit's\nEOF\ngh issue comment 5 --body b",
         ],
     );
     // Inside the body or the comment it is text.
@@ -211,6 +215,7 @@ fn with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line() {
         &[
             "cat <<EOF\ngh pr merge 5\nEOF\ngh issue view 5",
             "cat <<EOF\ngh issue comment 5 --body b\nEOF",
+            "cat <<'END-X'\ngh issue comment 5 --body b\nEND-X",
             "# gh issue comment 5 --body b\nls",
         ],
     );

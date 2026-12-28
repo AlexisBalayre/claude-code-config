@@ -501,6 +501,7 @@ fn gh_scan(command: &[u8]) -> (bool, bool) {
 fn gh_posts(command: &str) -> bool {
     // Read again without heredoc bodies and comment lines, which hide the calls after them.
     let unheard = without_heredocs(command)
+        .replace("<<<", "<")
         .replace("<<", "<")
         .split('\n')
         .filter(|line| !line.trim_start().starts_with('#'))

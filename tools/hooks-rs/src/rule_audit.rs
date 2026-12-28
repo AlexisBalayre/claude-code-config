@@ -118,7 +118,7 @@ fn settings_rules(path: &Path) -> Vec<(String, Regex)> {
 
 /// The command without the bodies of its here-documents, which the shell only reads as data.
 pub(crate) fn without_heredocs(command: &str) -> String {
-    let Ok(open) = Regex::new(r#"(^|[^<])<<-?[ \t]*["']?([A-Za-z_][A-Za-z0-9_]*)"#) else {
+    let Ok(open) = Regex::new(r#"(^|[^<])<<-?[ \t]*["'\\]?([A-Za-z_][A-Za-z0-9_-]*)"#) else {
         return command.to_owned();
     };
     let lines: Vec<&str> = command.split('\n').collect();

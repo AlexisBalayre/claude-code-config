@@ -4796,6 +4796,8 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     // Another project's key, listed by its path for the readers that take no glob.
     let elsewhere = fixture.root.join("home/.agent-work/elsewhere/private");
     std::fs::create_dir_all(&elsewhere).expect("create another private folder");
+    let bare = fixture.root.join("home/.agent-work/bare");
+    std::fs::create_dir_all(&bare).expect("create a project with no key");
     let mut command = fixture.command(&["w5-1"]);
     command
         .env("GH_TOKEN", "inherited")
@@ -4916,6 +4918,8 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     for path in ["~/.agent-work/*/private", &elsewhere.display().to_string()] {
         assert!(denied.contains(&path.to_owned()), "{path}: {denied:?}");
     }
+    let absent = bare.join("private").display().to_string();
+    assert!(!denied.contains(&absent), "{denied:?}");
     let denied = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
     assert!(denied.contains(&config.display().to_string()));
     let rules = strings(&settings["permissions"]["deny"]);
@@ -4981,6 +4985,36 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     age(&hosts, 31);
     run(&mut fixture.verb("watch", &["--once"]), "");
     assert_eq!(calls(), 8, "the watch renews it");
+}
+
+#[test]
+fn app_token_refuses_a_repository_whose_config_a_worker_writes() {
+    let fixture = app_fixture("app-pin");
+    git(
+        &fixture.repo,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    let out = run(&mut fixture.verb("app-token", &[]), "");
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(
+        out.text().contains("extensions.worktreeConfig"),
+        "{}",
+        out.text()
+    );
+    assert!(!fixture.work.join("gh-config/hosts.yml").exists());
+}
+
+#[test]
+fn with_no_github_app_the_worktrees_settings_env_is_left_alone() {
+    if sandbox_refuses(Refused::ClaudeSettings) {
+        return;
+    }
+    let fixture = Fixture::new("app-off-own");
+    fixture.worktree("issue-1");
+    let local = PathBuf::from(fixture.tree("issue-1")).join(".claude/settings.local.json");
+    write(&local, r#"{"env":{"GH_TOKEN":"mine"}}"#);
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
 }
 
 #[test]
