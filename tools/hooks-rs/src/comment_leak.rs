@@ -126,26 +126,31 @@ fn runs_comment(text: &str) -> bool {
 }
 
 /// The command without the body of each heredoc whose delimiter is quoted: the shell expands
-/// nothing there, so a commit message may name a `gh` call.
+/// nothing there, so a commit message may name a `gh` call. A heredoc that never ends hides
+/// nothing, and a delimiter followed by more of a word, as in `"<<'EOF'"`, opens none.
 fn without_quoted_heredocs(command: &str) -> String {
-    let mut until = None;
-    let code = command.split('\n').filter(|line| match until {
-        Some(word) => {
+    let (mut until, mut code, mut body) = (None, Vec::new(), Vec::new());
+    for line in command.split('\n') {
+        if let Some(word) = until {
             if line.trim_start_matches('\t') == word {
                 until = None;
+                body.clear();
+            } else {
+                body.push(line);
             }
-            false
+            continue;
         }
-        None => {
-            until = line.split_once("<<").and_then(|(_, rest)| {
-                let rest = rest.trim_start_matches('-').trim_start();
-                let quote = rest.chars().next().filter(|c| "'\"".contains(*c))?;
-                rest[1..].split_once(quote).map(|(word, _)| word)
-            });
-            true
-        }
-    });
-    code.collect::<Vec<_>>().join("\n")
+        until = line.split_once("<<").and_then(|(_, rest)| {
+            let rest = rest.trim_start_matches('-').trim_start();
+            let quote = rest.chars().next().filter(|c| "'\"".contains(*c))?;
+            let (word, after) = rest[1..].split_once(quote)?;
+            let ends = |c: char| c.is_whitespace() || ")|;&<>".contains(c);
+            (after.is_empty() || after.starts_with(ends)).then_some(word)
+        });
+        code.push(line);
+    }
+    code.append(&mut body);
+    code.join("\n")
 }
 
 /// What each pair of backticks holds, those in single quotes or escaped apart.
