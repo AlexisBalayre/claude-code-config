@@ -1399,6 +1399,263 @@ fn verifies_from_a_subfolder_of_what_is_not_planted() {
     verifies("r/docs");
 }
 
+/// git names `apart` the main checkout of `apart/.git`, so `verify` cannot find the project's
+/// commands there, whatever else the folder holds.
+#[test]
+fn refuses_a_git_dir_kept_apart_that_would_hide_the_commands() {
+    let fixture = Fixture::new("apart", "TEST_CMD=\"false\"\n");
+    fs::create_dir(fixture.path("apart")).expect("make the folder");
+    let apart = format!(
+        "--separate-git-dir={}",
+        fixture.path("apart/.git").display()
+    );
+    git(
+        &fixture.path(""),
+        &["clone", "-q", apart.as_str(), "r", "sep"],
+    );
+    git(&fixture.path("sep"), &["worktree", "add", "-q", "../wt"]);
+
+    // Beside the git dir, other files change nothing.
+    write(&fixture.path("apart/notes"), "x\n");
+    for tree in ["sep", "wt"] {
+        let mut command = hook("verify");
+        command
+            .current_dir(fixture.path(tree))
+            .env("HOME", fixture.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 1, "{tree}: {}", out.text());
+        assert!(
+            out.stderr.contains("commands would run"),
+            "{tree}: {}",
+            out.text()
+        );
+    }
+
+    // What the message says to do: the project's own command, `false`, then runs.
+    let moved = format!("--separate-git-dir={}", fixture.path("store").display());
+    git(&fixture.path("sep"), &["init", "-q", moved.as_str()]);
+    git(&fixture.path("sep"), &["worktree", "repair", "../wt"]);
+    for tree in ["sep", "wt"] {
+        let mut command = hook("verify");
+        command
+            .current_dir(fixture.path(tree))
+            .env("HOME", fixture.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        let out = run(&mut command, "");
+        assert!(
+            out.stderr.contains("verify: red: false"),
+            "{tree}: {}",
+            out.text()
+        );
+    }
+}
+
+/// Runs `verify` in the fixture's worktree `wt`, with no sandbox.
+fn verify_wt(fixture: &Fixture) -> Output {
+    let mut command = hook("verify");
+    command
+        .current_dir(fixture.path("wt"))
+        .env("HOME", fixture.path("home"))
+        .env("VERIFY_SANDBOX", "off");
+    run(&mut command, "")
+}
+
+/// A `commondir` in the main checkout's `.git` names another repository, whose branch has no
+/// profile. A linked worktree outside `.worktrees/` still runs.
+#[test]
+fn reads_what_the_main_checkout_commits_past_a_planted_commondir() {
+    let fixture = Fixture::new("redirected", "TEST_CMD=\"false\"\n");
+    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+    git(&fixture.path(""), &["clone", "-q", "r", "decoy"]);
+    git(&fixture.path("decoy"), &["rm", "-q", ".claude/project.env"]);
+    git(&fixture.path("decoy"), &["commit", "-qm", "without"]);
+    // The main repository holds the decoy's objects too, so git could read its branch there.
+    git(&fixture.path("r"), &["fetch", "-q", "../decoy"]);
+    fs::remove_file(fixture.path("r/.claude/project.env")).expect("remove");
+    let decoy = fixture.path("decoy/.git").display().to_string();
+    write(&fixture.path("r/.git/commondir"), &format!("{decoy}\n"));
+    let out = verify_wt(&fixture);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("commondir"), "{}", out.text());
+}
+
+/// A worktree under `.worktrees/` is refused too, where git would read a bare path from the
+/// worktree's place, and a folder where the profile goes is no profile.
+#[test]
+fn refuses_the_missing_commands_from_a_worktree_inside_the_main_checkout() {
+    let fixture = Fixture::new("nested", "TEST_CMD=\"false\"\n");
+    git(
+        &fixture.path("r"),
+        &["worktree", "add", "-q", ".worktrees/x"],
+    );
+    let refused = || {
+        let mut command = hook("verify");
+        command
+            .current_dir(fixture.path("r/.worktrees/x"))
+            .env("HOME", fixture.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 1, "{}", out.text());
+        assert!(out.stderr.contains("commands would run"), "{}", out.text());
+    };
+    fs::remove_file(fixture.path("r/.claude/project.env")).expect("remove");
+    refused();
+    write(&fixture.path("r/.claude/project.env/keep"), "x\n");
+    refused();
+}
+
+/// A partial clone that lacks the tree of the main checkout's `HEAD`: `verify` stops, and asks
+/// the remote for nothing.
+#[test]
+fn refuses_what_it_cannot_read_of_the_main_checkout_and_fetches_nothing() {
+    let fixture = Fixture::new("partial", "TEST_CMD=\"false\"\n");
+    let source = fixture.path("r");
+    git(&source, &["config", "uploadpack.allowFilter", "true"]);
+    git(&source, &["branch", "-q", "old"]);
+    write(&source.join("new"), "x\n");
+    git(&source, &["add", "-A"]);
+    git(&source, &["commit", "-qm", "new"]);
+    let url = format!("file://{}", source.display());
+    git(
+        &fixture.path(""),
+        &[
+            "clone",
+            "-q",
+            "--no-checkout",
+            "--filter=tree:0",
+            &url,
+            "partial",
+        ],
+    );
+    let partial = fixture.path("partial");
+    git(&partial, &["worktree", "add", "-q", "../wt", "origin/old"]);
+    let marker = fixture.path("fetched");
+    let upload = fixture.path("upload-pack");
+    executable(
+        &upload,
+        &format!("#!/bin/sh\n: >'{}'\nexit 1\n", marker.display()),
+    );
+    git(
+        &partial,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            &upload.display().to_string(),
+        ],
+    );
+    let out = verify_wt(&fixture);
+    assert!(!marker.exists(), "fetched: {}", out.text());
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("cannot read"), "{}", out.text());
+}
+
+/// The rows of `verify.md`'s table of repositories that no test above covers. Only the branch of
+/// `ahead` has a profile.
+#[test]
+fn takes_and_refuses_each_layout_as_the_page_says() {
+    let scratch = Fixture(TempDir::new("layouts"));
+    let root = scratch.path("");
+    let at = |name: &str| scratch.path(name).display().to_string();
+    git(&root, &["init", "-q", "-b", "feature/x", "lib"]);
+    write(&scratch.path("lib/page"), "x\n");
+    write(&scratch.path("lib/.gitignore"), ".worktrees/\n");
+    git(&scratch.path("lib"), &["add", "-A"]);
+    git(&scratch.path("lib"), &["commit", "-qm", "lib"]);
+    let add = |repository: &str, tree: &str| {
+        let branch = tree.replace(['/', '.'], "-");
+        git(
+            &scratch.path(repository),
+            &["worktree", "add", "-q", "-b", &branch, &at(tree)],
+        );
+    };
+    let separate = format!("--separate-git-dir={}", at("store"));
+    git(&root, &["clone", "-q", separate.as_str(), "lib", "sep"]);
+    git(&root, &["clone", "-q", "--bare", "lib", "bare.git"]);
+    git(&root, &["clone", "-q", "--bare", "lib", "dir/.git"]);
+    git(&root, &["clone", "-q", "lib", "moved"]);
+    write(&scratch.path("elsewhere/page"), "x\n");
+    git(
+        &scratch.path("moved"),
+        &["config", "core.worktree", &at("elsewhere")],
+    );
+    fs::create_dir(scratch.path("held")).expect("make the folder");
+    let held = format!("--separate-git-dir={}", at("held/.git"));
+    git(&root, &["clone", "-q", held.as_str(), "lib", "kept"]);
+    add("lib", "linked");
+    add("sep", "separate-linked");
+    add("sep", "sep/.worktrees/x");
+    add("bare.git", "bare-linked");
+    add("dir/.git", "dir-linked");
+    add("moved", "moved-linked");
+    // A main checkout whose branch has no profile, with a worktree whose branch has one.
+    git(&root, &["clone", "-q", "lib", "behind"]);
+    add("behind", "ahead");
+    fs::create_dir(scratch.path("ahead/.claude")).expect("make the folder");
+    write(
+        &scratch.path("ahead/.claude/project.env"),
+        "TEST_CMD=\"false\"\n",
+    );
+    git(&scratch.path("ahead"), &["add", "-A"]);
+    git(&scratch.path("ahead"), &["commit", "-qm", "profile"]);
+
+    // A main checkout whose folder lacks the profile its branch commits.
+    git(&root, &["clone", "-q", "ahead", "lacking"]);
+    add("lacking", "lacking-linked");
+    fs::remove_file(scratch.path("lacking/.claude/project.env")).expect("remove");
+
+    let verify_as = |tree: &str, worker: &str| {
+        let mut command = hook("verify");
+        command
+            .env("AGENT_WORKER", worker)
+            .current_dir(scratch.path(tree))
+            .env("HOME", scratch.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        run(&mut command, "")
+    };
+    let verify = |tree: &str| verify_as(tree, "");
+    for tree in [
+        "ahead",
+        "kept",
+        "linked",
+        "sep",
+        "separate-linked",
+        "bare-linked",
+        "dir-linked",
+        "moved",
+        "moved-linked",
+    ] {
+        let out = verify(tree);
+        assert_eq!(out.code, 0, "{tree}: {}", out.text());
+        assert!(out.stdout.contains("is green"), "{tree}: {}", out.text());
+    }
+    // A worker's own run pins no repository.
+    let out = verify_as("sep/.worktrees/x", "x");
+    assert_eq!(out.code, 0, "as a worker: {}", out.text());
+    for (tree, said) in [
+        ("moved", "not a git repository"),
+        ("dir", "must be run in a work tree"),
+    ] {
+        let out = verify_as(tree, "x");
+        assert!(
+            out.stderr.contains(said),
+            "{tree} as a worker: {}",
+            out.text()
+        );
+    }
+    for (tree, said) in [
+        ("sep/.worktrees/x", "is not a directory"),
+        ("elsewhere", "not a git repository"),
+        ("bare.git", "work tree"),
+        ("dir", "commit or drop your changes"),
+        ("lacking-linked", "commands would run"),
+    ] {
+        let out = verify(tree);
+        assert_ne!(out.code, 0, "{tree}: {}", out.text());
+        assert!(out.stderr.contains(said), "{tree}: {}", out.text());
+    }
+}
+
 /// Each canary refuses a tool that contains all but what that canary tries.
 #[test]
 fn every_canary_decides() {

@@ -46,11 +46,11 @@ concurrency:
     ${{ (
       (
         (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner) ||
-        (vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' &&
+        (vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' && github.actor != vars.REVIEW_APP_BOT &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
           contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
           github.event.comment.author_association || github.event.pull_request.author_association)) ||
-        (github.event_name == 'pull_request' && github.event.action != 'synchronize' &&
+        (github.event_name == 'pull_request' && contains(fromJSON('["opened", "ready_for_review"]'), github.event.action) &&
           github.actor == vars.REVIEW_APP_BOT &&
           (github.triggering_actor == github.actor || github.triggering_actor == github.repository_owner) &&
           github.event.pull_request.head.repo.full_name == github.repository)
@@ -92,11 +92,11 @@ jobs:
     if: |
       (
         (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner) ||
-        (vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' &&
+        (vars.REVIEW_ALLOW_WRITE_ACTORS == 'true' && github.actor != vars.REVIEW_APP_BOT &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
           contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
           github.event.comment.author_association || github.event.pull_request.author_association)) ||
-        (github.event_name == 'pull_request' && github.event.action != 'synchronize' &&
+        (github.event_name == 'pull_request' && contains(fromJSON('["opened", "ready_for_review"]'), github.event.action) &&
           github.actor == vars.REVIEW_APP_BOT &&
           (github.triggering_actor == github.actor || github.triggering_actor == github.repository_owner) &&
           github.event.pull_request.head.repo.full_name == github.repository)
