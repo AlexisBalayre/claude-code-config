@@ -35,10 +35,11 @@ pub fn refusal(payload: &Value) -> Option<String> {
     let command = payload["tool_input"]["command"].as_str()?;
     let joined = command.replace("\\\n", " ");
     // `shell_tokens` opens no `$(` or backtick inside double quotes.
-    let substituted = joined
+    let code = without_quoted_heredocs(&joined);
+    let substituted = code
         .match_indices("$(")
-        .map(|(at, open)| substitution(&joined[at + open.len()..]))
-        .chain(backticked(&joined));
+        .map(|(at, open)| substitution(&code[at + open.len()..]))
+        .chain(backticked(&code));
     if !std::iter::once(joined.as_str())
         .chain(substituted)
         .any(runs_comment)
@@ -110,6 +111,29 @@ fn runs_comment(text: &str) -> bool {
         }
     }
     posts(&words)
+}
+
+/// The command without the body of each heredoc whose delimiter is quoted: the shell expands
+/// nothing there, so a commit message may name a `gh` call.
+fn without_quoted_heredocs(command: &str) -> String {
+    let mut until = None;
+    let code = command.split('\n').filter(|line| match until {
+        Some(word) => {
+            if line.trim_start_matches('\t') == word {
+                until = None;
+            }
+            false
+        }
+        None => {
+            until = line.split_once("<<").and_then(|(_, rest)| {
+                let rest = rest.trim_start_matches('-').trim_start();
+                let quote = rest.chars().next().filter(|c| "'\"".contains(*c))?;
+                rest[1..].split_once(quote).map(|(word, _)| word)
+            });
+            true
+        }
+    });
+    code.collect::<Vec<_>>().join("\n")
 }
 
 /// What each pair of backticks holds, those in single quotes or escaped apart.

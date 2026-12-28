@@ -167,6 +167,7 @@ fn a_clean_comment_and_every_other_call_pass() {
         "gh api repos/o/r/pulls/5/comments 2>/dev/null | head".to_owned(),
         "gh api repos/o/r/pulls/5/comments > out.json; rm -f out.json".to_owned(),
         "git commit -m 'describe `gh pr comment`'".to_owned(),
+        "git commit -m \"$(cat <<'EOF'\nfix: refuse a gh pr comment, see `gh pr review`\nEOF\n)\"".to_owned(),
         format!(
             "gh pr comment 5 --body 'see main:src{}'",
             concat!("/ho", "me/x")
@@ -244,6 +245,10 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "echo \"$(cd x && gh pr comment 5 --body ok)\"",
         "echo `gh pr comment 5 --body ok`",
         "echo \"`cd x; gh pr comment 5 --body ok`\"",
+        "gh issue -R $(cat repo | head -1) comment 5 --body 'ok'",
+        "echo \"a \\` b\" `gh pr comment 5 --body ok`",
+        "echo \"it's `gh pr comment 5 --body ok`\"",
+        "cat <<'EOF'\nnotes\nEOF\necho \"$(gh pr comment 5 --body ok)\"",
     ] {
         let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("cannot read"), "{reason}");
