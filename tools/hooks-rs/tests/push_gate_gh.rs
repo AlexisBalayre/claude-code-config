@@ -244,7 +244,9 @@ fn with_a_github_app_denies_a_write_behind_what_hides_it() {
             "# note\necho a#b && gh issue comment 5 --body b",
             "# n\necho a\\ #b; gh issue comment 5 --body b",
             "ls;# it's\ngh issue comment 5 --body b",
-            // A word ending in `gh` after an escape hides no write.
+            // Neither a backslash-newline that glues two words nor a word ending in `gh` after
+            // an escape hides a write.
+            "echo a\\\nb; gh issue comment 5 --body b",
             "# collect the findings\ngrep -n \"medium\\|high\" review.md\ngh issue comment 5 --body b",
             "B=\"$(grep \"medium\\|high\" review.md)\"; gh pr comment 5 --body \"$B\"",
             "B=\"$(printf 'Severity:\\nhigh')\"; gh pr comment 5 --body \"$B\"",
