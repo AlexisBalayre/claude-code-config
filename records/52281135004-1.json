@@ -1,0 +1,154 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T11:05:52.170Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52281135004",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52281135004",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2220ba53ec00c366944548e99c0ff10b993ea96c",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 661,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff with 5 reviewable files, so the floor keeps it at high."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The delta changes the files a worker cannot write and how the watch beat is written."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix that changes testable source and tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A behaviour doc and a doc comment changed with the code."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "caad5cf4ee24e15d11a337a0ab7069661e36739f",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/watch.rs",
+      "line": "373",
+      "description": "Test adequacy: no test deterministically fails if the `+ secs` term at tools/hooks-rs/src/watch.rs:64 is dropped. The mutant is `now().saturating_sub(beat) > (3 * secs).max(LIMIT.as_secs())`. In the_watch_is_down_only_past_a_commands_limit (tests/watch.rs:368), row (300, 60) gives 300 > 300 = false, row (420, 60) gives true and row (700, 300) gives false, all as expected. The 300 s row fails only if the wall-clock second ticks between the test's now() and the board's read. I also checked the other callers of `down` in tests: watch.rs (stale \"1\", 500 s, 200 s and 1000 s beats), lead.rs with_watch_window (the 1000 s stale case), board.rs (a fresh beat on a one-day cycle) and board_status.rs (no beat or \"1\"). None has a 60 s cycle beat aged between 300 and 360 s. A row (330, 60, false) closes it.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "137",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "rename-drops-per-file-deny",
+      "description": "Renaming over `watch.beat` goes against a rule this crate records in three places: on Linux, a rename over a file denied by itself removes that deny from a running worker (`worker_launch.rs:72-73`, `worker_launch.rs:1054`, `push_gate.rs:707`, where `unlist_plan` writes in place for that reason). `watch.beat` is denied by itself in LEAD_ONLY, and the watch now replaces it up to three times a cycle. A worker command running across a beat could then write `watch.beat` and hide a dead watch from `board` and `workers`. Adding `watch.beat.tmp` to LEAD_ONLY does not restore that deny. It is a nit because the default state directory (`~/.agent-work/<checkout>`) is outside every path a worker may write (`handoffs/`, `.git`, the worktree, `WORKER_ALLOWED_WRITES`), so the per-file deny only matters when AGENT_WORK or WORKER_ALLOWED_WRITES puts the state directory under a writable path. `board-prs.json` already has the same pattern (`worker_tree.rs:60-62`). Closed fix: keep the beat and its temporary file in a directory denied whole, such as `logs/`, as the launch queue does with `launch/`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "134",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "shared-temp-name-between-writers",
+      "description": "The temporary name is fixed, and `watch --once` runs without `watch.lock`, so a `--once` beside the running watch shares `watch.beat.tmp`. If one process truncates the file just before the other renames it, `watch.beat` is empty until the first one's write lands, and that process's own rename then fails and prints `watch: .../watch.beat: No such file or directory`. The beat ends up correct, and the window is a few microseconds during a manual `--once`, narrower than the in-place write it replaces. The doc comment's \"a reader never sees it half written\" is therefore not strictly true. A per-process name would close it, but LEAD_ONLY lists exact names, so that needs a directory denied whole.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/watch.md",
+      "line": "6",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "inaccurate-down-end-condition",
+      "description": "\"Can show as down until it ends or a cycle succeeds\" is wrong about \"until it ends\": the end of a slow command writes no beat unless it completes a successful cycle, so drop \"it ends or\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "136",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-link-at-beat-temp",
+      "description": "No test plants a link at the new `watch.beat.tmp` path, so replacing `write_nofollow(&next, ...)` with `std::fs::write(&next, ...)` would still pass the suite and write through the link.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3841100999999996,
+  "duration_ms": 143191,
+  "num_turns": 16,
+  "tokens": {
+    "input": 8,
+    "output": 11106,
+    "cache_read": 180442,
+    "cache_creation": 51553,
+    "total": 243109
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 28,
+      "output": 21434,
+      "cache_read": 404800,
+      "cache_creation": 133474,
+      "cost_usd": 0.6658904999999999
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 42,
+      "output": 19450,
+      "cache_read": 623958,
+      "cache_creation": 240852,
+      "cost_usd": 1.7182196
+    }
+  ],
+  "permission_denials": []
+}
