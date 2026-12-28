@@ -356,7 +356,7 @@ fn a_failed_swap_keeps_the_old_folder_and_trusts_no_stamp() {
     let done = clone_all(
         &trees.main,
         &trees.wt,
-        &stamp,
+        &|| write_stamp(&stamp, "installing\n").map_err(|error| error.to_string()),
         &dirs.map(String::from),
         |from, to| {
             if from.ends_with("other") {

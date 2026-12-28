@@ -274,11 +274,11 @@ fn read_stamp_as(path: &Path, private: bool, uid: u32) -> Stamp {
 fn clone_all(
     main: &Path,
     top: &Path,
-    stamp: &Path,
+    mark: &dyn Fn() -> Result<(), String>,
     dirs: &[String],
     cloner: Cloner,
 ) -> io::Result<()> {
-    let done = clone_then_swap(main, top, stamp, dirs, cloner);
+    let done = clone_then_swap(main, top, mark, dirs, cloner);
     for dir in dirs {
         for role in ["staging", "old"] {
             let _ = clear(&beside(&top.join(dir), role));
@@ -290,7 +290,7 @@ fn clone_all(
 fn clone_then_swap(
     main: &Path,
     top: &Path,
-    stamp: &Path,
+    mark: &dyn Fn() -> Result<(), String>,
     dirs: &[String],
     cloner: Cloner,
 ) -> io::Result<()> {
@@ -309,7 +309,7 @@ fn clone_then_swap(
         cloner(&from, &beside(&to, "staging"))?;
     }
     // A swap cut short must not pass for the folders the old stamp was made for.
-    write_stamp(stamp, "installing\n")?;
+    mark().map_err(io::Error::other)?;
     for dir in dirs {
         let to = top.join(dir);
         let old = beside(&to, "old");
@@ -583,7 +583,8 @@ fn sync(
                     Stamp::Text(text) => text.lines().next() != Some(&keyed(&wanted, &main)),
                 }
             };
-            if !behind && clone_all(&main, top, &stamp, &dirs, cloner).is_ok() {
+            let mark = || put("installing\n");
+            if !behind && clone_all(&main, top, &mark, &dirs, cloner).is_ok() {
                 return record();
             }
         } else {

@@ -658,13 +658,13 @@ fn a_link_planted_at_the_stamp_is_not_written_through() {
 
 #[test]
 fn a_worktrees_stamp_is_replaced_and_not_written_into() {
-    use std::os::unix::fs::MetadataExt;
-    let fixture = Fixture::new("deps-wt-inode");
+    let fixture = Fixture::new("deps-wt-replaced");
     let stamp = fixture.main.join(".git/worktrees/x/deps-stamp");
     write(&stamp, "old\n");
-    let inode = fs::metadata(&stamp).expect("stat").ino();
+    // Held open, not hard-linked: a second link alone would make any writer rename.
+    let old = fs::File::open(&stamp).expect("open");
     fixture.green(&fixture.wt);
-    assert_ne!(fs::metadata(&stamp).expect("stat").ino(), inode);
+    assert_eq!(std::io::read_to_string(old).expect("read"), "old\n");
 }
 
 #[test]
