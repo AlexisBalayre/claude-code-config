@@ -480,10 +480,40 @@ const COMMAND_KEYS: [&str; 5] = [
 ];
 
 impl Config {
+    /// The profile of `dir`; one that is not there reads as empty. Err names a file that is
+    /// there and cannot be read, for a caller that only shows something or says it its own way.
+    pub fn read(dir: impl AsRef<Path>) -> Result<Config, String> {
+        let path = dir.as_ref().join(".claude/project.env");
+        let error = match std::fs::read_to_string(&path) {
+            Ok(text) => return Ok(Config::parse(&text)),
+            Err(error) => error,
+        };
+        // A link that points nowhere answers the same as a missing file, and `.claude` may be a
+        // file, as a Linux sandbox can leave one.
+        let dangles = |at: &Path| at.is_symlink() && !at.exists();
+        let missing = matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+            && !path.is_symlink()
+            && !path.parent().is_some_and(dangles);
+        if missing {
+            return Ok(Config::parse(""));
+        }
+        let path = path.display();
+        Err(format!(
+            "cannot read {path}: {error}. Make it a readable UTF-8 file."
+        ))
+    }
+
+    /// `read`, for a caller that must not run on settings it cannot see: it exits 2.
     pub fn load(dir: impl AsRef<Path>) -> Config {
-        let text =
-            std::fs::read_to_string(dir.as_ref().join(".claude/project.env")).unwrap_or_default();
-        Config::parse(&text)
+        Config::read(dir).unwrap_or_else(|reason| Config::refuse(&reason))
+    }
+
+    /// Stop on the Err of `read`. The repair is the user's: the shipped sandbox denies a
+    /// session's writes to the file.
+    pub fn refuse(reason: &str) -> ! {
+        block(&format!(
+            "{reason} Repair it in your own terminal; a worker asks the lead."
+        ))
     }
 
     // The shell scripts source this file. Only plain assignments are read here: one
@@ -511,8 +541,13 @@ impl Config {
     /// The profile of the main checkout of the repository holding `dir`, which no linked
     /// worktree's session can rewrite; `dir`'s own when git names no other checkout.
     pub fn load_main(dir: impl AsRef<Path>) -> Config {
+        Config::read_main(dir).unwrap_or_else(|reason| Config::refuse(&reason))
+    }
+
+    /// `read` of the profile that `load_main` loads.
+    pub fn read_main(dir: impl AsRef<Path>) -> Result<Config, String> {
         let dir = dir.as_ref();
-        Config::load(Config::main_checkout(dir).as_deref().unwrap_or(dir))
+        Config::read(Config::main_checkout(dir).as_deref().unwrap_or(dir))
     }
 
     /// The main checkout of the repository holding `dir`, where git names one.

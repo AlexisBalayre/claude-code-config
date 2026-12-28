@@ -108,7 +108,9 @@ pub(crate) fn body_layout(body: &str) -> Vec<String> {
     };
     if danger.is_some() && !after.iter().any(github) {
         // Read only now, and from the main checkout: a worktree's copy is its branch's own.
-        let (tracked, note) = match Config::load_main(crate::common::project_dir()).id_pattern() {
+        let (tracked, note) = match Config::read_main(crate::common::project_dir())
+            .and_then(|config| config.id_pattern())
+        {
             Ok(None) => (false, String::new()),
             Ok(Some(id)) => (
                 after.iter().any(|line| {

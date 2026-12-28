@@ -9,7 +9,7 @@ const OFF: &str = "or turn commit.gpgsign off in this repository";
 
 /// The settings a worker's sandbox is built from beside `project.env`: its template, which the
 /// launch appends to, and the files Claude Code loads.
-fn settings_files(main: &Path, template: &Value) -> Vec<Value> {
+pub(crate) fn settings_files(main: &Path, template: &Value) -> Vec<Value> {
     let managed = Path::new(if cfg!(target_os = "macos") {
         "/Library/Application Support/ClaudeCode"
     } else {
@@ -34,7 +34,7 @@ fn settings_files(main: &Path, template: &Value) -> Vec<Value> {
 }
 
 /// The strings of the list at `pointer` in each of `files`.
-fn listed<'a>(files: &'a [Value], pointer: &'a str) -> impl Iterator<Item = &'a str> {
+pub(crate) fn listed<'a>(files: &'a [Value], pointer: &'a str) -> impl Iterator<Item = &'a str> {
     files
         .iter()
         .filter_map(move |file| file.pointer(pointer)?.as_array())
@@ -43,7 +43,7 @@ fn listed<'a>(files: &'a [Value], pointer: &'a str) -> impl Iterator<Item = &'a 
 }
 
 /// `path` with `~/` expanded, and links resolved when it exists.
-fn real(path: &str) -> PathBuf {
+pub(crate) fn real(path: &str) -> PathBuf {
     let path = match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => Path::new(&home).join(rest),
         _ => PathBuf::from(path),

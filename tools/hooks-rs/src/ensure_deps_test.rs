@@ -109,6 +109,19 @@ fn a_match_clones_mains_folder_and_runs_no_install() {
 }
 
 #[test]
+fn an_unreadable_main_profile_is_an_error_and_clones_nothing() {
+    let trees = Trees::new("unread-main", &["node_modules"]);
+    let config = Config::load(&trees.wt);
+    std::fs::write(trees.main.join(".claude/project.env"), b"X=\xff\n").expect("spoil");
+    let done = sync(&trees.wt, &config, Mode::Gate, copy, &trees.state);
+    assert!(
+        matches!(&done, Err(reason) if reason.contains("cannot read")),
+        "{done:?}"
+    );
+    assert!(!trees.wt.join("node_modules").exists());
+}
+
+#[test]
 fn a_virtualenv_in_main_is_installed() {
     let trees = Trees::new("venv", &["node_modules"]);
     std::fs::write(trees.main.join("node_modules/pyvenv.cfg"), "home\n").expect("venv");
@@ -188,6 +201,70 @@ fn a_group_writable_mains_stamp_installs() {
     std::fs::set_permissions(&stamp, std::fs::Permissions::from_mode(0o666)).expect("mode");
     trees.sync(copy);
     assert_eq!(trees.read("node_modules/log"), "installed\n");
+}
+
+#[test]
+fn a_write_of_mains_stamp_keeps_its_inode_and_makes_it_private() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let trees = Trees::new("inode", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let stamp = trees.state.join("deps-stamp");
+    // Longer than what replaces it, so a write that does not cut the file leaves a tail.
+    for (before, mode) in [("", 0o444), ("a much longer old line\n", 0o666)] {
+        let _ = std::fs::remove_file(&stamp);
+        std::fs::write(&stamp, before).expect("stamp");
+        std::fs::set_permissions(&stamp, std::fs::Permissions::from_mode(mode)).expect("mode");
+        let inode = std::fs::metadata(&stamp).expect("stat").ino();
+        write_main_stamp(&stamp, "new\n").expect("stamp");
+        let meta = std::fs::metadata(&stamp).expect("stat");
+        assert_eq!(meta.ino(), inode);
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&stamp).expect("read"), "new\n");
+    }
+}
+
+#[test]
+fn what_is_no_stamp_at_mains_path_is_replaced_and_never_written_through() {
+    let trees = Trees::new("replaced", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let (stamp, other) = (trees.state.join("deps-stamp"), trees.root.join("other"));
+    std::fs::write(&other, "keep\n").expect("other");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o644)).expect("mode");
+    let plant: [&dyn Fn(); 4] = [
+        &|| {},
+        &|| std::os::unix::fs::symlink(&other, &stamp).expect("link"),
+        &|| std::fs::hard_link(&other, &stamp).expect("hard link"),
+        &|| fifo(&stamp),
+    ];
+    for plant in plant {
+        let _ = std::fs::remove_file(&stamp);
+        plant();
+        write_main_stamp(&stamp, "new\n").expect("stamp");
+        assert!(std::fs::symlink_metadata(&stamp).expect("stat").is_file());
+        assert_eq!(std::fs::read_to_string(&stamp).expect("read"), "new\n");
+        assert_eq!(std::fs::read_to_string(&other).expect("other"), "keep\n");
+        let mode = std::fs::metadata(&other)
+            .expect("other")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o644);
+    }
+    std::fs::remove_file(&stamp).expect("remove");
+    std::fs::create_dir(&stamp).expect("folder");
+    assert!(write_main_stamp(&stamp, "new\n").is_err() && stamp.is_dir());
+}
+
+#[test]
+fn mains_stamp_of_another_user_is_replaced_not_written_into() {
+    use std::os::unix::fs::MetadataExt;
+    let trees = Trees::new("uid-write", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let stamp = trees.state.join("deps-stamp");
+    std::fs::write(&stamp, "old\n").expect("stamp");
+    let found = std::fs::metadata(&stamp).expect("stat");
+    write_main_stamp_as(&stamp, "new\n", found.uid().wrapping_add(1)).expect("stamp");
+    assert_ne!(std::fs::metadata(&stamp).expect("stat").ino(), found.ino());
 }
 
 #[test]
@@ -299,7 +376,7 @@ fn a_failed_swap_keeps_the_old_folder_and_trusts_no_stamp() {
     let done = clone_all(
         &trees.main,
         &trees.wt,
-        &stamp,
+        &|| write_stamp(&stamp, "installing\n").map_err(|error| error.to_string()),
         &dirs.map(String::from),
         |from, to| {
             if from.ends_with("other") {
@@ -360,6 +437,27 @@ fn a_main_with_no_stamp_clones() {
     trees.sync(copy);
     assert_eq!(trees.read("node_modules/pkg"), "main\n");
     assert_eq!(trees.read("node_modules/log"), "");
+}
+
+#[test]
+fn mains_placeholder_stamp_reads_as_no_stamp_only_when_it_is_the_whole_file() {
+    // (stamp, old stamp in main's git directory, cloned)
+    for (stamp, old, cloned) in [
+        (NO_STAMP, false, true),
+        (NO_STAMP, true, false),
+        ("none\nmore\n", false, false),
+        ("", false, false),
+    ] {
+        let trees = Trees::new("placeholder", &["node_modules"]);
+        std::fs::create_dir_all(&trees.state).expect("state");
+        write_stamp(&trees.state.join("deps-stamp"), stamp).expect("stamp");
+        if old {
+            std::fs::write(trees.main.join(".git/deps-stamp"), "old\n").expect("old");
+        }
+        trees.sync(copy);
+        let log = if cloned { "" } else { "installed\n" };
+        assert_eq!(trees.read("node_modules/log"), log, "{stamp:?} {old}");
+    }
 }
 
 #[test]

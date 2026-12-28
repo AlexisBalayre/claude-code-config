@@ -4,9 +4,9 @@
 //! `verify-queue/` of the state directory, which no worker can write. `run` keeps up to
 //! `GATE_SLOTS` verifies going.
 
-use crate::common::{append_inbox, ensure_dir};
+use crate::common::{append_inbox, ensure_dir, Config};
 use crate::gate_lock;
-use crate::lead_store::Lead;
+use crate::lead_store::anchored;
 use crate::ready_check::{clean, sha7};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -57,10 +57,13 @@ fn read_queue(queue: &Path) -> Vec<String> {
 
 pub fn run(args: &[String]) {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let lead = Lead::new("verify-queue");
-    let dir = lead.work.join("verify-queue");
+    let (main, work) = anchored("verify-queue");
+    let dir = work.join("verify-queue");
     let queue = dir.join("queue");
-    if let Err(err) = ensure_dir(&dir).and_then(|()| ensure_dir(&queue)) {
+    let made = std::fs::create_dir_all(&work)
+        .and_then(|()| ensure_dir(&dir))
+        .and_then(|()| ensure_dir(&queue));
+    if let Err(err) = made {
         refuse(&format!("{}: {err}", queue.display()))
     }
     match args.as_slice() {
@@ -87,7 +90,9 @@ pub fn run(args: &[String]) {
             .iter()
             .for_each(|head| println!("{head}")),
         ["run"] => {
-            let slots = gate_lock::slots(&lead.config).unwrap_or_else(|reason| refuse(&reason));
+            // Read here alone: `list`, `add` and `drop` work whatever the profile holds.
+            let config = Config::load(&main);
+            let slots = gate_lock::slots(&config).unwrap_or_else(|reason| refuse(&reason));
             drain(&dir, &queue, slots)
         }
         _ => refuse(USAGE),

@@ -321,7 +321,11 @@ pub fn run(args: &[String]) {
         })),
         None => rates(PRICES),
     };
-    let trunk = Some(Config::load_main(project_dir()).get("GIT_TRUNK"))
+    let profile = Config::read_main(project_dir()).unwrap_or_else(|reason| {
+        eprintln!("cost-retro: {reason} GIT_TRUNK comes from the environment, else it is main.");
+        Config::parse("")
+    });
+    let trunk = Some(profile.get("GIT_TRUNK"))
         .filter(|trunk| !trunk.is_empty())
         .unwrap_or_else(|| "main".into());
     let mut history = History::default();

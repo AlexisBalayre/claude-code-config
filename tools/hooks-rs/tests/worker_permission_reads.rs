@@ -830,6 +830,15 @@ impl Rooted {
 }
 
 #[test]
+fn another_projects_private_folder_takes_the_grant_route() {
+    let rooted = Rooted::new("wpk-roots-other-private", |_| "~/".into());
+    rooted.write("home/notes");
+    rooted.write("home/.agent-work/elsewhere/private/names");
+    rooted.assert_allowed(&["cat {tmp}/home/notes"]);
+    rooted.assert_grant_route(&["cat {tmp}/home/.agent-work/elsewhere/private/names"]);
+}
+
+#[test]
 fn a_read_of_a_file_in_a_read_root_is_allowed() {
     let rooted = Rooted::new("wpk-roots", |tmp| format!("{tmp}/outside ~/shared"));
     rooted.write("home/shared/c.rs");
