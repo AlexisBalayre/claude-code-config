@@ -1,0 +1,221 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T18:59:59.016Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52362270738",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52362270738",
+  "actor": "AlexisBalayre",
+  "commit_sha": "7f9087b0a9167e3cb736cfa441d160da904c4275",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 677,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Guard and hook logic changed across many callers; carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Guard hooks and worker permission are trust boundaries."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix that changes testable source and adds tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Command docs, comments and written error rules touched."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket 671 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Three importants, one display-command regression and two test gaps."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/lead_store.rs",
+      "line": "50-55",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "show-only-command-refuses",
+      "description": "`Lead::new` loads the profile eagerly, and `Config::load` now exits 2 on an unreadable file. `verify-queue` calls `Lead::new(\"verify-queue\")` before it looks at its subcommand. So `list` (display only), `add` and `drop` all exit 2, though only `run` reads the config. Before this PR all three worked. The issue's Done list says a command that only shows something must report the file and not fail for it.",
+      "body": "`Lead::new` reads the profile for every command except `verify`, and `Config::load` now exits 2 when the file cannot be read ([lead_store.rs#L50-L55](https://github.com/AlexisBalayre/claude-code-config/blob/7f9087b0a9167e3cb736cfa441d160da904c4275/tools/hooks-rs/src/lead_store.rs#L50-L55)).\n\n`verify-queue` builds its `Lead` before it matches the subcommand ([verify_queue.rs#L58-L94](https://github.com/AlexisBalayre/claude-code-config/blob/7f9087b0a9167e3cb736cfa441d160da904c4275/tools/hooks-rs/src/verify_queue.rs#L58-L94)), and only `run` uses `lead.config`. With an unreadable or non-UTF-8 `project.env`:\n\n- `verify-queue list` only prints the queue, yet it exits 2 and prints none of it. Issue #671 asks: \"A command that only shows something, such as `board`, says that the file cannot be read and does not fail for it.\"\n- `verify-queue add` and `drop` also exit 2, though they read no setting. They change the queue, so the line above does not cover them, but both worked before this change. `drop` is also how a running verify is stopped.\n\nReading the profile only where it is used, in the `run` arm, keeps the refusal where a setting matters. The other `Lead::new` callers need `GIT_TRUNK` or the branch prefix, so refusing is right for them.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "493",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-valid-claude-link",
+      "description": "Test adequacy: no test pins `&& !at.exists()` in `let dangles = |at: &Path| at.is_symlink() && !at.exists();`. The mutant `let dangles = |at: &Path| at.is_symlink();` passes the suite, and under it a `.claude` that is a valid link to a folder with no project.env makes every guard exit 2.",
+      "body": "`Config::read` must treat a missing profile as empty when `.claude` is a working link to a folder, and as an error only when the link dangles. No test covers the working-link side, so the suite still passes this mutant:\n\n```rust\nlet dangles = |at: &Path| at.is_symlink();\n```\n\nUnder it, a project whose `.claude` links to a folder with no `project.env` has every guard refuse with \"cannot read\".\n\n`docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix.\" Issue #671 also asks that a missing `project.env` still reads as empty.\n\nA case to append to `a_missing_file_still_reads_as_empty`:\n\n```rust\n    // A `.claude` that links to a folder with no profile is as empty.\n    fs::remove_file(repo.join(\".claude\")).expect(\"remove the file\");\n    fs::create_dir(repo.join(\"shared\")).expect(\"the folder\");\n    symlink(repo.join(\"shared\"), repo.join(\".claude\")).expect(\"link\");\n    for (name, out) in guards(&repo) {\n        assert_eq!(out.code, 0, \"{name}: {}\", out.stderr);\n    }\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7f9087b0a9167e3cb736cfa441d160da904c4275/tools/hooks-rs/src/common.rs#L493-L496",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/ensure_deps.rs",
+      "line": "64",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "untested-matches-main-read-error",
+      "description": "Test adequacy: no test reaches the Err of `let theirs = Config::read(main)?;` in `matches_main`. Reverting to `let theirs = Config::load(main);` (with `Ok(..)` around the result and no `?` at the call) passes the suite.",
+      "body": "`matches_main` now returns the read error to `sync`, so the caller reports it its own way instead of exiting 2 from inside. No test makes the main checkout's profile unreadable at this point, so going back to `Config::load` passes the suite.\n\nThe practical effect is small. Every production caller reads the main profile first, so this error is reached only if the file breaks between the two reads, or in an unusual git layout. The line is correct today; nothing holds it.\n\nOnly a direct unit test reaches it reliably, in `tools/hooks-rs/src/ensure_deps_test.rs`:\n\n```rust\n#[test]\nfn an_unreadable_main_profile_is_an_error_and_clones_nothing() {\n    let trees = Trees::new(\"unread-main\", &[\"node_modules\"]);\n    let config = Config::load(&trees.wt);\n    std::fs::write(trees.main.join(\".claude/project.env\"), b\"X=\\xff\\n\").expect(\"spoil\");\n    let done = sync(&trees.wt, &config, Mode::Gate, copy, &trees.state);\n    assert!(done.is_err_and(|why| why.contains(\"cannot read\")));\n    assert!(!trees.wt.join(\"node_modules\").exists());\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/7f9087b0a9167e3cb736cfa441d160da904c4275/tools/hooks-rs/src/ensure_deps.rs#L63-L64",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "59-63",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "display-path-reaches-exiting-load",
+      "description": "With a `logs/watch.beat` that has no valid cycle length (only a hand-edited one), `watch::down` falls back to `cycle_secs`, which now exits 2 on an unreadable `project.env`, so the plain `board` table and `board --inbox` would fail.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/merge-poll.md",
+      "line": "9",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Errors",
+      "description": "The docs for `merge-poll`, `watch`, `store`, `audit` and `ready-check --branch` list what makes them exit 2 but omit the new unreadable `project.env` case, though core.md §Errors asks each doc to say what every status means.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "172-176",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Errors",
+      "description": "`Config::refuse` prints `BLOCKED: ...` with no command name, so plain subcommands such as `merge-poll`, `store` or `watch` do not say which command stopped; core.md §Errors asks a subcommand to print `<name>: <reason>`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/lead.rs",
+      "line": "180-181",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "overstated-comment",
+      "description": "The `add_watch` comment says an unreadable `project.env` stops the command, but a live `watch` window returns early; the read that normally stops it happens only when a window has to be started.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/gate_lock.rs",
+      "line": "372-373",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "sandbox-bypass-untested-on-linux",
+      "description": "Only the macOS job would catch a revert of the `gate-lock` sandbox skip; a test in `unreadable_env.rs` that spoils the file, sets `VERIFY_SANDBOXED` and expects `gate-lock true` to exit 0 would pin it on Linux too.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/unreadable_env.rs",
+      "line": "109-135",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "near-duplicate-test",
+      "description": "`a_link_through_a_file_is_no_missing_file` repeats the dangling-link test with another target; it could be a third `(link, target)` row of that loop, keeping the assertion for about 8 fewer lines.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.981160200000001,
+  "duration_ms": 286701,
+  "num_turns": 18,
+  "tokens": {
+    "input": 12,
+    "output": 17842,
+    "cache_read": 346691,
+    "cache_creation": 74251,
+    "total": 438796
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 126,
+      "output": 69007,
+      "cache_read": 2715171,
+      "cache_creation": 474340,
+      "cost_usd": 2.2590655999999996
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 42,
+      "output": 24372,
+      "cache_read": 974758,
+      "cache_creation": 407907,
+      "cost_usd": 2.7220945999999993
+    }
+  ],
+  "permission_denials": []
+}
