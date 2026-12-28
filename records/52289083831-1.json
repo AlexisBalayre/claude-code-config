@@ -1,0 +1,176 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T11:56:52.445Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52289083831",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52289083831",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0946ec1593c408d9d5d6274e2a5e4bfeea329ab3",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 663,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Guard logic changed in a mixed delta of 163 lines across 4 files."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "verify is a guard over repositories a hostile worker can partly write."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with new tests, and a carried test adequacy important to check."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New documentation table rows, comments and refusal messages."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "f0c23248c75487f8ff1b134d50b5ad1771e5beb2",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "109-112",
+      "description": "Test adequacy: the suite still passes with `.env(\"GIT_COMMON_DIR\", &common)` removed, or with `pinned::git()` swapped for `common::git_command()`. No test combines a main checkout lacking its committed profile with a `commondir` in its `.git` or with a replace ref.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "15-17",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "table-takes-refused-named-git-layouts",
+      "description": "Row 15 says \"taken\" for a git directory kept apart and named `.git` with no committed profile, but a linked worktree of it under `.worktrees/` is still refused outside a worker (row 17 now excludes it), and so is the folder holding the git directory, as a dirty tree.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "12",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "table-exception-misses-second-row",
+      "description": "Row 12 says \"except as in the next row\", but there are now two refusing rows for the same checkouts, so it should also except the `commondir`, `extensions.worktreeConfig` and unreadable-branch row.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/sandbox.rs",
+      "line": "1465",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "test-comment-contradicts-assert",
+      "description": "The test's doc comment ends \"A linked worktree outside `.worktrees/` still runs\", but the test asserts that `verify` exits 1 from that worktree.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "129",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "core.md §Errors",
+      "description": "The refusal \"cannot check the commands ... git cannot read what it has committed\" names no remedy, such as committing on the main checkout's branch, fetching the missing objects or restoring `.claude/project.env`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "515-543",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "main-checkout-git-failure-reads-as-none",
+      "description": "`Config::main_checkout` returns `None` when git fails in the main folder (for example a damaged main `.git/HEAD`), so `verify` skips the new refusal and loads the worktree's own `project.env`, although the new table row says an unreadable branch is refused.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/common.rs",
+      "line": "484-485",
+      "area": "security",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "unreadable-profile-loads-empty",
+      "description": "A `project.env` that cannot be read or is not UTF-8 loads as empty, so the existence check passes and `verify` can go green with none of the project's commands run.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.8737806,
+  "duration_ms": 198378,
+  "num_turns": 19,
+  "tokens": {
+    "input": 10,
+    "output": 11526,
+    "cache_read": 250276,
+    "cache_creation": 59276,
+    "total": 321088
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 36,
+      "output": 28112,
+      "cache_read": 619502,
+      "cache_creation": 211946,
+      "cost_usd": 0.9619212
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 32,
+      "output": 24568,
+      "cache_read": 447082,
+      "cache_creation": 266191,
+      "cost_usd": 1.9118594
+    }
+  ],
+  "permission_denials": []
+}
