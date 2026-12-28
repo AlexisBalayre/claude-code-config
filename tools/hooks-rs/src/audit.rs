@@ -87,11 +87,11 @@ fn in_relative_path(before: &str) -> bool {
     run == "."
         || run == "@" && !head.ends_with('=')
         // A `[` never closed is a colour or erase code, as `[35m[K`, or unclear.
-        || run.rfind('[') <= run.rfind(']')
-            && !run.starts_with(['-', '/'])
-            && !run.ends_with('(')
-            // The end of a colour code written with colons, as `38:5:196m`.
-            && !(head.ends_with(':') && run.ends_with('m'))
+        // So is `38:5:196m`, a colour code written with colons.
+        || !(run.rfind('[') > run.rfind(']')
+            || run.starts_with(['-', '/'])
+            || run.ends_with('(')
+            || head.ends_with(':') && run.ends_with('m'))
             && run.contains(|c: char| c.is_ascii_alphanumeric())
 }
 
