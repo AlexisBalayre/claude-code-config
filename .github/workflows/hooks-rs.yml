@@ -2,8 +2,8 @@ name: Hooks
 
 # The static gate of tools/hooks-rs: format, clippy with warnings as errors,
 # and the integration tests. All on Linux, but for the tests, which also run on
-# macOS: some are compiled only there, where another tool contains the branch's
-# code.
+# macOS for a PR that changes what can differ there: some are compiled only there,
+# where another tool contains the branch's code.
 on:
   # No paths filter: a required check whose workflow a filter skips stays pending. The Scope
   # step decides what to run.
@@ -14,14 +14,17 @@ on:
 permissions:
   contents: read
 
+# One group per PR, so a run after a push or a change of base cancels the older one. A
+# description edit sends `edited` too, changes nothing tested and takes its own group.
+concurrency:
+  group: hooks-rs-${{ github.ref }}${{ github.event.action == 'edited' && github.event.changes.base == null && '-edit' || '' }}
+  cancel-in-progress: true
+
 jobs:
   hooks-rs:
     # A ruleset can require the check by this name. No `if:` here: a skipped job passes a
     # required check.
     name: Hooks
-    concurrency:
-      group: hooks-rs-${{ github.ref }}
-      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -41,7 +44,7 @@ jobs:
         env:
           # Through env, never inline in the script: a branch name is PR text.
           BASE_REF: ${{ github.base_ref }}
-        run: |
+        run: &merge |
           head=$(git rev-parse HEAD^2)
           git checkout -q --detach "refs/remotes/origin/$BASE_REF"
           git -c user.name=hooks -c user.email=hooks@localhost merge -q --no-ff --no-edit "$head"
@@ -57,7 +60,7 @@ jobs:
       # fails the step.
       - name: Scope
         id: scope
-        run: &scope |
+        run: |
           changed=$(git diff --name-only "$BASE" "$HEAD_SHA" -- \
             ':(top)tools/hooks-rs' \
             ':(top)setup.sh' \
@@ -123,41 +126,90 @@ jobs:
         if: steps.scope.outputs.untouched != 'true'
         run: cargo test --release --locked
 
-  sandbox-macos:
-    name: Sandbox (macOS)
-    concurrency:
-      group: sandbox-macos-${{ github.ref }}
-      cancel-in-progress: true
-    runs-on: macos-15
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: tools/hooks-rs
+  sandbox-scope:
+    # Decides on Linux whether the next job needs a Mac, which can be a long wait.
+    name: Sandbox scope
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.base == null) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      mac: ${{ steps.scope.outputs.mac }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # As in the hooks job: test what the base holds once the PR lands.
       - name: Merge the head into the base
-        working-directory: .
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: |
-          head=$(git rev-parse HEAD^2)
-          git checkout -q --detach "refs/remotes/origin/$BASE_REF"
-          git -c user.name=hooks -c user.email=hooks@localhost merge -q --no-ff --no-edit "$head"
-          base=$(git merge-base "refs/remotes/origin/$BASE_REF" "$head")
-          printf 'BASE=%s\nHEAD_SHA=%s\n' "$base" "$head" >>"$GITHUB_ENV"
+        run: *merge
 
-      # The hooks job's list, so a PR it does not build takes no Mac build either.
+      # What can turn out otherwise on macOS: the crate, the scripts and files that run on a
+      # user's Mac, and the settings the tests feed to setup.sh. The rest of the Hooks job's list
+      # is left to Linux, worker/*.md and the other workflows included. A failed diff fails the
+      # step.
       - name: Scope
         id: scope
-        run: *scope
+        run: |
+          changed=$(git diff --name-only "$BASE" "$HEAD_SHA" -- \
+            'tools/hooks-rs' \
+            'setup.sh' \
+            'scripts/upstream-sync.sh' \
+            'plugins/guards/scripts' \
+            'plugins/guards/hooks' \
+            'plugins/guards/worker' \
+            ':(exclude,glob)plugins/guards/worker/**/*.md' \
+            '.claude/settings.json' \
+            '.github/workflows/hooks-rs.yml')
+          if [ -z "$changed" ]; then
+            echo "mac=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "mac=true" >>"$GITHUB_OUTPUT"
+          fi
+
+  sandbox-macos:
+    # A ruleset can require the check by this name. A description edit takes another one: the
+    # job it skips would else pass the check over a red or waiting run.
+    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'Sandbox (macOS), description edit' || 'Sandbox (macOS)' }}
+    needs: sandbox-scope
+    # Also runs when the scope job failed or was cancelled, to go red rather than be skipped.
+    # Not `always()`, under which a newer run could not cancel this job.
+    if: ${{ (!cancelled() || needs.sandbox-scope.result != 'success') && !(github.event.action == 'edited' && github.event.changes.base == null) }}
+    # Linux when the scope job gave no answer: an empty runner would never start the job.
+    runs-on: ${{ needs.sandbox-scope.outputs.mac == 'true' && 'macos-15' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - name: Check the scope
+        if: always()
+        env:
+          SCOPE: ${{ needs.sandbox-scope.result }}
+          MAC: ${{ needs.sandbox-scope.outputs.mac }}
+        run: |
+          case "$SCOPE $MAC" in
+            "success true") ;;
+            "success false") echo "The PR changes nothing that can differ on macOS: no Mac needed." ;;
+            *)
+              echo "The scope job did not decide (result '$SCOPE', mac '$MAC'): nothing was tested."
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.sandbox-scope.outputs.mac == 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # As in the hooks job: test what the base holds once the PR lands.
+      - name: Merge the head into the base
+        if: needs.sandbox-scope.outputs.mac == 'true'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: *merge
 
       - name: Install tmux
-        if: steps.scope.outputs.untouched != 'true'
+        if: needs.sandbox-scope.outputs.mac == 'true'
         run: |
           command -v tmux >/dev/null || for attempt in 1 2 3; do
             brew install tmux && break
@@ -170,7 +222,8 @@ jobs:
       # LTO off shortens the build and keeps the release profile's panic = "abort". Mac runners
       # are scarce, so one run names every failure.
       - name: Test
-        if: steps.scope.outputs.untouched != 'true'
+        if: needs.sandbox-scope.outputs.mac == 'true'
+        working-directory: tools/hooks-rs
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
         run: cargo test --release --locked --no-fail-fast
