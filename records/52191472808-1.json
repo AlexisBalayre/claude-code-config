@@ -1,0 +1,254 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T00:06:42.842Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52191472808",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52191472808",
+  "actor": "AlexisBalayre",
+  "commit_sha": "92aac92c0850969f7edd7ed9fe481a83ceeafd87",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 647,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New command-parsing hook logic; 442 changed lines, so it also carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "A hook guarding what hostile workers publish is a trust boundary."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New source with its own test suite; standard starting tier."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Added docs and refusal messages against the written rules; standard starting tier."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New code added on a full review, under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #596 read; one Done item claimed."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Six importants in a guard at a trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "42-54",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "substitution-scan-runs-past-closing-paren",
+      "description": "The `$(` scan in `refusal` never stops at the closing `)`. It reads the rest of the whole Bash call as arguments of the substituted `gh`. A pure read such as `n=$(gh api repos/o/r/pulls/5/comments --jq length); rm -f out.json` is then refused as \"a comment this check cannot read\". The unrelated `-f` of `rm` counts as a REST field, and `comments` in the URL supplies the name.",
+      "body": "**A `$(gh api ...)` read is denied because of words that come after the substitution.**\n\n`substituted` splits the command at each `$(` and passes everything up to the next `$(`, or the end of the call, to `posts_comment`. Nothing ends the segment at the matching `)`, so later commands are read as `gh` arguments.\n\nTrace of `n=$(gh api repos/o/r/pulls/5/comments --jq length); rm -f out.json`:\n\n- The `shell_words` path splits correctly, so `posts` is false.\n- The `$(` path sees `-f` (from `rm`), `api`, and `comment` (from the URL), so `substituted` is true.\n- `literal_words` returns `None` on the `$`, so the pure read is denied with `UNREADABLE`.\n\n`worker-secrets.md` limits the check to a REST call with a field, and this `gh` call has none. Any later `-f...` or `-F...` word does the same, for example `[ -f notes.md ]`, `grep -F x f` or `cut -f1`.\n\nEnd the segment at the substitution's own closing `)`, read with quotes in mind. Do not cut at the first `)`: `mutation($b:String!){addPullRequestReviewThreadReply...}` has one before the mutation name, so that cut would let a comment through.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/92aac92c0850969f7edd7ed9fe481a83ceeafd87/tools/hooks-rs/src/comment_leak.rs#L42-L54",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "36-40",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-command-chain-split",
+      "description": "Test adequacy: no test has a harmless `gh` command ahead of a posting one. The suite still passes with `shell_words(&joined)` (newlines no longer separate commands) and with `after_gh(&words).is_some_and(posts_comment)` (no split at separators). Either change lets `gh pr view 5` followed by `gh pr comment 5 --body <leak>` post unchecked.",
+      "body": "**Test adequacy: the check of each command in a chain is not pinned.** Both of these mutants pass the suite:\n\n```rust\nlet words = shell_words(&joined)?;                       // newline no longer separates\nlet posts = after_gh(&words).is_some_and(posts_comment); // only the first gh is read\n```\n\n(The first lets only the newline-separated form through; `;` and `&&` still split.)\n\nEvery chained or multi-line test row either has the posting `gh` first or has no posting `gh`. `docs/conventions/testing.md` §Focus asks a guard's tests to cover what it refuses. Add these rows to `a_comment_the_check_cannot_read_is_refused`:\n\n```rust\n\"gh pr view 5 && gh pr comment 5 --body ok\",\n\"gh pr view 5\\ngh pr comment 5 --body ok\",\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/92aac92c0850969f7edd7ed9fe481a83ceeafd87/tools/hooks-rs/src/comment_leak.rs#L36-L40",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "162",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-inline-api-field",
+      "description": "Test adequacy: no test passes an inline `gh api -F body=text` or `--field body=text`, only the `key=@file` form. Replacing `None => texts.push(field)` with `None => {}` passes the suite and lets an inline leak through.",
+      "body": "**Test adequacy: an inline `-F`/`--field` value is never scanned by a test.** This mutant of the inner arm passes the suite:\n\n```rust\nNone => {}   // was: None => texts.push(field),\n```\n\nThe inline REST rows use only `-f` and `--raw-field`, and every `-F` and `--field` row uses `body=@file`. Add these to the command list of `a_comment_holding_a_leak_is_refused_by_its_kind_and_never_repeated`:\n\n```rust\nformat!(\"gh api repos/o/r/issues/5/comments -F body='{leak}'\"),\nformat!(\"gh api repos/o/r/issues/5/comments --field=body='{leak}'\"),\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/92aac92c0850969f7edd7ed9fe481a83ceeafd87/tools/hooks-rs/src/comment_leak.rs#L159-L164",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "113",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-graphql-input-arm",
+      "description": "Test adequacy: the `|| text.contains(\"--input\")` arm of the graphql branch has no test in `worker_secrets_comment.rs`. Removing it passes the suite, and a `gh api graphql --input <file>` reply is then never read.",
+      "body": "**Test adequacy: a graphql call that takes its body from `--input` is not pinned.** This mutant passes the suite:\n\n```rust\ntext.contains(\"mutation\")   // was: text.contains(\"mutation\") || text.contains(\"--input\")\n```\n\nThe arm only takes effect when the arguments also hold `comment`, `repl` or `review`, such as in the file name. With a neutral name like `q.json`, the current code does not read the file either, so consider whether graphql `--input` should skip that name filter.\n\nAdd this to `a_comment_file_is_scanned_under_handoffs_and_refused_elsewhere`:\n\n```rust\nwrite(&work.path().join(\"handoffs/review.json\"), &format!(\"{{\\\"b\\\":\\\"{HOME_PATH}\\\"}}\"));\nlet command = format!(\"gh api graphql --input {}\", at(\"handoffs/review.json\"));\nlet reason = bash(&work, &command).unwrap_or_else(|| panic!(\"passed: {command}\"));\nassert!(reason.contains(\"holding a path\"), \"{reason}\");\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/92aac92c0850969f7edd7ed9fe481a83ceeafd87/tools/hooks-rs/src/comment_leak.rs#L112-L114",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "21",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-main-checkout-config",
+      "description": "Test adequacy: `Config::load_main` is not pinned, because `a_tracker_write_key_is_scanned_and_its_ticket_key_is_not` runs only in a main checkout. `Config::load(project_dir())` passes the suite, and would read the keys from the worker's own worktree copy of `project.env`.",
+      "body": "**Test adequacy: nothing shows the MCP keys come from the main checkout.** This mutant passes the suite:\n\n```rust\nlet own = Config::load(project_dir()).get(\"WORKER_TRACKER_OWN_KEYS\");\n```\n\nWith it, a worker's worktree decides which MCP keys are scanned. Extend `a_tracker_write_key_is_scanned_and_its_ticket_key_is_not`:\n\n```rust\ngit(work.path(), &[\"commit\", \"--quiet\", \"--allow-empty\", \"-m\", \"a\"]);\ngit(work.path(), &[\"worktree\", \"add\", \"--quiet\", \"-b\", \"feature/w\", \".worktrees/w\"]);\nlet payload = json!({\"cwd\": \"/\", \"tool_name\": \"mcp__t__save\",\n    \"tool_input\": {\"commentBody\": HOME_PATH}});\nlet mut call = hook(\"worker-secrets\");\ncall.env(\"CLAUDE_PROJECT_DIR\", work.path().join(\".worktrees/w\"))\n    .env(\"AGENT_WORK\", work.path());\nassert!(run(&mut call, &payload.to_string()).stdout.contains(\"deny\"));\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/92aac92c0850969f7edd7ed9fe481a83ceeafd87/tools/hooks-rs/src/comment_leak.rs#L20-L26",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "121-125",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-api-branch-filters",
+      "description": "Test adequacy: neither filter that limits the `api` branch is pinned. The suite still passes without `args.iter().any(|word| word == \"api\")` (a `gh pr create ... -F file` whose title says \"review\" is then refused) and without the `comment`/`repl`/`review` name filter (a piped REST write unrelated to comments is then refused).",
+      "body": "**Test adequacy: the two filters that keep other calls out of the `api` branch are not pinned.** Dropping either of these passes the suite:\n\n```rust\n&& args.iter().any(|word| word == \"api\")\n&& [\"comment\", \"repl\", \"review\"].iter().any(|name| text.contains(name))\n```\n\nNo clean row has a short `-F` outside `api`, and no clean unrelated REST write has a shape that would be refused if treated as a comment. Add these to `a_clean_comment_and_every_other_call_pass`:\n\n```rust\nformat!(\"gh pr create --title 'review bot' -F {HOME_PATH}\"),\n\"gh api repos/o/r/issues -f title=t -f body=b | head\".to_owned(),\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/92aac92c0850969f7edd7ed9fe481a83ceeafd87/tools/hooks-rs/src/comment_leak.rs#L121-L125",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "103-120, 141-147",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "clustered-short-options",
+      "description": "Clustered short options such as `gh pr review 5 -cF notes.md`, `gh pr close 5 -dc '<text>'` and `gh api ... -if body='<text>'` are not recognised, so their comment text or file goes unscanned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "52-54",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unreadable-reason-misleads",
+      "description": "Some literal comment commands, such as `--body 'it'\\''s done'` or unquoted `{owner}/{repo}` placeholders, are refused with a reason naming only pipes, redirects and expansions, so the worker cannot tell what to change.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "10, 47",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "home-path-pattern-unanchored",
+      "description": "A comment citing a repository file such as `src/home/index.ts` is refused as holding a home path, because `leak_kind` reuses the unanchored `/(Users|home)/...` pattern, and the advice to write `~/...` is wrong there.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "159",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "refusal-message-grammar",
+      "description": "The refusal reads \"a comment holding a email\" for an address; the test asserting `holding a {kind}` pins that wording and would need to change with it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets_comment.rs",
+      "line": "201-209",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test-helper",
+      "description": "The local `denied` closure in the tracker-key test repeats the `refused` helper in the same file; calling `refused` removes about 7 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "159-165",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-match-arms",
+      "description": "The nested match in `read_apart` pushes to `texts` in two arms; `match value.and_then(|field| field.split_once(\"=@\"))` with `texts.push(value.unwrap_or(arg))` does the same in about 3 fewer lines.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.6167608000000016,
+  "duration_ms": 405389,
+  "num_turns": 20,
+  "tokens": {
+    "input": 14,
+    "output": 22149,
+    "cache_read": 437072,
+    "cache_creation": 76158,
+    "total": 535393
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 98,
+      "output": 70378,
+      "cache_read": 1832121,
+      "cache_creation": 411895,
+      "cost_usd": 2.0311626
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 46,
+      "output": 39774,
+      "cache_read": 895771,
+      "cache_creation": 322156,
+      "cost_usd": 2.5855981999999997
+    }
+  ],
+  "permission_denials": []
+}
