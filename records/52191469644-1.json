@@ -1,0 +1,478 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T00:08:30.516Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52191469644",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52191469644",
+  "actor": "AlexisBalayre",
+  "commit_sha": "1964487f6117456e8035398b8ac1824381acd79f",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 648,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff, over 800 changed lines: first of two instances, reading the whole change."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Second instance, depth lens: token files, the watch renewal lifecycle and callers."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Private key and token confidentiality across a worker trust boundary."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Gating of the lead's GitHub writes in push-gate and post."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New source that the test suite covers."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, security model, skeleton twin and conventions touched."
+    },
+    {
+      "area": "simplicity",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Over 1,000 changed lines of added code."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #595 read."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Important findings sit on credential and sandbox boundaries."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "188-189",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "glob-deny-dropped-by-consumers",
+      "description": "`~/.agent-work/*/private` is the first glob among the credential paths of `DENIED_READS`. Two other consumers of `denied_reads()` silently drop globs, so `worker-permission` and `verify`'s sandbox do not protect another project's App key, though their docs say every credential path the launch denies is covered.",
+      "body": "**Two of the guards that read this list drop the new deny**\n\n`~/.agent-work/*/private` is the only credential path in `DENIED_READS` with a `*`. `worker-launch` passes it on as a pattern, but the other readers of `denied_reads()` handle literal paths only and drop it without an error.\n\n1. **`verify`'s sandbox.** [`rules`](https://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/sandbox.rs#L497-L502) skips every path holding `*`. When `VERIFY_ALLOWED_READS` reopens a parent such as `~/`, the branch's code can read every project's `github-app.pem`, this project's included, with the network open. `verify.md` says the credential paths a worker's launch denies stay unreadable. The comment there (\"The globs among them name files of a checkout\") is now false.\n2. **`worker-permission`'s read roots.** [`Roots::new`](https://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/worker_reads.rs#L134-L143) canonicalizes each denied path and drops failures, so the glob never becomes a refused store. With `WORKER_READ_ROOTS` covering `~/.agent-work`, another project's key gets a standing allow instead of a grant. The launch's own sandbox deny still applies, and this project's `private/` is still covered by `launch_denies`. The `WORKER_READ_ROOTS` row of the security model (and its skeleton twin) is wrong for the same reason.\n\nBoth need a broad root or reopened path; the default configuration is not affected.\n\n**Fix:** have these consumers also get each existing `~/.agent-work/<name>/private` as a literal path, keep the glob for the launch settings, and correct the comment in `sandbox.rs`.\n\n[Entry added here](https://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/worker_launch.rs#L188-L189)",
+      "suggestion": null
+    },
+    {
+      "file": "docs/how-to/post-as-a-github-app.md",
+      "line": "27",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "stale-watch-never-renews",
+      "description": "Setup step 2 and every stale-token message say to run `claude-hooks workers` to get renewal. `workers` keeps any `watch` window that still beats, so a pre-upgrade watch stays, never runs `app-token`, and the workers' token expires after an hour with no warning.",
+      "body": "**A `watch` started before the upgrade never renews the token, and the documented restart leaves it running**\n\nA `watch` process from the previous binary beats normally but has no `app-token` step, since its step list is compiled in. On the normal adoption path (a `workers` session is open, you update, set `GITHUB_APP_ID` and follow step 2), [`add_watch`](https://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/lead.rs#L190-L193) finds a beating window and keeps it.\n\n- The token is then minted only at a launch, so running workers' `gh` starts failing about an hour after the last one.\n- [The launch warning](https://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/worker_launch.rs#L1080-L1085) stays silent, because `watch::down` is false.\n- `post` refuses after 55 minutes and tells you to start `claude-hooks workers`, which changes nothing.\n\n**Fix:** treat the watch as down when an App is set and the token is well past its renewal age, or at least say in step 2 and in `RENEWER` to close the existing `watch` window first.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/docs/how-to/post-as-a-github-app.md#L27",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "237-269",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "worktree-settings-unchecked",
+      "description": "`worker_denies` checks `allowRead` and `env` in the main checkout's settings. The worker loads its worktree's `.claude/settings.json`, so an entry left there reopens the App's key or the user's GitHub token with no refusal.",
+      "body": "**The launch checks the main checkout's settings, but the worker loads its worktree's**\n\n`worker_denies` reads the project settings through [`settings_files`](https://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/worker_sign.rs#L12-L32), which opens files of the main checkout only. The worker session starts in the worktree, and neither its `sandbox.filesystem.allowRead` nor its `env` is ever checked.\n\nFor example: the launch refuses with \"remove `~/.config/gh`\", you remove it in the main checkout and relaunch, and an existing worktree (or a new one, until the edit reaches the trunk) still has the old file. The check passes and sandboxed commands can read the user's token, or the key. A `GH_CONFIG_DIR` there replaces the bot's the same way.\n\n**Fix:** run the same checks on the worktree's `settings.json` and `settings.local.json` once it is resolved, before the window opens.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/app_token.rs#L237-L269",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "450-451",
+      "area": "requirements",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "lead-write-deny-missed-after-heredoc",
+      "description": "Claimed item not met for ordinary command shapes: \"With the setting on, a hook refuses a lead's comment, issue or PR made with the user's login and names the command to use\". `posts` is set only when `starts_command` is true, and that is false whenever any heredoc or `#` comment precedes the call (lines 331-340). So `cat > body.md <<'EOF' ... EOF` followed by `gh issue create -F body.md`, or a `# comment` line followed by `gh issue comment 5 --body b`, is not denied. It falls through to the generic `ask`, which does not name `post`, and if approved it posts under the user's login. The tests cover no such shape.",
+      "body": "**A write after a heredoc or a comment line is not refused**\n\nTicket (#595): \"With the setting on, a hook refuses a lead's comment, issue or PR made with the user's login and names the command to use\".\n\n`posts` counts a call only when `starts_command` returns true, and [that returns false](https://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/push_gate.rs#L332-L340) if any earlier text holds a heredoc or a `#` comment. Writing the body with a heredoc and then running `gh issue create -F body.md` in the same call is therefore not denied. You still get the generic `ask`, but it does not name `claude-hooks post`, and approving it posts under your login.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/push_gate.rs#L450-L451",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "257-268",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "settings-env-token-not-refused",
+      "description": "Claimed item not met in one case: \"A worker launched with the setting holds no GitHub API token of the user.\" A token in a loaded settings file's `env` is only added to the sandbox's credential denies; the launch is not refused, unlike for `GH_CONFIG_DIR`. The window's WITHOUT_TOKENS unset runs before `claude` starts, and Claude Code then applies the settings `env` itself. The worker session, its hooks, `excludedCommands` and stdio MCP servers therefore still hold the user's token, and an unsandboxed `gh` would prefer a `GH_TOKEN` there over the bot's `hosts.yml`.",
+      "body": "**A token in a settings file's `env` still reaches the worker**\n\nTicket (#595): \"A worker launched with the setting holds no GitHub API token of the user.\"\n\nFor a token-valued entry in a settings file's `env`, `worker_denies` only adds the name to the sandbox's credential denies, which cover sandboxed commands alone. The window's unset runs before `claude` starts, and Claude Code then applies that `env` to its own process. Hooks, `excludedCommands` and stdio MCP servers get your token, and an unsandboxed `gh` would post with it.\n\n**Fix:** refuse the launch, as is already done for `GH_CONFIG_DIR`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/app_token.rs#L257-L268",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "77-103",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-jwt-signing",
+      "description": "Test adequacy: the suite passes if `jwt()` returns wrong claims or a bad signature, or if `call()` sends no `Authorization` header.",
+      "body": "**The JWT and its `Authorization` header are never checked**\n\nThe fake `curl` accepts any request. These mutants survive: claims without `iss` or with a lifetime over GitHub's limit, and a `request` with no `Authorization: Bearer` line. The check that no `eyJ` leaks also passes when no JWT exists.\n\nIn `a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users`, take the bearer value from the recorded `curl.stdin`, decode it, assert `iss` is `123456` and `exp - iat` is 600, and verify the signature with `openssl dgst -sha256 -verify` against the fixture key's public half.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/app_token.rs#L77-L103",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "70-72",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-subprocess-failure",
+      "description": "Test adequacy: the suite passes with the exit-status guard in `piped` removed.",
+      "body": "**A failing `openssl` or `curl` is untested**\n\nDeleting `if !out.status.success() { return Err(..) }` passes the suite: every fake `curl` path exits 0 and the only key used is valid.\n\nAdd to `a_launch_with_an_app_refuses_what_would_give_the_worker_the_users_token`, before the key is removed:\n\n```rust\nwrite(&fixture.work.join(\"private/github-app.pem\"), \"no key\\n\");\nrefused(\"\", \"openssl failed\");\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/app_token.rs#L70-L72",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "129-144",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-atomic-token-write",
+      "description": "Test adequacy: an in-place overwrite of `hosts.yml` passes the suite.",
+      "body": "**The atomic token write is not pinned**\n\nReplacing the temp file and rename with an in-place truncate and write (still mode 0600) passes the suite. That would let a running worker read a half-written file.\n\nIn `a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users`, age the file, loosen its mode to 0644, note its inode, renew, then assert the inode changed and the mode is 0600. This adds two `curl` calls, so raise the later `calls()` expectation by 2.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/app_token.rs#L129-L144",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "43",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-linked-token-file",
+      "description": "Test adequacy: `read_nofollow(&file)?` reverted to `std::fs::read_to_string(&file).ok()?` passes the suite.",
+      "body": "**A linked token file is never tried**\n\nNo test puts a symlink at `gh-config/hosts.yml`, and `docs/conventions/testing.md` §Focus names a link as a case a guard must be tested against.\n\nAdd to `post_runs_gh_with_the_bots_token_alone`, before the successful `post(&comment)`:\n\n```rust\nlet hosts = fixture.work.join(\"gh-config/hosts.yml\");\nlet elsewhere = fixture.root.join(\"elsewhere.yml\");\nstd::fs::rename(&hosts, &elsewhere).expect(\"move the token\");\nstd::os::unix::fs::symlink(&elsewhere, &hosts).expect(\"link it\");\nrefused(&comment, \"claude-hooks workers\");\nstd::fs::rename(&elsewhere, &hosts).expect(\"put it back\");\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/app_token.rs#L36-L47",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "383",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-token-unset-names",
+      "description": "Test adequacy: `gh[pousr]_` narrowed to `gh[ousr]_` in `WITHOUT_TOKENS`, or `\"GH_TOKEN\"` dropped from the fixed deny names, both pass.",
+      "body": "**A classic `ghp_` token under another name, and a `GH_TOKEN` of another shape, are untested**\n\nThe only `ghp_` variable in the App test is `GH_TOKEN`, which is also unset by name and caught by the prefix scan, so neither mutant changes an assertion. The second one is in [`app_token.rs`](https://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/app_token.rs#L249).\n\nIn `a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users`:\n- Set `GH_TOKEN` to `inherited` instead of `ghp_inherited`.\n- Add `.env(\"MY_CLASSIC\", \"ghp_x\")`, record `$MY_CLASSIC`, and expect `MY_CLASSIC` among the names in `unset`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/worker_launch.rs#L383",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "27-30",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-app-id-main-checkout-only",
+      "description": "Test adequacy: `Config::load(Path::new(cwd))` in `has_app`, or `config.get(\"GITHUB_APP_ID\")` in `app_id`, passes the suite.",
+      "body": "**Nothing pins that the App setting comes from the main checkout's file alone**\n\nEvery App test runs from the main checkout's root, and none sets `GITHUB_APP_ID` in the environment. Under the first mutant, a session in a linked worktree could blank its own `project.env` and get past the deny.\n\nAdd to `tests/push_gate_gh.rs`:\n\n```rust\n#[test]\nfn the_app_setting_is_the_main_checkouts_file_alone() {\n    let (dir, cwd) = with_app(\"gate-app-main\");\n    git(dir.path(), &[\"commit\", \"-qm\", \"a\", \"--allow-empty\"]);\n    git(dir.path(), &[\"worktree\", \"add\", \"-q\", \"linked\"]);\n    write(&dir.path().join(\"linked/.claude/project.env\"), \"GITHUB_APP_ID=\\\"\\\"\\n\");\n    assert_with_app(&format!(\"{cwd}/linked\"), \"deny\", &[\"gh issue comment 5 --body b\"]);\n\n    let (_other, plain) = repository(\"gate-app-env\", \"\");\n    expect_decision(\n        hook(\"push-gate\").env(\"GITHUB_APP_ID\", \"123456\"),\n        \"none\",\n        &plain,\n        \"gh issue comment 5 --body b\",\n        \"\",\n    );\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/push_gate.rs#L27-L30",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "163-194",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-post-allowed-calls",
+      "description": "Test adequacy: over-refusing mutants of the approve and merge filters pass the suite.",
+      "body": "**`post` is only ever shown letting one call through**\n\nThe only accepted call tested is `issue comment 5 --body b`, so filters that refuse every `post pr review` or every `post api` call pass the suite.\n\nAdd to `post_runs_gh_with_the_bots_token_alone`, after the successful `post(&comment)`:\n\n```rust\nfor args in [\n    &[\"pr\", \"comment\", \"5\", \"--body\", \"a\"][..],\n    &[\"pr\", \"create\", \"--draft\", \"--base\", \"main\"],\n    &[\"pr\", \"review\", \"5\", \"--comment\", \"--body\", \"a\"],\n    &[\"api\", \"repos/o/r/issues/5/comments\", \"-f\", \"body=approve\"],\n    &[\"api\", \"graphql\", \"-f\", \"query=mutation{addComment}\"],\n] {\n    let out = post(args);\n    assert_eq!(out.code, 0, \"{args:?}: {}\", out.text());\n}\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/1964487f6117456e8035398b8ac1824381acd79f/tools/hooks-rs/src/post.rs#L163-L194",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "163-194",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "post-refuses-on-body-text",
+      "description": "`refused` searches every argument, comment text included, so `post` rejects ordinary comments with a misleading reason.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "149-194",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "post-refusal-bypass-leading-option",
+      "description": "`post`'s refusals can be bypassed because `refused()` finds the group and sub-command differently from `gh`: an option before the sub-command, as in `post pr -b x review 5 --approve`, gets an approval through.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "138-141",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "long-watch-interval-token-gap",
+      "description": "Renewal happens only on a watch cycle, and only once the token is 30 minutes old, but `WATCH_SECS` has no upper bound, so a very long interval leaves gaps with no usable token.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "283-291",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "unpinned-git-origin-read",
+      "description": "`app-token` never calls `pin_repository`, though `post` does, so its later git reads of origin are unpinned, against `docs/conventions/core.md` (Errors).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "212-225",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "relative-allowread-dotdot",
+      "description": "A relative `allowRead` entry holding `..`, such as `../.config/gh`, is compared unresolved and passes the reopen check.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "668-679",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "unpinned-main-checkout",
+      "description": "`worker-launch` takes the main checkout from an unpinned `git rev-parse`, so a `.git/commondir` planted by a Linux worker could redirect `project.env`, templates and origin for the next launch.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "189",
+      "area": "requirements",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "declared-read-deny-with-setting-empty",
+      "description": "The ticket says a launch with the setting empty is unchanged, but it now gets the `~/.agent-work/*/private` read deny; the PR body declares this, so reword the ticked Done item or confirm the change is accepted.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "139-142",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "pr-revert-not-denied",
+      "description": "`gh pr revert` opens a PR but is not in the `pr` write list, so it gets only the generic ask, which does not name `post`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "18",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-renewal-boundary",
+      "description": "The renewal boundary is only tried at ages 0 and 31 minutes, so a 60-second `RENEW_AFTER` passes; also try an age of 29 minutes and assert no new mint.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "138-142",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-watch-mint-failure",
+      "description": "No test covers a mint failure inside `watch`, where the beat should be withheld while `merge-poll` and `board` still run.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post_compact_state.rs",
+      "line": "81",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-stale-token-listing",
+      "description": "No stale token is tried in the `post-compact-state` test, so accepting a token of any age passes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1080",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-watch-warning-absent",
+      "description": "No launch with a fresh `watch.beat` asserts the renewal warning is absent, so always printing it passes.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "36, 74",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "untested-post-command-terminators",
+      "description": "Replacing `bodies == 1` with `true`, or dropping `&` and `|` from the command terminators, passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/watch.md",
+      "line": "6",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-watch-prose",
+      "description": "`watch.md` still says `watch` writes nothing but its beat and lock, and the `watch.rs` module doc still lists two steps and no other action, though with an App set each cycle runs `app-token` and writes `gh-config/hosts.yml`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "376-383",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "`gh_scan` now returns `(listed, posts)`, but its doc comment describes only the first value.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "4900-5045",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/testing.md §Layout",
+      "description": "The tests for the new `app-token` and `post` subcommands sit in `tests/worker_launch.rs`, though the convention is one integration test file per subcommand or contract.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "122-131, 150-159",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-argument-walker",
+      "description": "`writes` and `refused` define the same `plain` closure to find the group and sub-command; one shared `group_sub` helper removes about 5 lines and stops the two from drifting.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "26-30",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "has-app-duplicates-load-main",
+      "description": "`has_app` has one caller and mostly repeats `Config::load_main`; inlining it saves about 4 lines, with the difference that `load_main` falls back to the cwd's `project.env` when git names no main checkout.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "188-189",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "description": "The new deny is a glob that names a directory. As I know sandbox-runtime, macOS turns a glob into an anchored regex that matches only that directory, so another project's `private/github-app.pem` stays readable to sandboxed commands.",
+      "refutation": "Not established: nothing in the tree shows how a `denyRead` glob compiles on macOS or that it misses a directory's contents, and the launch also emits `Read(~/.agent-work/*/private/**)`. A sandboxed `cat` on a Mac of a file in another project's `private/` would settle it."
+    }
+  ],
+  "confidence_score": 3,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 12,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 10.638883200000008,
+  "duration_ms": 516239,
+  "num_turns": 21,
+  "tokens": {
+    "input": 14,
+    "output": 33838,
+    "cache_read": 417558,
+    "cache_creation": 81660,
+    "total": 533070
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 80,
+      "output": 81666,
+      "cache_read": 2066388,
+      "cache_creation": 357336,
+      "cost_usd": 2.0392888
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 124,
+      "output": 104688,
+      "cache_read": 4349067,
+      "cache_creation": 1127105,
+      "cost_usd": 8.5995944
+    }
+  ],
+  "permission_denials": []
+}
