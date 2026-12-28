@@ -138,7 +138,7 @@ fn pattern(text: &str) -> Regex {
     Regex::new(text).unwrap_or_else(|_| deny("rule: hook pattern. a pattern did not build"))
 }
 
-fn basename(word: &str) -> &str {
+pub(crate) fn basename(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
@@ -171,7 +171,7 @@ pub(crate) fn fresh(file: &Path) -> bool {
 /// The words of a command the shell runs exactly as written: blank-separated, each made of
 /// plain characters and of quoted text that expands nothing. None for anything else, such as a
 /// separator, a redirect, a glob, a comment or an expansion.
-fn literal_words(command: &str) -> Option<Vec<String>> {
+pub(crate) fn literal_words(command: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut chars = command.chars();
@@ -332,13 +332,19 @@ fn own_ticket_call(tool: &str, input: &Value, config: &Config, issue: &str, repo
 /// read, and each run of `();<>|&` a word of its own, with a backslash-newline dropped as the
 /// shell drops it. None for an open quote or a trailing backslash.
 pub(crate) fn shell_words(command: &str) -> Option<Vec<String>> {
+    Some(shell_tokens(command)?.into_iter().map(|t| t.0).collect())
+}
+
+/// As `shell_words`, each word with whether it is an operator: an unquoted run of punctuation,
+/// which a quoted word of the same characters is not.
+pub(crate) fn shell_tokens(command: &str) -> Option<Vec<(String, bool)>> {
     const PUNCTUATION: &str = "();<>|&";
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut chars = command.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
-            ' ' | '\t' | '\r' | '\n' => words.extend(word.take()),
+            ' ' | '\t' | '\r' | '\n' => words.extend(word.take().map(|w| (w, false))),
             '\\' => match chars.next()? {
                 '\n' => {}
                 c => word.get_or_insert_default().push(c),
@@ -367,17 +373,17 @@ pub(crate) fn shell_words(command: &str) -> Option<Vec<String>> {
                 }
             }
             c if PUNCTUATION.contains(c) => {
-                words.extend(word.take());
+                words.extend(word.take().map(|w| (w, false)));
                 let mut run = String::from(c);
                 while let Some(next) = chars.next_if(|next| PUNCTUATION.contains(*next)) {
                     run.push(next);
                 }
-                words.push(run);
+                words.push((run, true));
             }
             c => word.get_or_insert_default().push(c),
         }
     }
-    words.extend(word);
+    words.extend(word.map(|w| (w, false)));
     Some(words)
 }
 
@@ -716,6 +722,10 @@ fn is_sandboxed(input: &Value) -> bool {
 pub fn run_secrets() {
     let Some(payload) = payload() else { return };
     SUBAGENT.store(!payload["agent_id"].is_null(), Ordering::Relaxed);
+    if let Some(reason) = crate::comment_leak::refusal(&payload) {
+        secrets_deny(&reason, false);
+        return;
+    }
     // An MCP call has no shell, so only the user's own words and merges are looked for.
     if let Some(segment) = mcp_users_own(
         payload["tool_name"].as_str().unwrap_or_default(),

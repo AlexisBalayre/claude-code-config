@@ -140,7 +140,7 @@ fn a_github_issue_write_asks_when_the_ticket_is_in_another_tracker() {
     let writes = [
         "gh issue comment 3 --body done",
         "gh -R o/r issue edit 3 --title t",
-        "ls && gh issue comment 3 -F body.md",
+        "ls && gh issue edit 3 -F body.md",
         "gh issue close 3",
         "gh issue reopen 3",
         "gh issue delete 3 --yes",
@@ -718,10 +718,8 @@ fn a_review_marker_in_a_bash_call_is_denied() {
         format!("gh pr comment 5 --body '{cut} src/a.ts:10 #400'"),
         format!("gh issue comment 7 -R o/r --body '{overrule} src/a.ts:10'"),
         format!("gh pr comment 5 --body \"x\n{cut} a:1 #2\""),
-        format!(
-            "gh pr comment 5 --body {}",
-            concat!("review\\-", "cut: a:1")
-        ),
+        // A backslash outside quotes in a comment is refused by the comment check before this one.
+        format!("echo {}", concat!("review\\-", "cut: a:1")),
         format!(
             "gh pr comment 5 --body {}",
             concat!("review-\"cut", "\": a:1")
