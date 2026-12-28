@@ -18,7 +18,7 @@ Setup writes both, the file first. Pull requests stay on GitHub. `TRACKER_ISSUE_
 
 ## Consequences
 
-- A tracker needs no code: the file holds its tools or commands.
+- A tracker needs no code, since the file holds its tools or commands, except for the CI review: it reads that tracker's tickets through the project's own `REVIEW_TICKET_SCRIPT`.
 - A project that set only the prefix, or only `WORKER_TRACKER_TOOL`, gets GitHub steps from the skills until it reruns setup. With the tool alone, the hooks already treat the tracker as recorded.
 - A pattern set by hand without the file stops the skills, and launches a worker whose prompt names a file that is not there.
 - A worker takes only an id that is a number or `<key>-<number>`.

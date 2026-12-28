@@ -31,9 +31,9 @@ Proof: <test|check|removal>: <evidence>
 
 The Why stays on the ticket: the PR links it and never restates it. The closing line follows the [tracker rule](#body-rules). `claude-hooks ready-check --body-file <file> [--branch <b>]` checks the layout and the size before the push.
 
-> **Tracker:** with `TRACKER_ID_PATTERN` set in `.claude/project.env`, follow [TRACKER.md](TRACKER.md)
-> for step 2, the title's `<id>` and the closing line. No tracker? Skip step 2, drop the ticket id from the title,
-> write `## Done` from the plan's acceptance criteria, and end with `No issue` unless the PR closes or touches one of the repo's own issues.
+> **Tracker:** GitHub Issues, unless `TRACKER_ID_PATTERN` in `.claude/project.env` is set: then follow
+> [TRACKER.md](TRACKER.md) for step 2, the title's `<id>` and the closing line. On GitHub the title carries
+> no id. With no issue, write `## Done` from the plan's acceptance criteria.
 
 ## Sections
 
@@ -77,7 +77,7 @@ When a schema definition or a migration changed, add one line per migration file
 
    Read the diff for the key files (`git diff origin/<trunk>...HEAD -- <path>`); on large diffs lean on `--stat` plus the important files. Generated files (`GENERATED_PATHS_REGEX` in `.claude/project.env`) can dwarf the change: report the code churn without them.
 
-2. **Ground in the tracker (read-only),** as [TRACKER.md](TRACKER.md) says.
+2. **Ground in the tracker (read-only).** With a pattern set, as [TRACKER.md](TRACKER.md) says. Otherwise take the issue number from the request, the branch name or a `Closes #N` or `Part of #N` in a commit, and run `gh issue view <n> --json title,body,url`, on its parent too when it names one: its Goal, its `## Done when` items (the PR's `## Done` copies them), its link, and whether this merge finishes it. No number: derive from diff + commits.
 
 3. **Draft title + body together.** Title per [Title format](#title-format); body to a temp file (`mktemp "${TMPDIR:-/tmp}/pr.XXXXXX"`: a bare `mktemp` fails in a sandboxed worker) per the template and [Sections](#sections), obeying [Body rules](#body-rules). For an existing PR, treat the current title and body as a draft, not a constraint.
 
