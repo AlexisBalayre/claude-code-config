@@ -4941,7 +4941,7 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     }));
     seen.extend(texts(&fixture.work.join("launch")));
     for (path, text) in seen {
-        for secret in [BOT_TOKEN, "eyJ", "ghp_in"] {
+        for secret in [BOT_TOKEN, "eyJ", "ghp_x"] {
             assert!(!text.contains(secret), "{secret}: {}", path.display());
         }
     }
