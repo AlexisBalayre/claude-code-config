@@ -5146,6 +5146,36 @@ fn a_launch_with_an_app_refuses_what_would_give_the_worker_the_users_token() {
         );
     }
 
+    // The worker's template, which a project may rewrite.
+    let template = fixture.repo.join(".claude/worker/worker-settings.json");
+    for (pointer, key, value, why) in [
+        ("", "env", json!({"GH_TOKEN": "anything"}), "sets GH_TOKEN"),
+        (
+            "/sandbox/filesystem",
+            "allowRead",
+            json!(["~/.netrc"]),
+            "no allowRead may reopen",
+        ),
+    ] {
+        let mut changed: Value = serde_json::from_str(SETTINGS).expect("the template is JSON");
+        changed.pointer_mut(pointer).expect("the object")[key] = value;
+        write(&template, &changed.to_string());
+        refused("", why);
+    }
+    write(&template, SETTINGS);
+
+    // A relative entry is read from the checkout.
+    write(&fixture.repo.join("moved/hosts.yml"), "oauth_token: x\n");
+    fixture.project_env(&format!("{APP}{}", reads("moved")));
+    let mut command = fixture.command(&["w5-1"]);
+    command.env("GH_CONFIG_DIR", fixture.repo.join("moved"));
+    let out = run(&mut command, "");
+    assert!(
+        out.text().contains("no allowRead may reopen"),
+        "{}",
+        out.text()
+    );
+
     if !sandbox_refuses(Refused::ClaudeSettings) {
         let settings = home(".claude/settings.json");
         write(
