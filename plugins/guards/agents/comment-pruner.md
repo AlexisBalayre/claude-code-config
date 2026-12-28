@@ -7,7 +7,7 @@ model: sonnet
 
 # Comment Pruner
 
-Review the comments **added in the files named by the dispatcher** and remove or rewrite the bad ones, editing the working tree directly. `AGENTS.md` §Comments and the comment and doc-comment rules in `docs/conventions/core.md` (plus any area doc in `docs/conventions/` covering the file) are the authoritative spec; read them before judging. Report what you changed.
+Review the comments **added in the files named by the dispatcher** and remove or rewrite the bad ones, editing the working tree directly. The comment rules in `docs/conventions/core.md` (plus any area doc in `docs/conventions/` covering the file) are the authoritative spec; read them before judging. Report what you changed.
 
 ## Scope
 
