@@ -218,12 +218,12 @@ fn a_second_watch_exits_at_once_and_leaves_the_first_running() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let alive = first.try_wait().expect("wait").is_none();
-    let _ = first.kill();
     let _ = second.kill();
-    let _ = first.wait();
     let _ = second.wait();
-    assert_eq!(code, Some(0), "the second watch must exit 0");
     assert!(alive, "the first watch must keep running");
+    // SIGTERM, so it ends the command it is running: SIGKILL would orphan it.
+    stop(&mut first, libc::SIGTERM);
+    assert_eq!(code, Some(0), "the second watch must exit 0");
 }
 
 #[test]
@@ -370,7 +370,7 @@ fn the_watch_is_down_only_past_a_commands_limit() {
     serve(&fixture);
     let beat = fixture.tmp.path().join("work/watch.beat");
     for (age, secs, down) in [
-        (300, 60, false),
+        (330, 60, false),
         (420, 60, true),
         // Three cycles, past the limit plus one.
         (700, 300, false),

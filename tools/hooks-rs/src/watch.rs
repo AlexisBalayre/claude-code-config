@@ -128,11 +128,13 @@ fn run_within(command: &mut Command, limit: Duration) -> std::io::Result<Option<
     ended
 }
 
-/// Write `<time> <secs>` to `watch.beat`.
+/// Write `<time> <secs>` to `watch.beat`, by rename: a reader never sees it half written.
 fn beat(main: &Path, work: &Path, log: &mut dyn Write) {
     let beat = work.join("watch.beat");
+    let next = work.join("watch.beat.tmp");
     let line = format!("{} {}\n", now(), cycle_secs(main));
-    if let Err(error) = write_nofollow(&beat, line.as_bytes()) {
+    let written = write_nofollow(&next, line.as_bytes());
+    if let Err(error) = written.and_then(|()| std::fs::rename(&next, &beat)) {
         let _ = writeln!(log, "watch: {}: {error}", beat.display());
     }
 }
