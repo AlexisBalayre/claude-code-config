@@ -22,7 +22,7 @@ Each needs the user's word for that one action, given in this session:
 - `grant allow`;
 - adding a line to `approved-plans`;
 - a force push, a history rewrite, or a raw `git worktree remove` or `git branch -D`;
-- a change to settings, hooks or `project.env` outside a PR, or a copy of protected files into a worktree;
+- a change to settings, hooks or `project.env` outside a PR, or a copy of protected files into a worktree, except a `.claude/project.env` that the trunk merge left and that equals the file at `<base>` (§3), read from the lead's store: any other protected file, a `project.env` that differs and every worker draft go to the user;
 - a reply to a human reviewer;
 - running for a worker a call its guards refused. The standing exceptions are the trunk merge (§3), verify (§4) and a bot thread's reply or resolve (§6).
 
