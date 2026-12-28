@@ -395,10 +395,10 @@ mod tests {
     #[test]
     fn a_merge_poll_past_the_limit_ends_the_cycle() {
         let dir = folder("timeout");
-        script(&dir, "merge-poll", "rm -f watch.beat\nexec sleep 30\n");
+        script(&dir, "merge-poll", "exec sleep 30\n");
         script(&dir, "board", "echo > board.ran\n");
         let log = "watch: merge-poll: no answer after 1 s, ended\n";
-        assert_eq!(pass(&dir, 1, true), (false, log.to_owned()));
+        assert_eq!(pass(&dir, 1, false), (false, log.to_owned()));
         assert!(!dir.join("board.ran").exists(), "the cycle stops there");
         assert!(!dir.join("watch.beat").exists(), "no beat after a timeout");
         fs::remove_dir_all(&dir).expect("remove the directory");
