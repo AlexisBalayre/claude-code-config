@@ -86,15 +86,16 @@ fn an_old_beat_or_a_failing_cycle_leaves_the_watch_down() {
 /// The first pass of a new watch beats before its commands; after a failure, no pass does until
 /// one succeeds.
 #[test]
-fn a_watch_that_fails_every_cycle_stops_beating() {
+fn a_failing_watch_stops_beating_until_a_cycle_succeeds() {
     let fixture = LeadRepo::new("watch-failing-loop");
-    fixture.serve(&[], &head_state("SUCCESS", "x", &[]));
+    let state = head_state("SUCCESS", "x", &[]);
+    fixture.serve(&[], &state);
     // No gh fixture: every call fails.
     std::fs::remove_file(fixture.tmp.path().join("gh/pr-list.json")).expect("remove the list");
     let beat = fixture.tmp.path().join("work/watch.beat");
     let log = fixture.tmp.path().join("watch.log");
     let mut watch = looping(&fixture)
-        .env("WATCH_SECS", "1")
+        .env("WATCH_SECS", "2")
         .stderr(std::fs::File::create(&log).expect("create the log"))
         .spawn()
         .expect("spawn the watch");
@@ -107,11 +108,28 @@ fn a_watch_that_fails_every_cycle_stops_beating() {
     // Any later beat would replace this.
     common::write(&beat, "1\n");
     wait_for("the third cycle", &mut || failures() > 2);
-    let third = std::fs::read_to_string(&beat).expect("beat");
-    let _ = watch.kill();
-    let _ = watch.wait();
+    let read = || std::fs::read_to_string(&beat).unwrap_or_default();
+    let third = read();
+
+    fixture.serve(&[], &state);
+    wait_for("a successful cycle", &mut || read().ends_with(" 2\n"));
+    let success = read();
+    // The next cycle's gh never returns, so a new beat can only come before a command.
+    let pid_file = fixture.tmp.path().join("gh.pid");
+    common::executable(
+        &fixture.tmp.path().join("bin/gh"),
+        &format!(
+            "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+            pid_file.display()
+        ),
+    );
+    wait_for("gh starts", &mut || pid_file.exists());
+    let during = read();
+    stop(&mut watch, libc::SIGTERM);
+
     assert!(first, "a new watch beats before its first command");
-    assert_eq!(third, "1\n");
+    assert_eq!(third, "1\n", "no beat while it fails");
+    assert_ne!(during, success, "a beat before the command again");
 }
 
 fn now() -> u64 {
