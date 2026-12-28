@@ -28,6 +28,8 @@ struct Run {
     annotations: Vec<&'static str>,
     run: Value,
     newer: Vec<Value>,
+    /// The newer runs of the second listing on, when they differ.
+    later: Option<Vec<Value>>,
     /// The reply the API refuses, or "" for none.
     fails: &'static str,
 }
@@ -45,6 +47,7 @@ impl Run {
             run: json!({"run_attempt": 1, "status": "completed", "head_sha": "abc",
                         "head_branch": "feature/x", "pull_requests": [{"head": {"sha": "abc"}}]}),
             newer: vec![],
+            later: None,
             fails: "",
         }
     }
@@ -63,9 +66,16 @@ impl Run {
             .collect();
         fixture("annotations", json!(annotations));
         fixture("run", self.run.clone());
-        let mut runs = vec![json!({"id": 7, "conclusion": "failure"})];
-        runs.extend(self.newer.clone());
-        fixture("runs", json!({"workflow_runs": runs}));
+        let listing = |newer: &[Value]| {
+            let mut runs = vec![json!({"id": 7, "conclusion": "failure"})];
+            runs.extend_from_slice(newer);
+            json!({"workflow_runs": runs})
+        };
+        fixture("runs", listing(&self.newer));
+        if let Some(later) = &self.later {
+            fixture("later", listing(later));
+        }
+        executable(&tmp.path().join("bin/sleep"), "#!/bin/sh\n");
         let script = format!(
             r#"#!/bin/sh
 cd '{}' || exit 1
@@ -80,6 +90,7 @@ case "$*" in
 esac
 [ "$file" != '{}' ] || exit 1
 cat "$file"
+[ "$file" != runs ] || [ ! -f later ] || mv later runs
 "#,
             dir.display(),
             self.attempt,
@@ -114,6 +125,9 @@ fn a_job_that_got_no_machine_is_rerun() {
     let mut alone = Run::no_machine();
     alone.jobs.remove(0);
     assert!(alone.reruns());
+    let mut skipped = Run::no_machine();
+    skipped.jobs.push(job("Sandbox scope", "skipped", 0, 0));
+    assert!(skipped.reruns());
 }
 
 #[test]
@@ -126,8 +140,15 @@ fn a_failed_test_is_never_rerun() {
             job("Hooks", "failure", 5, 9),
             job("Sandbox (macOS)", "cancelled", 0, 0),
         ],
-        // The job was cancelled after it got a machine.
-        vec![job("Sandbox (macOS)", "cancelled", 5, 3)],
+        // Each part of the signature alone: not cancelled, a runner, a step.
+        vec![job("Sandbox (macOS)", "failure", 0, 0)],
+        vec![job("Sandbox (macOS)", "cancelled", 5, 0)],
+        vec![job("Sandbox (macOS)", "cancelled", 0, 3)],
+        // The Mac job listed first, beside a failed one.
+        vec![
+            job("Sandbox (macOS)", "cancelled", 0, 0),
+            job("Hooks", "failure", 5, 9),
+        ],
         // Another job got none.
         vec![job("Hooks", "cancelled", 0, 0)],
     ] {
@@ -173,9 +194,22 @@ fn a_run_that_is_no_longer_the_one_to_judge_is_left_alone() {
         run.newer = vec![json!({"id": 8, "conclusion": conclusion})];
         assert!(!run.reruns(), "a newer run: {conclusion}");
     }
-    // A description edit's run.
+    // A description edit's run, and an earlier run of the branch.
+    for other in [
+        json!({"id": 8, "conclusion": "skipped"}),
+        json!({"id": 6, "conclusion": "failure"}),
+    ] {
+        let mut run = Run::no_machine();
+        run.newer = vec![other.clone()];
+        assert!(run.reruns(), "{other}");
+    }
+}
+
+#[test]
+fn an_unfinished_newer_run_is_waited_for() {
     let mut run = Run::no_machine();
-    run.newer = vec![json!({"id": 8, "conclusion": "skipped"})];
+    run.newer = vec![json!({"id": 8, "conclusion": null})];
+    run.later = Some(vec![json!({"id": 8, "conclusion": "skipped"})]);
     assert!(run.reruns());
 }
 
@@ -199,6 +233,14 @@ fn the_rerun_has_only_its_permissions_and_runs_nothing_of_the_pr() {
     assert!(workflow.contains("\npermissions:\n  actions: write\n  checks: read\n\njobs:\n"));
     assert_eq!(workflow.matches("permissions:").count(), 1);
     assert!(!workflow.lines().any(|line| line.contains("uses:")));
+    // The script's tests set these themselves, so their sources are pinned here.
+    assert!(workflow.contains(concat!(
+        "          GH_TOKEN: ${{ github.token }}\n",
+        "          GH_REPO: ${{ github.repository }}\n",
+        "          RUN_ID: ${{ github.event.workflow_run.id }}\n",
+        "          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}\n",
+    )));
+    assert!(workflow.contains("\n          LIMIT: \"15\"\n"));
     // A branch name is PR text: no expression is written into the script.
     assert!(!step_script(&workflow, STEP).contains("${{"));
     assert!(workflow.contains("      github.event.workflow_run.conclusion == 'failure' &&\n      github.event.workflow_run.path == '.github/workflows/hooks-rs.yml' &&\n      github.event.workflow_run.event == 'pull_request'\n"));

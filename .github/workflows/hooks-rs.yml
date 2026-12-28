@@ -15,9 +15,10 @@ permissions:
   contents: read
 
 # One group per PR, so a run after a push or a change of base cancels the older one. A
-# description edit sends `edited` too, changes nothing tested and takes its own group.
+# description edit sends `edited` too and changes nothing tested: each takes its own group, so
+# none is cancelled.
 concurrency:
-  group: hooks-rs-${{ github.ref }}${{ github.event.action == 'edited' && github.event.changes.base == null && '-edit' || '' }}
+  group: hooks-rs-${{ github.ref }}${{ github.event.action == 'edited' && github.event.changes.base == null && format('-edit-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:

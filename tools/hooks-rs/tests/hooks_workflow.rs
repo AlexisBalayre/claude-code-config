@@ -157,7 +157,7 @@ fn every_pr_gets_the_check_a_retargeted_one_included() {
 fn a_description_edit_neither_cancels_a_run_nor_takes_a_checks_name() {
     let workflow = hooks_workflow();
     let (hooks, scope, macos) = jobs(&workflow);
-    let group = format!("  group: hooks-rs-${{{{ github.ref }}}}${{{{ {DESCRIPTION_EDIT} && '-edit' || '' }}}}\n  cancel-in-progress: true\n");
+    let group = format!("  group: hooks-rs-${{{{ github.ref }}}}${{{{ {DESCRIPTION_EDIT} && format('-edit-{{0}}', github.run_id) || '' }}}}\n  cancel-in-progress: true\n");
     assert!(hooks.contains(&group), "{group}");
     // A job's own group would take the edit's run too.
     assert!(!workflow.lines().any(|line| line == "    concurrency:"));

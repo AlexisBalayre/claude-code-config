@@ -63,8 +63,16 @@ jobs:
             and (.head_sha as $head | any(.pull_requests[]; .head.sha == $head))' \
             <<<"$run" >/dev/null || leave "the run was rerun already, or its PR moved or closed"
           branch=$(jq -r .head_branch <<<"$run")
-          runs=$(gh api --method GET "repos/$GH_REPO/actions/workflows/hooks-rs.yml/runs" \
-            -f branch="$branch" -f per_page=100)
+          # A description edit's run has no conclusion for a few seconds, and nothing would judge
+          # this attempt again: a newer run that has none yet is given a minute.
+          for _ in 1 2 3 4 5 6; do
+            runs=$(gh api --method GET "repos/$GH_REPO/actions/workflows/hooks-rs.yml/runs" \
+              -f branch="$branch" -f per_page=100)
+            jq -e --argjson id "$RUN_ID" \
+              'any(.workflow_runs[]; .id > $id and .conclusion == null)' \
+              <<<"$runs" >/dev/null || break
+            sleep 10
+          done
           # A description edit's run is skipped whole.
           jq -e --argjson id "$RUN_ID" \
             'all(.workflow_runs[]; .id <= $id or .conclusion == "skipped")' \
