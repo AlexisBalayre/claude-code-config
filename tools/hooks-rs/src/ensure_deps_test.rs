@@ -216,6 +216,8 @@ fn what_is_no_stamp_at_mains_path_is_replaced_and_never_written_through() {
     std::fs::create_dir_all(&trees.state).expect("state");
     let (stamp, other) = (trees.state.join("deps-stamp"), trees.root.join("other"));
     std::fs::write(&other, "keep\n").expect("other");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o644)).expect("mode");
     let plant: [&dyn Fn(); 4] = [
         &|| {},
         &|| std::os::unix::fs::symlink(&other, &stamp).expect("link"),
@@ -229,6 +231,11 @@ fn what_is_no_stamp_at_mains_path_is_replaced_and_never_written_through() {
         assert!(std::fs::symlink_metadata(&stamp).expect("stat").is_file());
         assert_eq!(std::fs::read_to_string(&stamp).expect("read"), "new\n");
         assert_eq!(std::fs::read_to_string(&other).expect("other"), "keep\n");
+        let mode = std::fs::metadata(&other)
+            .expect("other")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o644);
     }
     std::fs::remove_file(&stamp).expect("remove");
     std::fs::create_dir(&stamp).expect("folder");
