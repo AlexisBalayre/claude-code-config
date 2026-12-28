@@ -2958,6 +2958,24 @@ fn a_launch_creates_the_handoffs_directory_the_worker_writes() {
 }
 
 #[test]
+fn a_launch_writes_a_placeholder_for_mains_stamp_and_leaves_one_that_is_there() {
+    let fixture = Fixture::new("mains-stamp");
+    let stamp = fixture.work.join("deps-stamp");
+    let out = fixture.launch(&["w5-3"]);
+    let made = std::fs::read_to_string(&stamp).unwrap_or_default();
+    let mode = std::fs::metadata(&stamp).map(|meta| meta.permissions().mode() & 0o777);
+    assert_eq!(
+        (out.code, made.as_str(), mode.ok()),
+        (0, "none\n", Some(0o600)),
+        "{}",
+        out.text()
+    );
+    std::fs::write(&stamp, "kept\n").expect("stamp");
+    fixture.launch(&["w5-3"]);
+    assert_eq!(std::fs::read_to_string(&stamp).expect("read"), "kept\n");
+}
+
+#[test]
 fn a_relaunch_starts_in_the_worktree_the_first_launch_created() {
     let fixture = Fixture::new("relaunch-created");
     fixture.launch(&["w5-3"]);

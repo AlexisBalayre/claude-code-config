@@ -233,6 +233,9 @@ fn read_stamp(path: &Path, private: bool) -> Stamp {
 /// cut, since a cut stamp could still pass for a current one.
 const STAMP_CAP: u64 = 64 * 1024;
 
+/// What a worker launch writes where main has no stamp. A worktree run reads it as no stamp.
+pub const NO_STAMP: &str = "none\n";
+
 /// `read_stamp` for the user `uid`. The owner and mode checks only catch a file another user left:
 /// a worker runs as the lead and can set any mode, so where main's stamp lives is the control.
 fn read_stamp_as(path: &Path, private: bool, uid: u32) -> Stamp {
@@ -579,6 +582,7 @@ fn sync(
             } else {
                 match read_stamp(&main_stamp, true) {
                     Stamp::Absent => old,
+                    Stamp::Text(text) if text == NO_STAMP => old,
                     Stamp::Refused => true,
                     Stamp::Text(text) => text.lines().next() != Some(&keyed(&wanted, &main)),
                 }

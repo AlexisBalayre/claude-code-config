@@ -427,6 +427,27 @@ fn a_main_with_no_stamp_clones() {
 }
 
 #[test]
+fn mains_placeholder_stamp_reads_as_no_stamp_only_when_it_is_the_whole_file() {
+    // (stamp, old stamp in main's git directory, cloned)
+    for (stamp, old, cloned) in [
+        (NO_STAMP, false, true),
+        (NO_STAMP, true, false),
+        ("none\nmore\n", false, false),
+        ("", false, false),
+    ] {
+        let trees = Trees::new("placeholder", &["node_modules"]);
+        std::fs::create_dir_all(&trees.state).expect("state");
+        write_stamp(&trees.state.join("deps-stamp"), stamp).expect("stamp");
+        if old {
+            std::fs::write(trees.main.join(".git/deps-stamp"), "old\n").expect("old");
+        }
+        trees.sync(copy);
+        let log = if cloned { "" } else { "installed\n" };
+        assert_eq!(trees.read("node_modules/log"), log, "{stamp:?} {old}");
+    }
+}
+
+#[test]
 fn a_stamp_of_the_cap_reads_and_one_byte_more_is_refused() {
     let trees = Trees::new("cap", &["node_modules"]);
     let path = stamp_in(&trees, &"a".repeat(STAMP_CAP as usize));

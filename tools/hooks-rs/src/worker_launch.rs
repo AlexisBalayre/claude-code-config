@@ -1037,6 +1037,18 @@ pub fn run(args: &[String]) {
             refuse(&format!("{}: {error}", work.join(dir).display()))
         }
     }
+    let stamp = work.join("deps-stamp");
+    let made = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&stamp)
+        .and_then(|mut file| file.write_all(crate::ensure_deps::NO_STAMP.as_bytes()));
+    if let Err(error) = made {
+        if error.kind() != ErrorKind::AlreadyExists {
+            refuse(&format!("{}: {error}", stamp.display()))
+        }
+    }
     let socket = work.join("tmux.sock");
     // Physical, like the worktree paths git records, so each rule below names a real location.
     let work = work
