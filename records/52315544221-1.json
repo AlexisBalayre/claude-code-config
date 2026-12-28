@@ -1,0 +1,273 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T14:38:46.847Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52315544221",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52315544221",
+  "actor": "AlexisBalayre",
+  "commit_sha": "4ae185a0e64d86826e865a79c582ab4827c6cfa5",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 647,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New shell-command parsing, 151 changed lines, above the small-change floor."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "A hook that guards what workers publish is a trust boundary."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Changed source with its own test suite; standard starting tier."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Changed command doc and code comments to check against the written rules."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Six importants in a guard at a trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "ca6fcd3347c0ff3337ed08e6396b5de08c48d00a",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "37-54",
+      "description": "The check splits a call at every operator token, including redirects and the `(` / `)` of an unquoted `$(...)`, neither of which ends a `gh` command. When one of these sits before the option or verb that makes the call a comment, no segment looks like a comment. `refusal` then returns None and the leak is never scanned. This is the same root cause as the earlier quoted-argument split, now reached through real operators. For the first three forms below, no other hook asks either.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "82",
+      "description": "Test adequacy: the control-character clause can be removed (`if head.ends_with(|c: char| \"\\\\&,;?%\".contains(c)) {`) and the suite still passes. A home path right after `ESC(B` (which `tput sgr0` emits) would then read as relative and be published.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "94",
+      "description": "Test adequacy: `|| head.ends_with(':') && run.ends_with('m'))` can become `|| head.ends_with(':'))` and the suite still passes. An ordinary `main:src/home/x.ts` reference in a comment would then be refused as a home path.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "76-78",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "docs/conventions/core.md §Errors",
+      "description": "runs_comment returns false when a substitution's text cannot be tokenised, so a gh comment inside a double-quoted $(...) with an unquoted heredoc holding an apostrophe is published unscanned. The parent commit refused it.",
+      "body": "**A comment posted inside `\"$(...)\"` passes unscanned when its text holds an odd apostrophe.**\n\n`runs_comment` returns `false` when `shell_tokens` cannot split the text, so \"cannot read\" becomes \"not a comment\".\n\n```sh\nurl=\"$(gh pr comment 5 --body-file - <<EOF\nit's in <home path>\nEOF\n)\"\n```\n\n- **Whole command:** it splits fine, because everything sits in one double-quoted word. No word is `gh`, so `runs_comment(joined)` is false, and the later \"splitter cannot read\" deny does not fire.\n- **The `$(`:** the apostrophe opens a quote that never closes, so `substitution()` returns the rest of the call. `shell_tokens` then returns `None`, and `runs_comment` returns false.\n\nThis is a regression from `ca6fcd3`, which split the substitution on whitespace and refused this call. `<<\\EOF` reaches the same path.\n\n`docs/conventions/core.md` §Errors: \"A guard that cannot read its input or decide fails closed.\" When the text cannot be split, fall back to its bare words and check every `gh` among them. The doc comment's last sentence changes with it. Please add this form as a row in `a_comment_the_check_cannot_read_is_refused`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4ae185a0e64d86826e865a79c582ab4827c6cfa5/tools/hooks-rs/src/comment_leak.rs#L76-L78",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "93",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-paren-depth-count",
+      "description": "Test adequacy: the suite still passes with `open += 1;` replaced by `open = 1;`, because no row nests one unquoted `$(` inside another in a gh call.",
+      "body": "**Test adequacy: nothing fails if the parenthesis depth is not counted.**\n\nThis mutant of line 93 passes the suite:\n\n```rust\nopen = 1;   // was: open += 1;\n```\n\nNo row in `tests/worker_secrets_comment.rs` has two unquoted parentheses open at once after `gh`. With the mutant, the first inner `)` closes the whole group, so a later `)` or `;` can end the command before its comment verb.\n\n`docs/conventions/testing.md` §Focus: \"A guard: what it refuses\". Add to `a_comment_the_check_cannot_read_is_refused`:\n\n```rust\n\"gh issue -R $(cat $(ls repo)) comment 5 --body 'ok'\",\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4ae185a0e64d86826e865a79c582ab4827c6cfa5/tools/hooks-rs/src/comment_leak.rs#L92-L99",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "100",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-closing-paren-ends-command",
+      "description": "Test adequacy: the suite still passes with `')' => after_gh(&words).is_some(),` replaced by `')' => false,`, which lets `url=$(gh pr view 5 --json url) gh pr comment ...` through unscanned.",
+      "body": "**Test adequacy: nothing fails if a closing parenthesis no longer ends a command.**\n\nThis mutant of line 100 passes the suite:\n\n```rust\n')' => false,   // was: ')' => after_gh(&words).is_some(),\n```\n\nNo row needs this arm: where it fires, a `;` or the end of the text ends the command anyway. With the mutant, `url=$(gh pr view 5 --json url) gh pr comment 5 --body ...` reads as one command whose verb is `view`, so it passes.\n\n`docs/conventions/testing.md` §Focus: \"A guard: what it refuses\". Add to `a_comment_the_check_cannot_read_is_refused`:\n\n```rust\n\"url=$(gh pr view 5 --json url) gh pr comment 5 --body ok\",\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4ae185a0e64d86826e865a79c582ab4827c6cfa5/tools/hooks-rs/src/comment_leak.rs#L96-L100",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "102",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-pipe-ends-command",
+      "description": "Test adequacy: the suite still passes with `'&' | '|'` narrowed to `'&'`, so a pipe no longer ends a command and `gh pr view 5 | gh pr comment 6 -F -` passes.",
+      "body": "**Test adequacy: nothing fails if a pipe stops ending a command.**\n\nThis mutant of line 102 passes the suite:\n\n```rust\n'&' => open == 0 && !redirect,   // was: '&' | '|'\n```\n\nNo row pipes a `gh` call that posts nothing into one that posts. With the mutant, `gh pr view 5 | gh pr comment 6 -F -` reads as one command whose verb is `view`, so it passes.\n\n`docs/conventions/testing.md` §Focus: \"A guard: what it refuses\". Add to `a_comment_the_check_cannot_read_is_refused`:\n\n```rust\n\"gh pr view 5 | gh pr comment 6 -F -\",\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4ae185a0e64d86826e865a79c582ab4827c6cfa5/tools/hooks-rs/src/comment_leak.rs#L101-L102",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "122, 129-130",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-heredoc-forms",
+      "description": "Test adequacy: the suite still passes with `line.trim_start_matches('\\t') == word` replaced by `line == word` (every command after a `<<-` heredoc is then dropped from the `$(` and backtick passes), with `.trim_start_matches('-')` removed, or with the double quote dropped from `\"'\\\"\".contains(*c)`.",
+      "body": "**Test adequacy: no row has a `<<-` heredoc or a double-quoted delimiter.**\n\nEach of these mutants passes the suite:\n\n```rust\nif line == word {                                                   // line 122: tab trim removed\nlet rest = rest.trim_start();                                       // line 129: `<<-` not read\nlet quote = rest.chars().next().filter(|c| *c == '\\'')?;            // line 130: `<<\"EOF\"` not read\n```\n\nWith the first, an indented `EOF` never closes the heredoc, so a later `echo \"$(gh pr comment ...)\"` passes. The other two refuse a heredoc body that the shell does not expand.\n\n`docs/conventions/testing.md` §Focus: a guard's tests cover what it refuses and what it lets through. Add to `a_comment_the_check_cannot_read_is_refused`:\n\n```rust\n\"cat <<-'EOF'\\n\\tnotes\\n\\tEOF\\necho \\\"$(gh pr comment 5 --body ok)\\\"\",\n```\n\nand to `a_clean_comment_and_every_other_call_pass`:\n\n```rust\n\"cat <<-'EOF' > notes\\n\\trun `gh pr review 5`\\n\\tEOF\".to_owned(),\n\"cat << \\\"EOF\\\" > notes\\nrun `gh pr review 5`\\nEOF\".to_owned(),\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4ae185a0e64d86826e865a79c582ab4827c6cfa5/tools/hooks-rs/src/comment_leak.rs#L121-L132",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "148",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-single-quote-close-in-backticked",
+      "description": "Test adequacy: the suite still passes with `(Some('\\''), '\\'') |` removed, so a single quote never closes in `backticked` and every backtick after a quoted argument is ignored.",
+      "body": "**Test adequacy: no row has a single-quoted word before a backtick substitution.**\n\nThis mutant of line 148 passes the suite:\n\n```rust\n(Some('\"'), '\"') => quote = None,   // drops: (Some('\\''), '\\'') |\n```\n\nThe `(Some('\\''), _)` arm then swallows the closing quote, so the quote stays open to the end. A comment posted by `` echo 'x' `gh pr comment 5 --body ...` `` then passes.\n\n`docs/conventions/testing.md` §Focus: \"A guard: what it refuses\". Add to `a_comment_the_check_cannot_read_is_refused`:\n\n```rust\n\"echo 'x' `gh pr comment 5 --body ok`\",\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/4ae185a0e64d86826e865a79c582ab4827c6cfa5/tools/hooks-rs/src/comment_leak.rs#L147-L154",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "128",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "quoted-text-read-as-heredoc",
+      "description": "without_quoted_heredocs takes a <<'WORD' inside a quoted string for a heredoc and drops every following line, so a later \"$(gh pr comment ...)\" is never read. The parent commit refused it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "43, 116-117",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "heredoc-exemption-partial",
+      "description": "The heredoc exemption covers only the $( and backtick scan: runs_comment still gets the unstripped command, so `git commit -F - <<'EOF'` or `cat > f <<'EOF'` whose body names a gh comment is denied as an unreadable comment.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "84",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redirect-target-read-as-argument",
+      "description": "A redirect's target is now pushed into gh's words, so a non-comment `gh api ... -f ...` call writing to a file named comment/repl/review is denied as an unreadable comment. It passed at the parent commit.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "39",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "single-quoted-substitution-refused",
+      "description": "The `$(` scan ignores single quotes while the backtick scan respects them: `git commit -m 'describe $(gh pr comment 5)'` is refused, but the same message with backticks passes and has a clean test row. The parent commit already refused this form; the change widens it to any gh command inside the `$(`, such as `'$(cd x && gh pr comment 5)'`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "92",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "process-substitution-and-glued-separator",
+      "description": "Two contrived forms that the parent commit caught now return None. (1) What a parenthesis after `gh` holds is dropped, and only `$(` is re-read, so a process substitution is not: `gh pr view 5 > >(gh pr comment 6 -F -)`. (2) A separator glued to a redirect counts as part of the redirect, so `gh pr view 5 &&>log gh pr comment 6 --body x` is read as one `view` call. Re-reading `<(` and `>(` like `$(`, and treating only the `&`/`|` that touches a `<` or `>` as the redirect's (a `&&` or `||` always ends a command), would close both.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/worker-secrets.md",
+      "line": "11",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "http-address-refusal-overstated",
+      "description": "The new sentence says \"an `http(s)` address that is not plain (a query or a `%` escape before the folder) are refused\", but `https://x.com/?q=a/home/x` passes: it is refused only when the `?`, `%`, `&`, `,` or `;` has no other separator such as `=` between it and the folder.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "116",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-heredoc-stripper",
+      "description": "`without_quoted_heredocs` is a second heredoc stripper beside `without_heredocs` in `rule_audit.rs`, which drops a body only when its closing line exists and excludes `<<<`; sharing it with a quoted-only condition would avoid the copy.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.6069888,
+  "duration_ms": 430825,
+  "num_turns": 19,
+  "tokens": {
+    "input": 14,
+    "output": 19236,
+    "cache_read": 487175,
+    "cache_creation": 82617,
+    "total": 589042
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 54,
+      "output": 55629,
+      "cache_read": 1234709,
+      "cache_creation": 252936,
+      "cost_usd": 1.4361344
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 38,
+      "output": 44532,
+      "cache_read": 600787,
+      "cache_creation": 231981,
+      "cost_usd": 2.1708544
+    }
+  ],
+  "permission_denials": []
+}
