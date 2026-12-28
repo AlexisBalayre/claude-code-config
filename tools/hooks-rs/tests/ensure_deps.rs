@@ -16,7 +16,7 @@ const STUB: &str = "#!/bin/sh\necho \"$1\" >>\"$LOG\"\n";
 fn profile() -> String {
     // The stubs log outside the checkout, which only an unsandboxed install reaches.
     format!(
-        "VERIFY_SANDBOX=off\nSOURCE_EXTENSIONS=ts\nLINT_CMD='stub lint'\nDEPS_LOCKFILES=lock\nDEPS_DIRS=node_modules\nINSTALL_CMD='{INSTALL}'\n"
+        "SOURCE_EXTENSIONS=ts\nLINT_CMD='stub lint'\nDEPS_LOCKFILES=lock\nDEPS_DIRS=node_modules\nINSTALL_CMD='{INSTALL}'\n"
     )
 }
 
