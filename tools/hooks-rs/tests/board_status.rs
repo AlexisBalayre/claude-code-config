@@ -474,10 +474,10 @@ fn prints_no_notice_without_the_notify_flag() {
 fn notify_prints_no_watch_line_with_no_beat_or_a_stale_one() {
     let fixture = reviewed("notify-no-watch-line");
     status(&fixture, "w5-1", &["09:59: #1 note"]);
-    let beat = fixture.tmp.path().join("work/watch.beat");
+    let beat = fixture.tmp.path().join("work/logs/watch.beat");
     for beat_text in [None, Some("1\n")] {
         if let Some(text) = beat_text {
-            std::fs::write(&beat, text).expect("write the stale beat");
+            common::write(&beat, text);
         }
         let sent = fixture.tmp.path().join("sent-watch");
         let out = fixture.board(&["--notify", &sent.display().to_string()]);

@@ -71,7 +71,7 @@ fn appends_nothing_when_nothing_is_open_or_merged() {
 fn an_old_beat_or_a_failing_cycle_leaves_the_watch_down() {
     let fixture = LeadRepo::new("watch-stale");
     serve(&fixture);
-    common::write(&fixture.tmp.path().join("work/watch.beat"), "1\n");
+    common::write(&fixture.tmp.path().join("work/logs/watch.beat"), "1\n");
     let stale = fixture.board(&[]);
     assert!(stale.stdout.contains("WATCH down"), "{}", stale.text());
     // No gh fixture: every call fails, so the cycle writes no new beat.
@@ -79,7 +79,8 @@ fn an_old_beat_or_a_failing_cycle_leaves_the_watch_down() {
     let out = watch_once(&fixture);
     assert!(out.stderr.contains("merge-poll: "), "{}", out.text());
     assert!(out.stderr.contains("board: "), "{}", out.text());
-    let beat = std::fs::read_to_string(fixture.tmp.path().join("work/watch.beat")).expect("beat");
+    let beat =
+        std::fs::read_to_string(fixture.tmp.path().join("work/logs/watch.beat")).expect("beat");
     assert_eq!(beat, "1\n");
 }
 
@@ -92,7 +93,7 @@ fn a_failing_watch_stops_beating_until_a_cycle_succeeds() {
     fixture.serve(&[], &state);
     // No gh fixture: every call fails.
     std::fs::remove_file(fixture.tmp.path().join("gh/pr-list.json")).expect("remove the list");
-    let beat = fixture.tmp.path().join("work/watch.beat");
+    let beat = fixture.tmp.path().join("work/logs/watch.beat");
     let log = fixture.tmp.path().join("watch.log");
     let mut watch = looping(&fixture)
         .env("WATCH_SECS", "2")
@@ -205,7 +206,7 @@ fn stop(watch: &mut Child, signal: libc::c_int) {
 fn a_second_watch_exits_at_once_and_leaves_the_first_running() {
     let fixture = LeadRepo::new("watch-lock");
     serve(&fixture);
-    let beat = fixture.tmp.path().join("work/watch.beat");
+    let beat = fixture.tmp.path().join("work/logs/watch.beat");
     let mut first = looping(&fixture).spawn().expect("spawn the watch");
     wait_for("the first beat", &mut || beat.exists());
     let mut second = looping(&fixture).spawn().expect("spawn the watch");
@@ -286,7 +287,10 @@ fn the_record_does_not_move_when_the_inbox_cannot_be_written() {
     assert_ne!(out.code, 0, "{}", out.text());
     assert!(!work.join("board-seen.txt").exists(), "{}", out.text());
     assert_eq!(watch_once(&fixture).code, 0);
-    assert!(!work.join("watch.beat").exists(), "no beat after a failure");
+    assert!(
+        !work.join("logs/watch.beat").exists(),
+        "no beat after a failure"
+    );
 }
 
 #[test]
@@ -294,7 +298,7 @@ fn the_cycle_length_comes_from_the_main_checkouts_project_env() {
     let fixture = LeadRepo::new("watch-secs");
     serve(&fixture);
     common::write(
-        &fixture.tmp.path().join("work/watch.beat"),
+        &fixture.tmp.path().join("work/logs/watch.beat"),
         &format!("{}\n", now() - 500),
     );
     assert!(fixture.board(&[]).stdout.contains("WATCH down"));
@@ -333,7 +337,7 @@ fn a_dead_watch_reaches_the_inbox_once_per_outage() {
     assert_eq!(watch_once(&fixture).code, 0);
     let _ = fixture.board(&["--inbox"]);
     assert!(!work.join("logs/watch-down").exists());
-    common::write(&work.join("watch.beat"), "1\n");
+    common::write(&work.join("logs/watch.beat"), "1\n");
     let again = fixture.board(&["--inbox"]);
     assert!(again.stdout.contains("WATCH down"), "{}", again.text());
 }
@@ -355,10 +359,11 @@ fn the_beat_carries_the_writers_cycle_so_the_reader_environment_cannot_split_the
     serve(&fixture);
     let work = fixture.tmp.path().join("work");
     // The reader's cycle is the default 60 s; the beat says its writer ran every 300 s.
-    common::write(&work.join("watch.beat"), &format!("{} 300\n", now() - 200));
+    let beat = work.join("logs/watch.beat");
+    common::write(&beat, &format!("{} 300\n", now() - 200));
     let out = fixture.board(&[]);
     assert!(!out.stdout.contains("WATCH"), "{}", out.text());
-    common::write(&work.join("watch.beat"), &format!("{} 300\n", now() - 1000));
+    common::write(&beat, &format!("{} 300\n", now() - 1000));
     let out = fixture.board(&[]);
     assert!(out.stdout.contains("WATCH down"), "{}", out.text());
 }
@@ -368,7 +373,7 @@ fn the_beat_carries_the_writers_cycle_so_the_reader_environment_cannot_split_the
 fn the_watch_is_down_only_past_a_commands_limit() {
     let fixture = LeadRepo::new("watch-limit-beat");
     serve(&fixture);
-    let beat = fixture.tmp.path().join("work/watch.beat");
+    let beat = fixture.tmp.path().join("work/logs/watch.beat");
     for (age, secs, down) in [
         (330, 60, false),
         (420, 60, true),
@@ -391,8 +396,57 @@ fn a_cycle_writes_its_length_into_the_beat() {
     let fixture = LeadRepo::new("watch-beat-write");
     serve(&fixture);
     assert_eq!(watch_once(&fixture).code, 0);
-    let beat = std::fs::read_to_string(fixture.tmp.path().join("work/watch.beat")).expect("beat");
+    let beat =
+        std::fs::read_to_string(fixture.tmp.path().join("work/logs/watch.beat")).expect("beat");
     assert!(beat.trim_end().ends_with(" 60"), "{beat}");
+}
+
+/// A new beat is a new file renamed over the last one, so a reader never finds it emptied.
+#[test]
+fn a_beat_leaves_the_one_a_reader_holds_whole() {
+    let fixture = LeadRepo::new("watch-held");
+    serve(&fixture);
+    let logs = fixture.tmp.path().join("work/logs");
+    common::write(&logs.join("watch.beat"), "1\n");
+    let held = std::fs::File::open(logs.join("watch.beat")).expect("open the beat");
+    assert_eq!(watch_once(&fixture).code, 0);
+    assert_eq!(std::io::read_to_string(held).expect("read"), "1\n");
+    let beat = std::fs::read_to_string(logs.join("watch.beat")).expect("beat");
+    assert!(beat.ends_with(" 60\n"), "{beat}");
+    let names: Vec<_> = std::fs::read_dir(&logs)
+        .expect("list logs/")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert_eq!(names, ["watch.beat"], "no temporary file stays");
+}
+
+#[test]
+fn a_beat_is_not_written_through_a_link_at_its_path() {
+    let fixture = LeadRepo::new("watch-link");
+    serve(&fixture);
+    let target = fixture.tmp.path().join("target");
+    common::write(&target, "kept\n");
+    let beat = fixture.tmp.path().join("work/logs/watch.beat");
+    std::fs::create_dir_all(beat.parent().expect("logs/")).expect("create logs/");
+    std::os::unix::fs::symlink(&target, &beat).expect("plant the link");
+    assert_eq!(watch_once(&fixture).code, 0);
+    assert_eq!(std::fs::read_to_string(&target).expect("target"), "kept\n");
+    let planted = std::fs::symlink_metadata(&beat).expect("beat");
+    assert!(planted.is_file(), "the beat replaces the link");
+}
+
+#[test]
+fn a_beat_is_not_written_through_a_linked_log_folder() {
+    let fixture = LeadRepo::new("watch-logs-link");
+    serve(&fixture);
+    let elsewhere = fixture.tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("make the folder");
+    let work = fixture.tmp.path().join("work");
+    std::fs::create_dir_all(&work).expect("make the state directory");
+    std::os::unix::fs::symlink(&elsewhere, work.join("logs")).expect("plant the link");
+    let out = watch_once(&fixture);
+    assert!(out.stderr.contains("logs/watch.beat: "), "{}", out.text());
+    assert!(!elsewhere.join("watch.beat").exists(), "{}", out.text());
 }
 
 #[test]
