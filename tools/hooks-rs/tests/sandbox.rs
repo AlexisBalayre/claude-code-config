@@ -1480,8 +1480,32 @@ fn reads_what_the_main_checkout_commits_past_a_planted_commondir() {
     assert!(out.stderr.contains("commondir"), "{}", out.text());
 }
 
-/// An empty profile in the main folder is no profile. Without one, a worktree config stops
-/// `verify` too.
+/// A worktree under `.worktrees/` is refused too, where git would read a bare path from the
+/// worktree's place, and a folder where the profile goes is no profile.
+#[test]
+fn refuses_the_missing_commands_from_a_worktree_inside_the_main_checkout() {
+    let fixture = Fixture::new("nested", "TEST_CMD=\"false\"\n");
+    git(
+        &fixture.path("r"),
+        &["worktree", "add", "-q", ".worktrees/x"],
+    );
+    let refused = || {
+        let mut command = hook("verify");
+        command
+            .current_dir(fixture.path("r/.worktrees/x"))
+            .env("HOME", fixture.path("home"))
+            .env("VERIFY_SANDBOX", "off");
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 1, "{}", out.text());
+        assert!(out.stderr.contains("commands would run"), "{}", out.text());
+    };
+    fs::remove_file(fixture.path("r/.claude/project.env")).expect("remove");
+    refused();
+    write(&fixture.path("r/.claude/project.env/keep"), "x\n");
+    refused();
+}
+
+/// An empty profile in the main folder is no profile. A worktree config is refused as well.
 #[test]
 fn refuses_an_empty_profile_and_a_worktree_config_without_one() {
     let fixture = Fixture::new("emptied", "TEST_CMD=\"false\"\n");
