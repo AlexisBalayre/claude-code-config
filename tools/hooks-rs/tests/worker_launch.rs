@@ -3663,7 +3663,14 @@ fn a_claude_that_exits_at_once_fails_the_launch_with_what_it_printed() {
 fn a_real_tmux_closes_the_window_of_a_claude_that_exits_after_the_launch() {
     let fixture = Fixture::new("real-later");
     fixture.worktree("issue-1");
-    executable(&fixture.root.join("later/claude"), "#!/bin/sh\nsleep 3\n");
+    // Claude exits on this file, not after a time: on a loaded machine it would exit before the
+    // launch is done with the window, which then never closes.
+    let exit = fixture.root.join("exit");
+    let waits = format!(
+        "#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.1; done\n",
+        exit.display()
+    );
+    executable(&fixture.root.join("later/claude"), &waits);
     let path = path_with(&[&fixture.root.join("later")]);
     std::fs::create_dir_all(&fixture.work).expect("create the state directory");
     let Some(server) = TmuxServer::start(&fixture.work.join("tmux.sock"), &path) else {
@@ -3672,7 +3679,9 @@ fn a_real_tmux_closes_the_window_of_a_claude_that_exits_after_the_launch() {
     let out = run(fixture.command(&["w5-1"]).env("PATH", &path), "");
     assert_eq!(out.code, 0, "{}", out.text());
     let windows = || server.tmux(&["list-windows", "-t", "=workers", "-F", "#W"]);
-    for _ in 0..100 {
+    std::fs::write(&exit, "").expect("let claude exit");
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_secs(120) {
         if !windows().lines().any(|window| window == "w5-1") {
             break;
         }

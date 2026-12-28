@@ -1011,7 +1011,11 @@ pub fn step(workflow: &str, name: &str) -> Vec<String> {
 pub fn step_script(workflow: &str, name: &str) -> String {
     let script: Vec<_> = step(workflow, name)
         .into_iter()
-        .skip_while(|line| line.trim() != "run: |")
+        // The script may carry a YAML anchor, as `run: &scope |`.
+        .skip_while(|line| {
+            let line = line.trim();
+            !(line == "run: |" || line.starts_with("run: &") && line.ends_with(" |"))
+        })
         .skip(1)
         .collect();
     assert!(!script.is_empty(), "no script in the step {name}");
