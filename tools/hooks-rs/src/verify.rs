@@ -105,7 +105,10 @@ pub fn commands(main: Option<&Path>, top: &Path) -> Config {
         Ok(text) => Config::parse(&text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Config::parse(""),
         Err(error) => {
-            eprintln!("verify: red: cannot read {}: {error}.", profile.display());
+            let profile = profile.display();
+            eprintln!(
+                "verify: red: cannot read {profile}: {error}. Make it a readable UTF-8 file."
+            );
             exit(1)
         }
     }

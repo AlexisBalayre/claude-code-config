@@ -4,7 +4,7 @@ Event: run before a push
 
 Gates the committed tree of the current checkout: `check-agent-config` and `LINT_CMD` on what the branch changed, then, under `gate-lock`, the crate's cargo gates when the branch touches them, [the review tooling's gates](#the-review-toolings-gates) when it touches those, `TYPECHECK_CMD` and `TEST_CMD`.
 The commands (`LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD`, `INSTALL_CMD`) come from the main checkout's `project.env`, never the worktree's own, and a command key left out stays empty: the environment is not consulted.
-A `project.env` that is missing where no branch commits one, or empty, gives no commands; one that cannot be read or is not UTF-8 makes `verify` exit 1 and name it.
+A `project.env` that is empty, or missing where the main checkout's branch commits none, gives no commands; one that cannot be read or is not UTF-8 makes `verify` exit 1 and name it.
 The git hooks `pre-commit` and `pre-push` that `setup.sh` writes run the main checkout's `.claude/bin/claude-hooks`, from a worktree too, while `verify`, run by hand, and the session hooks of the `guards` plugin run the checkout's own copy.
 What `verify` does in each kind of repository, and whose commands it runs. "Own" means those of the checkout it is started in, which is where there is no main checkout; the git hooks' binary is then the checkout's own too.
 
