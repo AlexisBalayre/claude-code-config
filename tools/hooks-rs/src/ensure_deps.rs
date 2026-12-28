@@ -60,15 +60,15 @@ fn unlinked(root: &Path, path: &str) -> bool {
 
 /// Whether `tree` asks for exactly what the main checkout does: only then is its install one
 /// somebody has read.
-fn matches_main(tree: &Path, config: &Config, main: &Path) -> bool {
-    let theirs = Config::load(main);
+fn matches_main(tree: &Path, config: &Config, main: &Path) -> Result<bool, String> {
+    let theirs = Config::read(main)?;
     let locks = list(config, KEYS[0]);
-    KEYS.iter().all(|key| config.get(key) == theirs.get(key))
+    Ok(KEYS.iter().all(|key| config.get(key) == theirs.get(key))
         && locks
             .iter()
             .all(|lock| unlinked(tree, lock) && unlinked(main, lock))
         && locks.iter().any(|lock| tree.join(lock).is_file())
-        && state(tree, config) == state(main, &theirs)
+        && state(tree, config) == state(main, &theirs))
 }
 
 /// Whether `file`, a path from the tree's root, declares dependencies.
@@ -569,7 +569,7 @@ fn sync(
                     })
                 })
                 .map_err(|why| unread(top, config, &why))?;
-        } else if matches_main(top, config, &main) {
+        } else if matches_main(top, config, &main)? {
             // Main's own run, which changes the folders, holds its tree exclusively.
             let _source = lock(&main.join(".git"), libc::LOCK_SH, wait)?;
             // No stamp means main was installed by hand, which is trusted, unless the old one in

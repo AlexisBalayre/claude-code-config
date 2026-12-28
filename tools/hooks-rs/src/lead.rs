@@ -177,8 +177,8 @@ pub fn lead(args: &[String]) {
 }
 
 /// Give the session a window named `watch` that runs `claude-hooks watch`. A window whose watch
-/// has stopped beating (a hung or dead one) is replaced. A failure only warns: the session is
-/// whole without it, and `board` says when the watch is down.
+/// has stopped beating (a hung or dead one) is replaced. A tmux failure only warns, as the session
+/// is whole without it and `board` says so; a `project.env` that cannot be read stops the command.
 fn add_watch(main: &Path, work: &Path, tmux: impl Fn() -> Command) {
     let listed = tmux()
         .args(["list-windows", "-t", "=workers", "-F", "#W"])

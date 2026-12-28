@@ -95,23 +95,15 @@ pub fn run(args: &[String]) {
 }
 
 /// The profile whose commands `verify` runs: the main checkout's, else `top`'s. A missing one is
-/// empty; one that cannot be read stops the run, where `Config::load` would take it for empty.
+/// empty; one that cannot be read stops the run.
 pub fn commands(main: Option<&Path>, top: &Path) -> Config {
     if let Some(main) = main {
         refuse_hidden_commands(main);
     }
-    let profile = main.unwrap_or(top).join(".claude/project.env");
-    match std::fs::read_to_string(&profile) {
-        Ok(text) => Config::parse(&text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Config::parse(""),
-        Err(error) => {
-            let profile = profile.display();
-            eprintln!(
-                "verify: red: cannot read {profile}: {error}. Make it a readable UTF-8 file."
-            );
-            exit(1)
-        }
-    }
+    Config::read(main.unwrap_or(top)).unwrap_or_else(|reason| {
+        eprintln!("verify: red: {reason}");
+        exit(1)
+    })
 }
 
 /// Stop where the commands cannot be found: the main checkout's branch commits a profile that its

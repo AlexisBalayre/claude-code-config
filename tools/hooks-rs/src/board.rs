@@ -621,7 +621,18 @@ pub fn run(args: &[String]) {
     if inbox_only {
         return inbox(main, &work()).unwrap_or_else(|error| fail(error));
     }
-    let trunk = Some(Config::load(main).get("GIT_TRUNK"))
+    // `--changes` and `--notify` record what they saw, so only the plain table goes on past a
+    // profile it cannot read.
+    let mut unread = false;
+    let profile = Config::read(main).unwrap_or_else(|reason| {
+        if changes || sent_file.is_some() {
+            Config::refuse(&reason)
+        }
+        unread = true;
+        eprintln!("board: {reason} GIT_TRUNK comes from the environment, else it is main.");
+        Config::parse("")
+    });
+    let trunk = Some(profile.get("GIT_TRUNK"))
         .filter(|trunk| !trunk.is_empty())
         .unwrap_or_else(|| "main".into());
     let work = work();
@@ -680,7 +691,7 @@ pub fn run(args: &[String]) {
         };
         return done.unwrap_or_else(|error| fail(error));
     }
-    let prefix = Some(Config::load(main).get("WORKTREE_BRANCH_PREFIX"))
+    let prefix = Some(profile.get("WORKTREE_BRANCH_PREFIX"))
         .filter(|prefix| !prefix.is_empty())
         .unwrap_or_else(|| "feature".into());
     let words = prs
@@ -688,8 +699,11 @@ pub fn run(args: &[String]) {
         .zip(&pr_rows)
         .map(|(pr, (_, word, _, _))| (pr, word.as_str()));
     // The board is whole without it: only the tree shows what it holds.
-    if let Err(error) = worker_tree::save(&work, &prefix, words) {
-        eprintln!("board: the window tree keeps its older PR states: {error}");
+    // A guessed prefix would save a wrong tree.
+    if !unread {
+        if let Err(error) = worker_tree::save(&work, &prefix, words) {
+            eprintln!("board: the window tree keeps its older PR states: {error}");
+        }
     }
     let mut overlap = Overlap::default();
     let mut pr_branches = Vec::new();

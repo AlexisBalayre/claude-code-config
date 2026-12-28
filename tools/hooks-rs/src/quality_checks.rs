@@ -80,7 +80,11 @@ pub fn run() {
         exit(1)
     }
 
-    let config = Config::load_main(".");
+    // Exit 1, not 2: the model cannot repair the file, so it must not loop on it.
+    let config = Config::read_main(".").unwrap_or_else(|reason| {
+        eprintln!("Format and lint skipped: {reason}");
+        exit(1)
+    });
     let (format, lint) = (config.get("FORMAT_FIX_CMD"), config.get("LINT_CMD"));
     if format.is_empty() && lint.is_empty() {
         return;

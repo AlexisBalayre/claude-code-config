@@ -92,7 +92,11 @@ pub fn run(args: &[String]) {
     // No commit yet: the memo's first line is empty as well, so a seal still holds.
     let head = git(".", &["rev-parse", "HEAD"]).unwrap_or_default();
 
-    let config = Config::load(".");
+    // Exit 1, not 2: a Stop hook that blocks would loop on a file the model cannot repair.
+    let config = Config::read(".").unwrap_or_else(|reason| {
+        eprintln!("comment-pruner: {reason}");
+        std::process::exit(1)
+    });
     let Some(source) = source_regex(&config) else {
         return;
     };
