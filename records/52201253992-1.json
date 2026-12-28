@@ -1,0 +1,87 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T01:21:39.822Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52201253992",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52201253992",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c8f93a4e622e7069470cbb82faa83f9e8c6018fd",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 649,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The delta rewrites a real-tmux test of a fix, so its determinism and adequacy need checking."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "Small tests-only delta: a renamed test and one new comment."
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "f2d3c1e7b8b881402380c1b2539f002b8b2b5842",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1615-1651",
+      "description": "The ticket's item \"A test in which `claude` exits after the first check and before the launch ends shows the launch exiting non-zero and printing what `claude` printed.\" is not met for the whole of that interval. The same applies to \"In that test the worker is still in the launch queue and no window with its name is left.\" and to the Goal, \"reports a worker as started only when its `claude` is still running once the launch has finished setting up the window.\" The one check now turns `remain-on-exit` off, and nothing checks `claude` again. If it exits during the dequeue, `bind`, or the title read and `@worker_title` set, the launch still prints `started`, exits 0 and has removed the queue line. The PR body says this case is \"Not covered\". The added test makes `claude` exit before the combined check command runs, not after the check. The owner overruled it.",
+      "status": "resolved",
+      "resolution": "overruled"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.48209080000000004,
+  "duration_ms": 67066,
+  "num_turns": 13,
+  "tokens": {
+    "input": 8,
+    "output": 5393,
+    "cache_read": 169102,
+    "cache_creation": 39611,
+    "total": 214114
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 24,
+      "output": 12763,
+      "cache_read": 309138,
+      "cache_creation": 105633,
+      "cost_usd": 0.48209080000000004
+    }
+  ],
+  "permission_denials": []
+}
