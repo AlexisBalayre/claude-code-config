@@ -62,6 +62,11 @@ fn a_comment_holding_a_leak_is_refused_by_its_kind_and_never_repeated() {
             format!("gh pr comment 5 -b'{leak}'"),
             format!("gh pr review 5 -cb'{leak}'"),
             format!("gh issue comment 5 --body 'file://{leak}'"),
+            // A repository's folder before the leak does not hide it.
+            format!(
+                "gh pr comment 5 --body 'see src{} and {leak}'",
+                concat!("/ho", "me/index.ts")
+            ),
         ] {
             let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
             let article = if kind == "email" { "an" } else { "a" };
@@ -69,6 +74,11 @@ fn a_comment_holding_a_leak_is_refused_by_its_kind_and_never_repeated() {
             assert!(reason.contains(&named), "{reason}");
             assert!(!reason.contains(leak), "{reason}");
         }
+    }
+    for mount in ["/var", "/System/Volumes/Data", "/mnt/c"] {
+        let command = format!("gh pr comment 5 --body 'at {mount}{HOME_PATH}'");
+        let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
+        assert!(reason.contains("holding a path"), "{reason}");
     }
 }
 
@@ -101,6 +111,13 @@ fn a_clean_comment_and_every_other_call_pass() {
             "gh pr comment 5 --body 'see src{}'",
             concat!("/ho", "me/index.ts")
         ),
+        format!(
+            "gh pr comment 5 --body 'see ./x.{}, a_{}, ui{}'",
+            concat!("/ho", "me/a"),
+            concat!("/ho", "me/b"),
+            concat!("/ho", "me/c")
+        ),
+        format!("gh pr comment 5 --body ui{}", concat!("/ho", "me/c")),
     ] {
         assert_eq!(bash(&work, &command), None, "{command}");
     }
@@ -122,6 +139,9 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "gh pr view 5\ngh pr comment 5 --body ok",
         "echo \"$(gh api graphql -f query='mutation($b:String!){addPullRequestReviewThreadReply(input:{body:$b}){clientMutationId}}' -f b=ok)\"",
         "echo \"$(gh issue -R $(cat repo) comment 5 --body ok)\"",
+        "echo \"$(gh api -f body=')' repos/o/r/issues/5/comments)\"",
+        "echo \"$(gh api repos/o/r/issues/$(cat n)/comments -f body=ok)\"",
+        "echo \"$(gh api -f body=a\\) repos/o/r/issues/5/comments)\"",
     ] {
         let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("cannot read"), "{reason}");
@@ -162,6 +182,10 @@ fn a_comment_file_is_scanned_under_handoffs_and_refused_elsewhere() {
         format!("gh api repos/o/r/issues/5/comments --field=body=@{leak}"),
         format!("gh api repos/o/r/issues/5/comments --input {leak}"),
         format!("gh pr review 5 -cF {leak}"),
+        format!("gh pr review 5 -rF {leak}"),
+        format!("gh pr review 5 -aF{leak}"),
+        format!("gh pr comment 5 -eF {leak}"),
+        format!("gh issue comment 5 -wF {leak}"),
         format!("gh api repos/o/r/issues/5/comments -iF body=@{leak}"),
     ] {
         let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
@@ -170,14 +194,16 @@ fn a_comment_file_is_scanned_under_handoffs_and_refused_elsewhere() {
     // A graphql body from a file is read whatever its name, an escaped newline before the path
     // included.
     write(&work.path().join("handoffs/review.json"), HOME_PATH);
-    write(
-        &work.path().join("handoffs/q.json"),
-        &format!("{{\"b\":\"see\\n{HOME_PATH}\"}}"),
-    );
-    for name in ["handoffs/review.json", "handoffs/q.json"] {
-        let command = format!("gh api graphql --input {}", at(name));
-        let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
-        assert!(reason.contains("holding a path"), "{reason}");
+    for escape in ["n", "r", "t"] {
+        write(
+            &work.path().join("handoffs/q.json"),
+            &format!("{{\"b\":\"see\\{escape}{HOME_PATH}\"}}"),
+        );
+        for name in ["handoffs/review.json", "handoffs/q.json"] {
+            let command = format!("gh api graphql --input {}", at(name));
+            let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
+            assert!(reason.contains("holding a path"), "{reason}");
+        }
     }
     write(&work.path().join("handoffs/q.json"), "{}");
     let command = format!("gh api graphql --input={}", at("handoffs/q.json"));

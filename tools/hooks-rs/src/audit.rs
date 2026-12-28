@@ -57,15 +57,18 @@ pub fn leak_kind(text: &str) -> Option<&'static str> {
 }
 
 /// The path rule for a comment, where one that follows a name, as in `src/home/x`, is a
-/// repository's own folder. An escaped newline or tab is no name.
+/// repository's own folder. An escaped newline or tab is no name, and a system mount that
+/// holds the home folders is part of the path.
 fn home_path(text: &str) -> bool {
     let regex = Regex::new(LEAKS[0].1).expect("the path rule");
     let found = regex.find_iter(text).any(|found| {
         let before = &text[..found.start()];
         !before.ends_with(|c: char| c.is_ascii_alphanumeric() || "._-".contains(c))
-            || ["\\n", "\\r", "\\t"]
+            || ["\\n", "\\r", "\\t", "/var", "/System/Volumes/Data"]
                 .iter()
-                .any(|escape| before.ends_with(escape))
+                .any(|prefix| before.ends_with(prefix))
+            // A Windows drive under WSL, `/mnt/c`.
+            || before.get(..before.len().saturating_sub(1)).is_some_and(|rest| rest.ends_with("/mnt/"))
     });
     found
 }
