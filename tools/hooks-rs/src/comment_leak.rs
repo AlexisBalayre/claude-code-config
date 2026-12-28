@@ -4,6 +4,7 @@
 use crate::audit::leak_kind;
 use crate::common::{agent_work, project_dir, Config};
 use crate::worker_permission::{basename, literal_words, shell_tokens};
+
 use serde_json::Value;
 use std::path::Path;
 
@@ -33,23 +34,15 @@ pub fn refusal(payload: &Value) -> Option<String> {
     }
     let command = payload["tool_input"]["command"].as_str()?;
     let joined = command.replace("\\\n", " ");
-    let tokens = shell_tokens(&joined.replace('\n', " ; "))?;
-    let posts = tokens.split(|(_, operator)| *operator).any(|segment| {
-        let words: Vec<String> = segment.iter().map(|(word, _)| word.clone()).collect();
-        after_gh(&words).is_some_and(posts_comment)
-    });
-    // `shell_tokens` opens no `$(` inside double quotes.
-    let substituted = joined.match_indices("$(").any(|(at, open)| {
-        let words: Vec<String> = substitution(&joined[at + open.len()..])
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
-        words
-            .first()
-            .is_some_and(|word| basename(word).eq_ignore_ascii_case("gh"))
-            && posts_comment(&words[1..])
-    });
-    if !posts && !substituted {
+    // `shell_tokens` opens no `$(` or backtick inside double quotes.
+    let substituted = joined
+        .match_indices("$(")
+        .map(|(at, open)| substitution(&joined[at + open.len()..]))
+        .chain(backticked(&joined));
+    if !std::iter::once(joined.as_str())
+        .chain(substituted)
+        .any(runs_comment)
+    {
         return None;
     }
     let words = literal_words(joined.trim_matches([' ', '\t', '\n']));
@@ -73,6 +66,73 @@ fn leak(text: &str) -> Option<String> {
             "a comment holding {article} {kind}: post it without (a home path can be written ~/...)"
         )
     })
+}
+
+/// Whether a `gh` command of `text` posts a comment. Only a separator ends one, or the `)` of a
+/// parenthesis opened before `gh`: a redirect does not, and what a later parenthesis holds is left
+/// out. False for text that cannot be split into words.
+fn runs_comment(text: &str) -> bool {
+    let Some(tokens) = shell_tokens(&text.replace('\n', " ; ")) else {
+        return false;
+    };
+    let posts = |words: &[String]| after_gh(words).is_some_and(posts_comment);
+    let (mut words, mut open) = (Vec::new(), 0);
+    for (token, operator) in tokens {
+        if !operator {
+            if open == 0 {
+                words.push(token);
+            }
+            continue;
+        }
+        // The `&` of `2>&1` and the `|` of `>|` belong to the redirect.
+        let redirect = token.contains(['<', '>']);
+        for c in token.chars() {
+            let ends = match c {
+                '(' if after_gh(&words).is_some() => {
+                    open += 1;
+                    false
+                }
+                ')' if open > 0 => {
+                    open -= 1;
+                    false
+                }
+                ')' => after_gh(&words).is_some(),
+                ';' => open == 0,
+                '&' | '|' => open == 0 && !redirect,
+                _ => false,
+            };
+            if ends {
+                if posts(&words) {
+                    return true;
+                }
+                words.clear();
+            }
+        }
+    }
+    posts(&words)
+}
+
+/// What each pair of backticks holds, those in single quotes or escaped apart.
+fn backticked(command: &str) -> Vec<&str> {
+    let (mut quote, mut escaped, mut ticks) = (None, false, Vec::new());
+    for (at, c) in command.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match (quote, c) {
+            (Some('\''), '\'') | (Some('"'), '"') => quote = None,
+            (Some('\''), _) => {}
+            (_, '\\') => escaped = true,
+            (_, '`') => ticks.push(at),
+            (None, '\'' | '"') => quote = Some(c),
+            _ => {}
+        }
+    }
+    ticks
+        .chunks_exact(2)
+        .map(|pair| &command[pair[0] + 1..pair[1]])
+        .collect()
 }
 
 /// What follows a `$(`, up to its own `)`, quotes read; all of it when none closes.

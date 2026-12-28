@@ -123,6 +123,7 @@ fn a_comment_holding_a_leak_is_refused_by_its_kind_and_never_repeated() {
         "error[0m",
         "[38:5:196m",
         "\u{1b}[4:3m",
+        "\u{1b}(B",
     ] {
         let command = format!("gh pr comment 5 --body 'at {before}{HOME_PATH}'");
         let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
@@ -162,6 +163,14 @@ fn a_clean_comment_and_every_other_call_pass() {
         "gh api repos/o/r/issues -f title=t -f body=b | head".to_owned(),
         "n=$(gh api repos/o/r/pulls/5/comments --jq length); rm -f out.json".to_owned(),
         "gh pr comment 5 -bFixed".to_owned(),
+        "gh pr view 5 2>/dev/null | head".to_owned(),
+        "gh api repos/o/r/pulls/5/comments 2>/dev/null | head".to_owned(),
+        "gh api repos/o/r/pulls/5/comments > out.json; rm -f out.json".to_owned(),
+        "git commit -m 'describe `gh pr comment`'".to_owned(),
+        format!(
+            "gh pr comment 5 --body 'see main:src{}'",
+            concat!("/ho", "me/x")
+        ),
         // A repository's own `home` folder is no home path.
         format!(
             "gh pr comment 5 --body 'see platform{h} and ./home/index.ts'",
@@ -218,6 +227,23 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "echo \"$(gh api -f body=\"\\\")\" repos/o/r/issues/5/comments)\"",
         "echo \"$(/usr/bin/gh issue comment 5 --body ok)\"",
         "echo \"$(GH issue comment 5 --body ok)\"",
+        // A substitution or a redirect in the middle of the call ends no command.
+        "gh issue close $(cat n) -c 'ok'",
+        "gh issue -R $(cat repo) comment 5 --body 'ok'",
+        "gh issue -R $(gh repo view --json nameWithOwner) comment 5 --body 'ok'",
+        "(gh issue -R $(cd x; cat repo) comment 5 --body ok)",
+        "gh api repos/o/r/issues/5/comments 2>/dev/null -f body=ok",
+        "gh api repos/o/r/issues/5/comments 2>&1 -f body=ok",
+        "gh api repos/o/r/issues/5/comments > out -f body=ok",
+        "gh api repos/o/r/issues/5/comments >| out -f body=ok",
+        "gh api repos/o/r/issues/5/comments &> out -f body=ok",
+        "gh api graphql 2>/dev/null -f query='mutation{addDiscussionReply(input:{}){id}}'",
+        "gh pr close 5 2>/dev/null -c 'ok'",
+        "gh pr reopen 5 > out -c 'ok'",
+        // Every command of a quoted substitution or of backticks is read.
+        "echo \"$(cd x && gh pr comment 5 --body ok)\"",
+        "echo `gh pr comment 5 --body ok`",
+        "echo \"`cd x; gh pr comment 5 --body ok`\"",
     ] {
         let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("cannot read"), "{reason}");
