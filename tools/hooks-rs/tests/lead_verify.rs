@@ -1339,6 +1339,19 @@ fn refuses_to_verify_under_a_gate_slots_that_counts_no_slot() {
 }
 
 #[test]
+fn refuses_a_profile_that_is_not_utf_8_before_any_gate() {
+    let fixture = Fixture::new("lead-latin-1");
+    let profile = fixture.main.join(".claude/project.env");
+    fs::write(&profile, b"# caf\xe9\n").expect("write");
+    let out = fixture.verify(&fixture.head, &[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    let named = profile.display().to_string();
+    assert!(out.stderr.contains(&named), "{}", out.text());
+    assert_eq!(fixture.calls(), Vec::<String>::new());
+    assert_eq!(fixture.stamps(), "");
+}
+
+#[test]
 fn a_relative_state_directory_holds_the_stamp_and_the_build() {
     let fixture = Fixture::new("lead-relative-work");
     let mut command = fixture.command(&fixture.main, "verify", &fixture.head);

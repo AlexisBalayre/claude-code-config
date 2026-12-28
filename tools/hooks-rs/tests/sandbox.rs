@@ -1461,8 +1461,43 @@ fn verify_wt(fixture: &Fixture) -> Output {
     run(&mut command, "")
 }
 
+/// Asserts that `verify`, run from `wt`, stops and names the main checkout's profile.
+fn assert_names_the_unread_profile(fixture: &Fixture) {
+    let out = verify_wt(fixture);
+    assert_eq!(out.code, 1, "{}", out.text());
+    let profile = fixture.path("r/.claude/project.env").display().to_string();
+    assert!(out.stderr.contains(&profile), "{}", out.text());
+}
+
+#[test]
+fn refuses_a_profile_that_is_not_utf_8_and_takes_an_empty_one() {
+    let fixture = Fixture::new("latin-1", "TEST_CMD=\"false\"\n");
+    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+    let profile = fixture.path("r/.claude/project.env");
+    fs::write(&profile, b"# caf\xe9\nTEST_CMD=\"false\"\n").expect("write");
+    assert_names_the_unread_profile(&fixture);
+
+    write(&profile, "");
+    let out = verify_wt(&fixture);
+    assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn refuses_a_profile_it_may_not_open() {
+    // Root opens it anyway.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let fixture = Fixture::new("unopenable", "TEST_CMD=\"false\"\n");
+    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+    let profile = fixture.path("r/.claude/project.env");
+    fs::set_permissions(&profile, fs::Permissions::from_mode(0o000)).expect("chmod");
+    assert_names_the_unread_profile(&fixture);
+}
+
 /// A `commondir` in the main checkout's `.git` names another repository, whose branch has no
-/// profile. A linked worktree outside `.worktrees/` still runs.
+/// profile. `verify` refuses it from a linked worktree outside `.worktrees/` too.
 #[test]
 fn reads_what_the_main_checkout_commits_past_a_planted_commondir() {
     let fixture = Fixture::new("redirected", "TEST_CMD=\"false\"\n");
