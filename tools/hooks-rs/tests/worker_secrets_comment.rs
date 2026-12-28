@@ -262,6 +262,11 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "gh pr view 5 &&>log gh pr comment 6 --body ok",
         "gh pr view 5 > >(gh pr comment 6 -F -)",
         "echo 'x' `gh pr comment 5 --body ok`",
+        "gh api graphql -F query=@- <<< 'mutation{addDiscussionReply(input:{}){id}}'",
+        "gh pr view 5 < <(gh pr comment 6 --body ok)",
+        "gh pr view 5 ||>log gh pr comment 6 --body ok",
+        "url=\"$(gh pr view 5; gh pr comment 5 --body-file - <<EOF\nit's done\nEOF\n)\"",
+        "cat <<EOF\nit's `gh pr comment 5 --body ok`\nEOF",
     ] {
         let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("cannot read"), "{reason}");

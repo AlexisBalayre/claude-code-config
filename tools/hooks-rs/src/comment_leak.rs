@@ -96,7 +96,8 @@ fn runs_comment(text: &str) -> bool {
         }
         // The `&` of `2>&1` and the `|` of `>|` belong to the redirect, `&&` and `||` never do.
         let redirect = token.contains(['<', '>']);
-        target = redirect && !token.ends_with(['(', ')']);
+        // Only an output's target: a here-string or an input may hold the mutation.
+        target = token.contains('>') && !token.ends_with(['(', ')']);
         let separates = !redirect || token.contains("&&") || token.contains("||");
         for c in token.chars() {
             let ends = match c {
