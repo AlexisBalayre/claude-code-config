@@ -132,7 +132,7 @@ fn reads_github_once_for_the_list_and_once_per_pr() {
 
 /// The snapshot the board leaves for the workers' window tree.
 fn snapshot(fixture: &LeadRepo) -> Value {
-    let path = fixture.tmp.path().join("work/board-prs.json");
+    let path = fixture.tmp.path().join("work/logs/board-prs.json");
     let text = std::fs::read_to_string(path).expect("the snapshot");
     serde_json::from_str(&text).expect("the snapshot is JSON")
 }
@@ -217,7 +217,7 @@ fn the_snapshot_reads_issues_under_the_configured_branch_prefix() {
 #[test]
 fn a_snapshot_that_cannot_be_written_warns_and_the_board_still_prints() {
     let fixture = LeadRepo::new("board-snapshot-unwritable");
-    std::fs::create_dir_all(fixture.tmp.path().join("work/board-prs.json.tmp"))
+    std::fs::create_dir_all(fixture.tmp.path().join("work/logs/board-prs.json.tmp"))
         .expect("block the temporary file");
     fixture.serve(&[ready_pr(1, &fixture.head)], &clean_state());
     let out = fixture.board(&[]);
@@ -265,7 +265,7 @@ fn keeps_the_state_a_pr_waits_in() {
 fn the_inbox_read_leaves_the_snapshot_alone() {
     let fixture = LeadRepo::new("board-snapshot-inbox");
     fixture.board(&["--inbox"]);
-    assert!(!fixture.tmp.path().join("work/board-prs.json").exists());
+    assert!(!fixture.tmp.path().join("work/logs/board-prs.json").exists());
 }
 
 #[test]

@@ -667,6 +667,26 @@ fn mains_stamp_is_written_outside_its_git_directory_and_read_nonblocking() {
 }
 
 #[test]
+fn mains_gate_fills_an_empty_stamp_once_and_then_installs_nothing() {
+    use std::os::unix::fs::MetadataExt;
+    let fixture = Fixture::new("deps-main-empty");
+    let work = fixture
+        .tmp
+        .path()
+        .canonicalize()
+        .expect("scratch")
+        .join("work");
+    let stamp = work.join("deps-stamp");
+    write(&stamp, "");
+    let inode = fs::metadata(&stamp).expect("stat").ino();
+    assert_eq!(fixture.call(&fixture.main, &["ensure-deps"]).code, 0);
+    let once = fixture.log();
+    assert_eq!(fixture.call(&fixture.main, &["ensure-deps"]).code, 0);
+    assert_eq!(fixture.log(), once, "the second run installs nothing");
+    assert_eq!(fs::metadata(&stamp).expect("stat").ino(), inode);
+}
+
+#[test]
 fn a_group_writable_stamp_in_mains_own_gate_installs_again() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new("deps-main-mode");

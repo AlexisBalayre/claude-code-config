@@ -1067,7 +1067,7 @@ fn tree_line(
     if let Some((old, prs)) = prs {
         let at = ms_ago(old) / 1000;
         write(
-            &fixture.tmp.path().join("board-prs.json"),
+            &fixture.tmp.path().join("logs/board-prs.json"),
             &json!({"at": at, "prs": prs}).to_string(),
         );
     }
@@ -1224,7 +1224,10 @@ fn the_tree_line_shows_the_age_of_a_snapshot_over_10_minutes_old() {
     let fixture = Fixture::new("line-no-at");
     fixture.windows(&["w5-12"]);
     fixture.session("w5-12", "busy", 300);
-    write(&fixture.tmp.path().join("board-prs.json"), r#"{"prs":{}}"#);
+    write(
+        &fixture.tmp.path().join("logs/board-prs.json"),
+        r#"{"prs":{}}"#,
+    );
     fixture.tmux(&["badge", "@1"]);
     let log = fixture.log().join("\n");
     assert!(log.contains("no PR (") && log.contains(" old)"), "{log}");

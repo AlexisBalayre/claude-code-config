@@ -242,8 +242,6 @@ impl Fixture {
             "grants",
             "grants.log",
             "approved-plans",
-            "board-prs.json",
-            "board-prs.json.tmp",
             "lead-inbox.txt",
             "lead-inbox.read",
             "tmux.sock",

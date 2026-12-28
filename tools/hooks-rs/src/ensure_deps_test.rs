@@ -191,6 +191,51 @@ fn a_group_writable_mains_stamp_installs() {
 }
 
 #[test]
+fn a_write_of_mains_stamp_keeps_its_inode_and_makes_it_private() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let trees = Trees::new("inode", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let stamp = trees.state.join("deps-stamp");
+    // Longer than what replaces it, so a write that does not cut the file leaves a tail.
+    for (before, mode) in [("", 0o444), ("a much longer old line\n", 0o666)] {
+        let _ = std::fs::remove_file(&stamp);
+        std::fs::write(&stamp, before).expect("stamp");
+        std::fs::set_permissions(&stamp, std::fs::Permissions::from_mode(mode)).expect("mode");
+        let inode = std::fs::metadata(&stamp).expect("stat").ino();
+        write_main_stamp(&stamp, "new\n").expect("stamp");
+        let meta = std::fs::metadata(&stamp).expect("stat");
+        assert_eq!(meta.ino(), inode);
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&stamp).expect("read"), "new\n");
+    }
+}
+
+#[test]
+fn what_is_no_stamp_at_mains_path_is_replaced_and_never_written_through() {
+    let trees = Trees::new("replaced", &["node_modules"]);
+    std::fs::create_dir_all(&trees.state).expect("state");
+    let (stamp, other) = (trees.state.join("deps-stamp"), trees.root.join("other"));
+    std::fs::write(&other, "keep\n").expect("other");
+    let plant: [&dyn Fn(); 4] = [
+        &|| {},
+        &|| std::os::unix::fs::symlink(&other, &stamp).expect("link"),
+        &|| std::fs::hard_link(&other, &stamp).expect("hard link"),
+        &|| fifo(&stamp),
+    ];
+    for plant in plant {
+        let _ = std::fs::remove_file(&stamp);
+        plant();
+        write_main_stamp(&stamp, "new\n").expect("stamp");
+        assert!(std::fs::symlink_metadata(&stamp).expect("stat").is_file());
+        assert_eq!(std::fs::read_to_string(&stamp).expect("read"), "new\n");
+        assert_eq!(std::fs::read_to_string(&other).expect("other"), "keep\n");
+    }
+    std::fs::remove_file(&stamp).expect("remove");
+    std::fs::create_dir(&stamp).expect("folder");
+    assert!(write_main_stamp(&stamp, "new\n").is_err() && stamp.is_dir());
+}
+
+#[test]
 fn a_stamp_of_another_user_is_refused() {
     let trees = Trees::new("uid", &["node_modules"]);
     let good = mains_good_stamp(&trees);

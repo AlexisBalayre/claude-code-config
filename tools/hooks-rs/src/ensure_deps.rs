@@ -139,8 +139,8 @@ fn clear(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Rename a new file over the stamp: a worktree reading main's never finds it missing, and a link
-/// a worker planted at either path is replaced, not written through.
+/// Rename a new file over the stamp: the path is never missing, and a link a worker planted at
+/// either path is replaced, not written through.
 fn write_stamp(stamp: &Path, text: &str) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let new = stamp.with_extension("new");
@@ -153,6 +153,36 @@ fn write_stamp(stamp: &Path, text: &str) -> io::Result<()> {
         .open(&new)?;
     file.write_all(text.as_bytes())?;
     fs::rename(new, stamp)
+}
+
+/// Write main's stamp into the file already there. Its readers hold a shared lock on main's git
+/// directory and its writer holds that lock alone, so none reads a half-written one, and one cut
+/// short matches nothing. Anything else at the path (nothing, a link, a FIFO, a file that has
+/// another hard link or another owner, or cannot be opened) is replaced by `write_stamp`, so the
+/// path is never left without what was there or the new stamp. A folder there fails the write.
+#[allow(unsafe_code)]
+fn write_main_stamp(stamp: &Path, text: &str) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    let open = |options: &mut fs::OpenOptions| {
+        options
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(stamp)
+    };
+    let own = open(fs::File::options().read(true)).and_then(|found| {
+        let meta = found.metadata()?;
+        let uid = unsafe { libc::geteuid() };
+        if !meta.is_file() || meta.nlink() != 1 || meta.uid() != uid {
+            return Err(io::Error::other("not a stamp to write into"));
+        }
+        // What the reader accepts, and what lets an empty file of another mode be written.
+        found.set_permissions(fs::Permissions::from_mode(0o600))?;
+        open(fs::File::options().write(true))
+    });
+    let Ok(mut file) = own else {
+        return write_stamp(stamp, text);
+    };
+    file.set_len(0)?;
+    file.write_all(text.as_bytes())
 }
 
 /// The first line of main's stamp: the state and the main checkout, so that two clones sharing a
@@ -471,12 +501,20 @@ fn sync(
             return Ok(());
         }
     }
+    let put = |text: &str| {
+        let write = if is_main {
+            write_main_stamp
+        } else {
+            write_stamp
+        };
+        write(&stamp, text).map_err(|error| format!("{}: {error}", stamp.display()))
+    };
     let record = || {
         let mut text = format!("{header}\n");
         for dir in dirs.iter().filter(|dir| top.join(dir).is_dir()) {
             text += &format!("{dir}\n");
         }
-        write_stamp(&stamp, &text).map_err(|error| format!("{}: {error}", stamp.display()))
+        put(&text)
     };
 
     let command = config.get(KEYS[2]);
@@ -562,7 +600,7 @@ fn sync(
         ));
     }
     // Left in place by a failed install, so a half-made folder is never cloned or trusted.
-    write_stamp(&stamp, "installing\n").map_err(|error| format!("{}: {error}", stamp.display()))?;
+    put("installing\n")?;
     install(top, &command)?;
     record()
 }
