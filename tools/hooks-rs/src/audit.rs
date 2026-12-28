@@ -69,8 +69,7 @@ fn home_path(text: &str) -> bool {
 /// Whether the path characters that end `before` read as a relative path or a web address. What
 /// is unclear does not.
 fn in_relative_path(before: &str) -> bool {
-    let head =
-        before.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || "._-/@()[]~+".contains(c));
+    let head = before.trim_end_matches(|c: char| c.is_alphanumeric() || "._-/@()[]~+".contains(c));
     let mut run = &before[head.len()..];
     // `](/x` and `f(/x` open a path of their own.
     for open in ["(/", "[/"] {
@@ -81,8 +80,8 @@ fn in_relative_path(before: &str) -> bool {
     if run.starts_with("//") && (head.ends_with("http:") || head.ends_with("https:")) {
         return true;
     }
-    // After a backslash or a terminal's escape byte, the run is the tail of a code.
-    if head.ends_with(|c: char| c == '\\' || c.is_control() && !c.is_whitespace()) {
+    // After these the run is the tail of an escape or of a longer folder name, as `R&D`.
+    if head.ends_with(|c: char| "\\&,;?%".contains(c) || c.is_control() && !c.is_whitespace()) {
         return false;
     }
     let run = run.trim_start_matches(['(', '[']);

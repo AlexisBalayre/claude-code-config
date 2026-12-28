@@ -99,6 +99,17 @@ fn a_comment_holding_a_leak_is_refused_by_its_kind_and_never_repeated() {
         "[36m",
         "-F body=@",
         "../..",
+        "see[",
+        "http:",
+        "/opt/a(1)",
+        "/opt/a[1]",
+        "/opt/a+b",
+        "/Volumes/Données",
+        "/Volumes/R&D",
+        "/a/b,c",
+        "/a/My%20Disk",
+        "\u{1b}[?25h",
+        "\u{1b}[1;1H",
     ] {
         let command = format!("gh pr comment 5 --body 'at {before}{HOME_PATH}'");
         let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
@@ -144,6 +155,10 @@ fn a_clean_comment_and_every_other_call_pass() {
         format!("gh pr comment 5 --body ui{}", concat!("/ho", "me/c")),
         format!(
             "gh pr comment 5 --body 'see my-app{h}, app/[locale]{h}, app/(shop){h}, @{h} (src{h})'",
+            h = concat!("/ho", "me/x")
+        ),
+        format!(
+            "gh pr comment 5 --body 'see\nsrc{h} and\tm{h} and ~/src{h}'",
             h = concat!("/ho", "me/x")
         ),
         format!(
