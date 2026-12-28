@@ -121,6 +121,8 @@ fn a_comment_holding_a_leak_is_refused_by_its_kind_and_never_repeated() {
         "[2K",
         "[m",
         "error[0m",
+        "[38:5:196m",
+        "\u{1b}[4:3m",
     ] {
         let command = format!("gh pr comment 5 --body 'at {before}{HOME_PATH}'");
         let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));

@@ -90,6 +90,8 @@ fn in_relative_path(before: &str) -> bool {
         || run.rfind('[') <= run.rfind(']')
             && !run.starts_with(['-', '/'])
             && !run.ends_with('(')
+            // The end of a colour code written with colons, as `38:5:196m`.
+            && !(head.ends_with(':') && run.ends_with('m'))
             && run.contains(|c: char| c.is_ascii_alphanumeric())
 }
 
