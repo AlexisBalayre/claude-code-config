@@ -1,0 +1,87 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T18:38:53.161Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52359521898",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52359521898",
+  "actor": "AlexisBalayre",
+  "commit_sha": "99803e123587ec0f8cdf7a727d63961e06cae583",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 648,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A 30-line tests-only delta that answers a prior test-adequacy important."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New test rows and comments to check against the written rules."
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "1ee76dcbc7c13292ecacb415e1ced28c59ca19a3",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "216-217, 271-272",
+      "description": "Test adequacy: no test gives the worker's settings template an `env` token or an `allowRead`, so `settings_files(main, template)` can become `settings_files(main, &Value::Null)` in `worker_denies` and the suite still passes. A relative `allowRead` entry that reopens a store (line 216) is untested too.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.6927956,
+  "duration_ms": 67275,
+  "num_turns": 15,
+  "tokens": {
+    "input": 12,
+    "output": 5293,
+    "cache_read": 312238,
+    "cache_creation": 73484,
+    "total": 391027
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 30,
+      "output": 13086,
+      "cache_read": 457571,
+      "cache_creation": 162357,
+      "cost_usd": 0.6927956
+    }
+  ],
+  "permission_denials": []
+}
