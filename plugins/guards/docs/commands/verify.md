@@ -4,15 +4,16 @@ Event: run before a push
 
 Gates the committed tree of the current checkout: `check-agent-config` and `LINT_CMD` on what the branch changed, then, under `gate-lock`, the crate's cargo gates when the branch touches them, [the review tooling's gates](#the-review-toolings-gates) when it touches those, `TYPECHECK_CMD` and `TEST_CMD`.
 The commands (`LINT_CMD`, `TYPECHECK_CMD`, `TEST_CMD`, `INSTALL_CMD`) come from the main checkout's `project.env`, never the worktree's own, and a command key left out stays empty: the environment is not consulted.
+A `project.env` that is missing where no branch commits one, or empty, gives no commands; one that cannot be read or is not UTF-8 makes `verify` exit 1 and name it.
 The git hooks `pre-commit` and `pre-push` that `setup.sh` writes run the main checkout's `.claude/bin/claude-hooks`, from a worktree too, while `verify`, run by hand, and the session hooks of the `guards` plugin run the checkout's own copy.
 What `verify` does in each kind of repository, and whose commands it runs. "Own" means those of the checkout it is started in, which is where there is no main checkout; the git hooks' binary is then the checkout's own too.
 
 | Started in | `verify` | Commands |
 | --- | --- | --- |
-| A main checkout, or a linked worktree of one, inside `.worktrees/` or outside, except as in the next row | taken | main checkout's |
-| A main checkout, or a linked worktree of one, whose main folder lacks the `.claude/project.env` that its branch commits, a git directory kept apart and named `.git` included | refused: the commands cannot be found. Restore the file, or, where the folder only keeps the git directory, move that to one not named `.git`. In the main checkout itself an uncommitted deletion is refused first as a dirty tree: restore it, do not commit it | |
+| A main checkout, or a linked worktree of one, inside `.worktrees/` or outside, except as in the next two rows | taken | main checkout's |
+| A main checkout, or a linked worktree of one, whose main folder lacks the `.claude/project.env` that its branch commits, a git directory kept apart and named `.git` included | refused: the commands cannot be found. Restore the file, or, where the folder only keeps the git directory, move that to one not named `.git`. In the main checkout itself an uncommitted deletion is refused first as a dirty tree: restore it, do not commit it. An uncommitted change there that leaves the file unreadable can be refused as a dirty tree too, without naming it | |
 | A main folder without that file, where git cannot read what its branch committed (a branch with no commit included), or whose `.git` holds a `commondir` file or has `extensions.worktreeConfig` on | refused | |
-| A git directory kept apart and named `.git` whose branch commits no profile | taken | those of the folder that holds it, so none where it has no profile |
+| A git directory kept apart and named `.git` whose branch commits no profile: a checkout of it, or a linked worktree outside its `.worktrees/`. A worktree under `.worktrees/` is refused outside a worker, and the folder that holds the git directory is refused as a dirty tree | taken | those of the folder that holds it, so none where it has no profile |
 | A checkout with a separate git directory not named `.git`, or a linked worktree of it outside its `.worktrees/` | taken | own |
 | A linked worktree under `.worktrees/` of a checkout with a separate git directory not named `.git` | refused outside a worker, taken in a worker's own run | own |
 | A linked worktree of a bare repository, one cloned into `<dir>/.git` included | taken | own |
