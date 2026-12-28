@@ -1,0 +1,159 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T00:52:19.121Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52197487309",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52197487309",
+  "actor": "AlexisBalayre",
+  "commit_sha": "20903f68754909ec0cb4bf2a1b346427fb561ab4",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 649,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Launch and queue logic changed across 3 files, so the floor holds; this instance also carried the depth lens."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Fix with a new real-tmux test and an updated expected call."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Comments, command docs and conventions touched."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with code added."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "PR closes #642."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One important on a small launch-ordering path."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1615-1651",
+      "area": "requirements",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "ticket-goal-exit-after-check",
+      "description": "The ticket's item \"A test in which `claude` exits after the first check and before the launch ends shows the launch exiting non-zero and printing what `claude` printed.\" is not met for the whole of that interval. The same applies to \"In that test the worker is still in the launch queue and no window with its name is left.\" and to the Goal, \"reports a worker as started only when its `claude` is still running once the launch has finished setting up the window.\" The one check now turns `remain-on-exit` off, and nothing checks `claude` again. If it exits during the dequeue, `bind`, or the title read and `@worker_title` set, the launch still prints `started`, exits 0 and has removed the queue line. The PR body says this case is \"Not covered\". The added test makes `claude` exit before the combined check command runs, not after the check.",
+      "body": "**A `claude` that exits after the check is still reported as started**\n\n#642's Goal is to report a worker as started \"only when its `claude` is still running once the launch has finished setting up the window.\"\n\nThe [check](https://github.com/AlexisBalayre/claude-code-config/blob/20903f68754909ec0cb4bf2a1b346427fb561ab4/tools/hooks-rs/src/worker_launch.rs#L1615-L1621) now turns `remain-on-exit` off in the same tmux command, which closes the gap described in the ticket's \"Why\". Nothing looks at `claude` after it, though. If `claude` exits during the [dequeue or `bind`](https://github.com/AlexisBalayre/claude-code-config/blob/20903f68754909ec0cb4bf2a1b346427fb561ab4/tools/hooks-rs/src/worker_launch.rs#L1640-L1651), the launch still prints `started` and exits 0, the worker is gone from the queue, and the window closes with its output.\n\nAn exit during the [title read and `@worker_title` set](https://github.com/AlexisBalayre/claude-code-config/blob/20903f68754909ec0cb4bf2a1b346427fb561ab4/tools/hooks-rs/src/worker_launch.rs#L1654-L1677) comes after `started` is printed, but the launch still exits 0 with the worker dequeued.\n\nThe PR body lists this as \"Not covered\" and narrows the Goal to \"as the launch stops keeping its pane\", while still saying `Closes #642`. The [added test](https://github.com/AlexisBalayre/claude-code-config/blob/20903f68754909ec0cb4bf2a1b346427fb561ab4/tools/hooks-rs/tests/worker_launch.rs#L4206-L4269) has `claude` exit before the combined command runs, so it does not exercise an exit after the check.\n\nEither move the last liveness check (still joined with turning `remain-on-exit` off) after the window setup, with the dequeue and the `started` line behind it, or have the owner accept the narrower goal and keep the remainder open in the ticket instead of closing it.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "4207",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/testing.md §test-names",
+      "description": "The test name `..._exits_after_the_check` is misleading: the wrapper holds the call that is now the check itself until the pane is dead, so `claude` exits before the check (testing.md: name tests by the behaviour they pin down).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "4232-4241",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-capture-wait",
+      "description": "The wrapper's `capture-pane | grep 'gave up'` wait is redundant because the fake `claude` prints before it waits on the exit file; dropping it lets `real` and `wait_for` be inlined (about 5 lines saved).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "4214-4217",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unneeded-fake-claude-constructs",
+      "description": "The fake `claude` does not need its `plugin` branch (the fixture enables no plugin) or its loop counter; `while [ ! -e ... ]; do sleep 0.1; done`, as used elsewhere in this file, is enough.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.8851494000000004,
+  "duration_ms": 157489,
+  "num_turns": 17,
+  "tokens": {
+    "input": 12,
+    "output": 13392,
+    "cache_read": 279908,
+    "cache_creation": 48871,
+    "total": 342183
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 62,
+      "output": 34605,
+      "cache_read": 829461,
+      "cache_creation": 257302,
+      "cost_usd": 1.1456816
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 20,
+      "output": 9604,
+      "cache_read": 157039,
+      "cache_creation": 103180,
+      "cost_usd": 0.7394678
+    }
+  ],
+  "permission_denials": []
+}
