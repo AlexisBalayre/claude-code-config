@@ -1136,6 +1136,111 @@ fn refuses_a_submodule_at_a_skill_or_agent_folder() {
 }
 
 #[test]
+fn refuses_an_agents_md_section_init_does_not_write_in_this_repository_alone() {
+    let repo = Repo::new("plugins-agents-md");
+    let list = "core/skills/pr-description\nlimits-for Owner/name 7\n";
+    repo.write(SHIPPED, list);
+    let url = "https://github.com/Owner/name";
+    git(&repo.dir(), &["remote", "add", "origin", url]);
+    repo.write(SKILL, &format!("{NAMED}See `AGENTS.md` §Conventions.\n"));
+    repo.write(MANIFEST, &manifest("1.3.0"));
+    repo.passes("a section init writes");
+    git(&repo.dir(), &["config", "color.grep", "always"]);
+    let two = "See `AGENTS.md` §Conventions and `AGENTS.md` §Altitude.\n";
+    repo.write(SKILL, &format!("{NAMED}{two}"));
+    repo.write(MANIFEST, &manifest("1.4.0"));
+    let said = format!(
+        "check-plugins: {SKILL}:5: AGENTS.md §Altitude: `claude-hooks init` writes no such section"
+    );
+    repo.fails_with(&said);
+    let below = run(
+        hook("check-plugins")
+            .args(["HEAD^1", "HEAD"])
+            .env("GITHUB_REPOSITORY_ID", "")
+            .current_dir(repo.dir().join("shared")),
+        "",
+    );
+    assert!(below.stderr.contains(&said), "{}", below.text());
+    // CI's id alone names this repository, as after a rename.
+    let renamed = "https://github.com/Owner/new";
+    git(&repo.dir(), &["remote", "set-url", "origin", renamed]);
+    let out = repo.check_with_id("HEAD^1", "7");
+    assert!(out.stderr.contains(&said), "{}", out.text());
+    let other = "https://github.com/other/name";
+    git(&repo.dir(), &["remote", "set-url", "origin", other]);
+    let out = repo.check("HEAD^1");
+    assert_eq!(out.code, 0, "another origin: {}", out.stderr);
+}
+
+#[test]
+fn reads_agents_md_references_from_head_not_the_checkout() {
+    let repo = Repo::new("plugins-agents-md-head");
+    let list = "core/skills/pr-description\nlimits-for Owner/name 7\n";
+    repo.write(SHIPPED, list);
+    let url = "https://github.com/Owner/name";
+    git(&repo.dir(), &["remote", "add", "origin", url]);
+    repo.commit();
+    repo.write(SKILL, &format!("{NAMED}See `AGENTS.md` §Altitude.\n"));
+    git(&repo.dir(), &["add", "-A"]);
+    let out = repo.check("HEAD");
+    assert_eq!(out.code, 0, "uncommitted: {}", out.stderr);
+}
+
+#[test]
+fn an_agents_md_section_is_a_heading_named_by_its_first_word() {
+    let repo = Repo::new("plugins-agents-md-heading");
+    let list = "core/skills/pr-description\nlimits-for Owner/name 7\n";
+    repo.write(SHIPPED, list);
+    let url = "https://github.com/Owner/name";
+    git(&repo.dir(), &["remote", "add", "origin", url]);
+    let text = "See `AGENTS.md` §Testing, `AGENTS.md` §Git workflow and `AGENTS.md` §Convention.\n";
+    repo.write(SKILL, &format!("{NAMED}{text}"));
+    repo.write(MANIFEST, &manifest("1.3.0"));
+    repo.commit();
+    let out = repo.check("HEAD^1");
+    assert!(out.stderr.contains("AGENTS.md §Testing"), "{}", out.text());
+    assert!(
+        out.stderr.contains("AGENTS.md §Convention:"),
+        "{}",
+        out.text()
+    );
+    assert!(!out.stderr.contains("AGENTS.md §Git"), "{}", out.stderr);
+}
+
+#[test]
+fn deleting_the_limits_line_leaves_the_agents_md_check_on() {
+    let repo = Repo::new("plugins-agents-md-base");
+    let list = "core/skills/pr-description\n";
+    repo.write(SHIPPED, &format!("{list}limits-for Owner/name 7\n"));
+    let url = "https://github.com/Owner/name";
+    git(&repo.dir(), &["remote", "add", "origin", url]);
+    repo.commit();
+    repo.write(SHIPPED, list);
+    repo.write(SKILL, &format!("{NAMED}See `AGENTS.md` §Altitude.\n"));
+    repo.write(MANIFEST, &manifest("1.3.0"));
+    repo.commit();
+    let out = repo.check("HEAD^1");
+    assert!(out.stderr.contains("AGENTS.md §Altitude"), "{}", out.text());
+}
+
+#[test]
+fn prints_no_control_character_of_a_file_naming_a_missing_section() {
+    let repo = Repo::new("plugins-agents-md-raw");
+    let list = "core/skills/pr-description\nlimits-for Owner/name 7\n";
+    repo.write(SHIPPED, list);
+    let url = "https://github.com/Owner/name";
+    git(&repo.dir(), &["remote", "add", "origin", url]);
+    let page = "plugins/core/skills/pr-description/a\u{1b}.md";
+    repo.write(page, "See `AGENTS.md` §Altitude.\n");
+    repo.write(MANIFEST, &manifest("1.3.0"));
+    repo.commit();
+    let out = repo.check("HEAD^1");
+    let said = r"a\u{1b}.md:1: AGENTS.md §Altitude";
+    assert!(out.stderr.contains(said), "{}", out.text());
+    assert!(!out.stderr.contains('\u{1b}'), "{:?}", out.stderr);
+}
+
+#[test]
 fn prints_no_control_character_of_a_skipped_or_unmatched_name() {
     for (case, limits, id, said) in [
         (
