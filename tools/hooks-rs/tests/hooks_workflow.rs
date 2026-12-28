@@ -93,33 +93,48 @@ fn both_required_jobs_test_what_lands() {
         assert_eq!(out.code, 0, "{}", out.text());
         assert_eq!(sha("HEAD^1"), sha("refs/remotes/origin/main"), "{test}");
         assert_eq!(sha("HEAD^2"), sha("pr"), "{test}");
-        // Only the hooks job has a Scope step to hand the range to.
-        if test == "hooks-merge" {
-            let exported = std::fs::read_to_string(&env).expect("read the exported range");
-            let range = format!("BASE={}\nHEAD_SHA={}\n", sha("base"), sha("pr"));
-            assert_eq!(exported, range);
-        }
+        let exported = std::fs::read_to_string(&env).expect("read the exported range");
+        let range = format!("BASE={}\nHEAD_SHA={}\n", sha("base"), sha("pr"));
+        assert_eq!(exported, range, "{test}");
     }
+}
+
+fn has(job: &str, name: &str, wanted: &str) -> bool {
+    step(job, name).iter().any(|line| line.trim() == wanted)
 }
 
 #[test]
 fn only_the_build_steps_wait_on_the_scope() {
     let workflow = hooks_workflow();
-    let gated = |name: &str| {
-        step(&workflow, name)
-            .iter()
-            .any(|line| line.trim() == "if: steps.scope.outputs.untouched != 'true'")
-    };
-    for name in [
+    let (hooks, macos) = workflow
+        .split_once("\n  sandbox-macos:")
+        .expect("the macOS job");
+    let all = [
         "Format",
         "Clippy",
         "Install tmux",
         "Install bubblewrap",
         "Test",
-    ] {
-        assert!(gated(name), "{name} runs on an untouched PR");
+    ];
+    for (job, build) in [(hooks, &all[..]), (macos, &["Install tmux", "Test"])] {
+        let gated = |name| has(job, name, "if: steps.scope.outputs.untouched != 'true'");
+        for &name in build {
+            assert!(gated(name), "{name} runs on an untouched PR");
+        }
+        for name in ["Merge the head into the base", "Scope"] {
+            assert!(!gated(name), "{name} is gated");
+        }
     }
-    for name in ["Merge the head into the base", "Scope"] {
-        assert!(!gated(name), "{name} is gated");
-    }
+}
+
+/// A filter would leave unrun a test compiled only on macOS, in a file it does not name.
+#[test]
+fn the_macos_job_runs_the_whole_suite_on_the_hooks_jobs_list() {
+    let workflow = hooks_workflow();
+    let (_, macos) = workflow
+        .split_once("\n  sandbox-macos:")
+        .expect("the macOS job");
+    let unfiltered = "run: cargo test --release --locked --no-fail-fast";
+    assert!(has(macos, "Test", unfiltered));
+    assert!(has(macos, "Scope", "run: *scope"));
 }

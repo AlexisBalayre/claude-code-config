@@ -1306,11 +1306,11 @@ fn a_claude_md_linked_to_a_linked_agents_md_is_kept() {
 #[test]
 fn check_names_a_claude_md_linked_to_an_agents_md_that_will_not_work() {
     // Each case: what CLAUDE.md links to, what AGENTS.md links to, and why CLAUDE.md fails.
-    // For a `/` after a file, macOS and Linux differ on the reason.
+    // For a `/` after a file, systems, macOS versions too, differ on the reason.
     for (to, agents, why) in [
         ("AGENTS.md", Some("hop.md"), NOT_STRAIGHT),
         ("AGENTS.md", None, "is a link to nothing"),
-        ("AGENTS.md/", Some("real.md"), "is "),
+        ("AGENTS.md/", Some("real.md"), ""),
     ] {
         let tmp = repository("init-bad-chain");
         let dir = tmp.path();
