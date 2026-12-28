@@ -91,7 +91,7 @@ it standalone even in a pnpm workspace: the workflow runs a copy of the base bra
 Another repository can call the workflow instead of copying it, and then runs the copy of this
 package at the commit it pins: [Use the CI review from another repository](../../docs/how-to/use-the-ci-review.md).
 
-Verify locally with `cd tools/review && pnpm test` and `cd tools/review && pnpm typecheck`.
+Verify locally with `(cd tools/review && pnpm test)` and `(cd tools/review && pnpm typecheck)`.
 
 ## Measuring recall
 
@@ -101,9 +101,8 @@ PR's own tests and typecheck, so a catch is the reviewers' alone. The cases are 
 replace them with yours.
 
 ```sh
-cd tools/review
-pnpm exec tsx src/review-eval.script.ts                      # print the plants, spend nothing
-pnpm exec tsx src/review-eval.script.ts --run [--pipeline <ref>] [--budget <usd>] [--case <id>]
+(cd tools/review && pnpm exec tsx src/review-eval.script.ts)                      # print the plants, spend nothing
+(cd tools/review && pnpm exec tsx src/review-eval.script.ts --run [--pipeline <ref>] [--budget <usd>] [--case <id>])
 ```
 
 `--run` opens a draft PR per case under the replayed PR's own title and body, with the plant folded
