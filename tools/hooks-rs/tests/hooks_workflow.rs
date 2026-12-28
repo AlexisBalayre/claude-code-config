@@ -162,10 +162,13 @@ fn a_description_edit_neither_cancels_a_run_nor_takes_the_checks_name() {
     let (hooks, scope, macos) = jobs(&workflow);
     let group = format!("  group: hooks-rs-${{{{ github.ref }}}}${{{{ {DESCRIPTION_EDIT} && '-edit' || '' }}}}\n  cancel-in-progress: true\n");
     assert!(hooks.contains(&group), "{group}");
-    // One group for the whole run: a job's own would take the edit's run too.
-    assert!(!workflow
-        .lines()
-        .any(|line| line.starts_with("    concurrency:")));
+    // A job's own group takes the edit's run too: `Hooks` has one, so that its newest run
+    // replaces an older one, and the jobs a description edit skips have none.
+    let own = "    concurrency:\n      group: hooks-rs-job-${{ github.ref }}\n      cancel-in-progress: true\n";
+    assert!(hooks.contains(own), "{own}");
+    for job in [scope, macos] {
+        assert!(!job.lines().any(|line| line == "    concurrency:"), "{job}");
+    }
     let skipped = format!("    if: ${{{{ !({DESCRIPTION_EDIT}) }}}}");
     assert!(scope.lines().any(|line| line == skipped), "{skipped}");
     let name = format!("    name: ${{{{ {DESCRIPTION_EDIT} && 'Sandbox (macOS), description edit' || 'Sandbox (macOS)' }}}}");

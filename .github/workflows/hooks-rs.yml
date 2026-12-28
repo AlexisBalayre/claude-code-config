@@ -25,6 +25,11 @@ jobs:
     # A ruleset can require the check by this name. No `if:` here: a skipped job passes a
     # required check.
     name: Hooks
+    # A description edit runs this job too, from its own workflow group: this group still has
+    # the newest run replace an older one. Sharing the workflow group's name would cancel both.
+    concurrency:
+      group: hooks-rs-job-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
