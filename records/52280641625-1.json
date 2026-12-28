@@ -1,0 +1,210 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T11:07:51.816Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52280641625",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52280641625",
+  "actor": "AlexisBalayre",
+  "commit_sha": "5b6b4b8ffd2e357864d9c7082147c12acd49c67e",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 663,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Real logic change in a guard, 229 lines across 5 files; carried the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "verify is a guard against hostile workers and reads a repository they can partly write."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with new tests over git layouts."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A large documentation table and new prose to check against the code."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code and tests added on a full review."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #656 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "The important finding sits on a trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "109-112",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-guard-hardening",
+      "description": "Test adequacy: the suite still passes with `.env(\"GIT_COMMON_DIR\", &common)` removed, or with `pinned::git()` swapped for `common::git_command()`. No test combines a main checkout lacking its committed profile with a `commondir` in its `.git` or with a replace ref.",
+      "body": "**Test adequacy:** three protections on the committed-profile lookup in `refuse_hidden_commands` are untested. In a `fix` PR, each such gap counts as important. Removing any one of these leaves the suite green (found by reading the code; nothing was run):\n\n1. **`.env(\"GIT_COMMON_DIR\", &common)`**: from a linked worktree outside `.worktrees/`, a `commondir` planted in the main `.git` would redirect the `HEAD` lookup, and the refusal would be skipped.\n2. **`pinned::git()`** (swapped for `common::git_command()`): a replace ref on the main `HEAD` commit, pointing to a commit without the profile, would skip the refusal.\n3. **`.env(\"GIT_NO_LAZY_FETCH\", \"1\")`**: on a partial main checkout with `HEAD`'s trees missing, git would fetch from the promisor remote.\n\nTests that would catch each one:\n\n- **Replace ref** (simplest): in the `lead_verify.rs` fixture, delete `main/.claude/project.env`, `git replace` the main `HEAD` commit with one that lacks the profile, then assert `commands would run`.\n- **`commondir`**: use a sibling worktree, delete the main folder's profile, plant a `commondir` whose copy of main's branch lacks the profile, then assert the refusal from the worktree.\n- **Lazy fetch**: clone with `--no-checkout --filter=tree:0` (`blob:none` would not do it), run `verify` from a worktree on another commit, and assert that a marker-writing `remote.origin.uploadpack` never runs. This needs a git that honours `GIT_NO_LAZY_FETCH`.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/5b6b4b8ffd2e357864d9c7082147c12acd49c67e/tools/hooks-rs/src/verify.rs#L107-L117",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "109-118",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "core.md §Errors",
+      "description": "The new refusal fails open: any git failure (git not starting, a corrupt or missing tree) reads as \"no committed profile\", so where the main folder lacks `project.env`, `verify` goes on with no commands; `core.md` §Errors asks a guard that cannot decide to refuse (telling \"path absent\" from \"git failed\" needs more than the exit code of `rev-parse -q --verify`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "104-106",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "empty-profile-passes-existence-check",
+      "description": "`exists()` counts a zero-byte `project.env` or a directory as present; a sandbox binding over a missing denied path can leave such an empty file (`pinned.rs`), after which the refusal does not fire and the commands load empty.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "13-15",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "table-misses-separate-gitdir-named-git",
+      "description": "The table row for a worktree under `.worktrees/` with a separate git directory lacks \"not named `.git`\", and a separate git directory named `.git` with an uncommitted profile fits no row, although `verify` can then go green with none of the project's commands run.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "13",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "table-reason-differs-for-dirty-main",
+      "description": "In the main checkout itself, an unstaged deletion of `project.env` is refused first as a dirty tree, not with the row's \"commands cannot be found\"; following the \"commit\" advice would commit the deletion, after which this refusal no longer fires.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "99",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "commit-id-refusals-incomplete",
+      "description": "\"It refuses as `store` does\" omits the new refusal in `verify <commit id>`, which `store` lacks and which exits 1 with a `verify: red:` line and, on the first call, writes no log.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "88",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "docs-gate-trigger-contradiction",
+      "description": "This line says a change to any `plugins/` path runs the cargo gates in full, which contradicts the exception now stated on line 32 (and the `read_by_crate` list, which already excluded `plugins/guards/docs`).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/verify.rs",
+      "line": "114-117",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "output-instead-of-null-stdio",
+      "description": "`.stdout(Stdio::null()).stderr(Stdio::null()).status()` can be `.output().is_ok_and(|out| out.status.success())`, which also drops the added `Stdio` import.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.3304513999999985,
+  "duration_ms": 355197,
+  "num_turns": 18,
+  "tokens": {
+    "input": 12,
+    "output": 18868,
+    "cache_read": 320774,
+    "cache_creation": 65762,
+    "total": 405416
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 84,
+      "output": 66543,
+      "cache_read": 1529626,
+      "cache_creation": 423706,
+      "cost_usd": 1.9764685999999998
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 38,
+      "output": 29464,
+      "cache_read": 658979,
+      "cache_creation": 326551,
+      "cost_usd": 2.3539828
+    }
+  ],
+  "permission_denials": []
+}
