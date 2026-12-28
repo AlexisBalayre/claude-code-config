@@ -1,0 +1,217 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T00:54:48.320Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52197240136",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52197240136",
+  "actor": "AlexisBalayre",
+  "commit_sha": "abd518498bdff76a7f0fedcf7b6b43d89abd852d",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 647,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New command-parsing and matching logic, 213 changed lines, so it also carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "A hook guarding what workers publish is a trust boundary."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Changed source with its own test suite; standard starting tier."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Changed docs and refusal messages against the written rules; standard starting tier."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Four importants reported in a guard at a trust boundary, two depending on other hooks."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "d8582e1eed432561944498e3af181299638f059c",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "42-54",
+      "description": "The `$(` scan in `refusal` never stops at the closing `)`. It reads the rest of the whole Bash call as arguments of the substituted `gh`. A pure read such as `n=$(gh api repos/o/r/pulls/5/comments --jq length); rm -f out.json` is then refused as \"a comment this check cannot read\". The unrelated `-f` of `rm` counts as a REST field, and `comments` in the URL supplies the name.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "36-40",
+      "description": "Test adequacy: no test has a harmless `gh` command ahead of a posting one. The suite still passes with `shell_words(&joined)` (newlines no longer separate commands) and with `after_gh(&words).is_some_and(posts_comment)` (no split at separators). Either change lets `gh pr view 5` followed by `gh pr comment 5 --body <leak>` post unchecked.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "162",
+      "description": "Test adequacy: no test passes an inline `gh api -F body=text` or `--field body=text`, only the `key=@file` form. Replacing `None => texts.push(field)` with `None => {}` passes the suite and lets an inline leak through.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "113",
+      "description": "Test adequacy: the `|| text.contains(\"--input\")` arm of the graphql branch has no test in `worker_secrets_comment.rs`. Removing it passes the suite, and a `gh api graphql --input <file>` reply is then never read.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "21",
+      "description": "Test adequacy: `Config::load_main` is not pinned, because `a_tracker_write_key_is_scanned_and_its_ticket_key_is_not` runs only in a main checkout. `Config::load(project_dir())` passes the suite, and would read the keys from the worker's own worktree copy of `project.env`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "121-125",
+      "description": "Test adequacy: neither filter that limits the `api` branch is pinned. The suite still passes without `args.iter().any(|word| word == \"api\")` (a `gh pr create ... -F file` whose title says \"review\" is then refused) and without the `comment`/`repl`/`review` name filter (a piped REST write unrelated to comments is then refused).",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "62-74",
+      "area": "security",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "home-path-exempted-after-any-name-character",
+      "description": "`home_path()` drops any match that follows a letter, digit, `.`, `_` or `-`, apart from six listed prefixes. Real home paths that the previous head refused now pass: `-I/home/alice/include`, `_/home/alice/x_`, a colour code before the path, `\\u000a/home/alice` in JSON, `/usr/home/alice`, `/c/Users/alice`.",
+      "body": "**Absolute home paths now pass when a flag, a mount or an escape comes right before them.**\n\n`home_path` treats a match as a repository folder whenever a letter, digit, `.`, `_` or `-` comes before it, then lists a few exceptions (`\\n`, `\\r`, `\\t`, `/var`, `/System/Volumes/Data`, `/mnt/<x>`). The previous head refused all of these; this one publishes them:\n\n- **Flags in a pasted build log:** `cc -I/home/alice/include`, `-L/home/alice/lib`. A value glued to gh's own option, or starting an argument, is still caught; one in the middle of the text is not.\n- **Markdown emphasis:** `_/home/alice/notes_`.\n- **Coloured output and other escapes:** `ESC[36m/home/alice/x`, or `\\u000a/home/alice` in an `--input` JSON file.\n- **Other absolute parents:** `/usr/home/alice`, `/export/home/alice`, `/c/Users/alice` (Git Bash).\n\n`worker-secrets.md` says a comment holding a home path is denied, and that one counts where no name comes right before it. `-I`, a lone `_` and an escape are not names.\n\nAdding more prefixes leaves the same gap. Instead, look at the whole run of path characters before the match and exempt it only when it reads as a relative path (`src`, `./x.`, `a_`). A run that is an option, only punctuation, the tail of an escape or a colour code, or starts with `/` should still count (an `http(s)://` URL aside, so permalinks to `src/home/x` still pass). Add a test row for `-I` and `_` forms in mid-text.\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/abd518498bdff76a7f0fedcf7b6b43d89abd852d/tools/hooks-rs/src/audit.rs#L62-L74",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "91",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-double-quote-in-substitution",
+      "description": "Test adequacy: double-quote tracking in `substitution()` is not pinned. The suite still passes the mutant `(None, '\\'') => quote = Some(c),` (was `(None, '\\'' | '\"')`). With it, a `)` inside a double-quoted argument ends the substitution early, and the posting call passes unscanned.",
+      "body": "**Test adequacy: nothing shows that a `)` inside double quotes does not end a `$(`.**\n\nThis mutant passes the suite:\n\n```rust\n(None, '\\'') => quote = Some(c),   // was: (None, '\\'' | '\"')\n```\n\nThe rows that reach `substitution()` with a `)` to skip use single quotes, a nested `$(cat n)` or `\\)`. With the mutant, `echo \"$(gh api -f body=\")\" repos/o/r/issues/5/comments)\"` is cut at the quoted `)`, before the endpoint, so the call passes.\n\n`docs/conventions/testing.md` §Focus asks a guard's tests to cover what it refuses. Add this row to `a_comment_the_check_cannot_read_is_refused` in `tools/hooks-rs/tests/worker_secrets_comment.rs`:\n\n```rust\n\"echo \\\"$(gh api -f body=\\\")\\\" repos/o/r/issues/5/comments)\\\"\",\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/abd518498bdff76a7f0fedcf7b6b43d89abd852d/tools/hooks-rs/src/comment_leak.rs#L86-L96",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "181-183",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "graphql-query-file-not-scanned",
+      "description": "`gh api graphql -F query=@file` (or `--field`) is not scanned the way `--input` now is, so this check reads neither the file nor the inline fields; `push-gate` and `worker-permission` still refuse the call for a worker. Treating `query=@` like `--input` would close the gap.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "41-51, 79-99",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "quoted-substitution-forms-unscanned",
+      "description": "This check misses a quoted substitution where `gh` is not the first word or backticks are used, and `$'...\\'...'` can end `substitution()` early (new here). Other hooks refuse most of these for a worker, but not a contrived `gh issue close -r $'a\\') ' -c '<leak>'` inside `\"$(...)\"`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "66",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "repo-home-folder-after-punctuation-refused",
+      "description": "Repository paths such as `app/[locale]/home/page.tsx`, `app/(shop)/home/page.tsx` and `@/home/index.ts` are still refused as home paths, because `]`, `)` or `@` comes before `/home/`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/audit.rs",
+      "line": "66",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-hyphen-before-home-folder",
+      "description": "No test row puts a hyphenated name before a `home` folder (such as `my-app/home/...`), so dropping `-` from `\"._-\"` passes the suite.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.3436040999999994,
+  "duration_ms": 419689,
+  "num_turns": 20,
+  "tokens": {
+    "input": 12,
+    "output": 17995,
+    "cache_read": 358235,
+    "cache_creation": 75771,
+    "total": 452013
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 56,
+      "output": 53956,
+      "cache_read": 1251279,
+      "cache_creation": 279113,
+      "cost_usd": 1.4762389000000005
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 38,
+      "output": 35021,
+      "cache_read": 443641,
+      "cache_creation": 215613,
+      "cost_usd": 1.8673652
+    }
+  ],
+  "permission_denials": []
+}
