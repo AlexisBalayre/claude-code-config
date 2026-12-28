@@ -257,7 +257,6 @@ impl Fixture {
             "logs",
             "board-seen.txt",
             "watch.beat",
-            "watch.beat.tmp",
             "watch.lock",
             "private",
             "user-actions.md",

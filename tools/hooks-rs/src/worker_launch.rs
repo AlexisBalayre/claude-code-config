@@ -105,7 +105,7 @@ const RESERVED: [&str; 14] = [
 ];
 
 // The state directory's entries a worker never writes. `handoffs/` is the one left out.
-const LEAD_ONLY: [&str; 24] = [
+const LEAD_ONLY: [&str; 23] = [
     "lead-handoff.md",
     "requests",
     "grants",
@@ -126,7 +126,6 @@ const LEAD_ONLY: [&str; 24] = [
     "logs",
     "board-seen.txt",
     "watch.beat",
-    "watch.beat.tmp",
     "watch.lock",
     "private",
     "user-actions.md",
