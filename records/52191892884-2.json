@@ -1,0 +1,251 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T00:11:49.014Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52191892884",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52191892884",
+  "actor": "AlexisBalayre",
+  "commit_sha": "98b7340f53a07d8021c3cdcedb7383c79f1b0317",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 645,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "New Rust gate logic on a mixed diff of 9 files; also carried the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "A CI gate that reads PR-written content, and a shared repository test for the size limits."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with a new check and its tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Agent and skill prose and a docs sentence changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with added code, small diff."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #640 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Two test-coverage importants, settled by reading the code."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/tests/setup_project.rs",
+      "line": "892-915",
+      "description": "The new test reads every tracked file under `plugins/`, but both gates that run the crate's tests skip a branch whose only relevant changes are in `plugins/review`, `plugins/core`, `plugins/engineering`, `plugins/lead-board` or `plugins/guards/docs`. Of those paths, they list only `plugins/guards`, minus its `docs/` (`.github/workflows/hooks-rs.yml:61-90`, `tools/hooks-rs/src/verify.rs:200-222`). A PR that adds `AGENTS.md` §Altitude back to `plugins/review/agents/review-simplicity.md` passes `verify` and the required `Hooks` check without running the test. The ticket's \"A test fails when such a reference is added\" is therefore unmet for two of the three files this PR fixes. The next PR that touches the crate then goes red for a reference it did not add.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "292",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-grep-revision",
+      "description": "Test adequacy: no test fails if `head` is dropped from the git grep arguments (`let scope = [\"-F\", \"§\", \"--\", \":(top)plugins\"];`). The check would then read the working tree instead of the checked revision. Every test commits before checking, so the two are identical, and this_repository_passes runs HEAD HEAD on the checkout.",
+      "body": "**Test adequacy: no test shows that the section check reads the checked revision.**\n\n[`check_plugins.rs` L292](https://github.com/AlexisBalayre/claude-code-config/blob/98b7340f53a07d8021c3cdcedb7383c79f1b0317/tools/hooks-rs/src/check_plugins.rs#L292) passes `head` to `git grep`. No test fails with this change:\n\n```rust\nlet scope = [\"-F\", \"§\", \"--\", \":(top)plugins\"];\n```\n\nWithout a revision, `git grep` searches the working tree. The output loses the `HEAD:` prefix, which `split_once(':')` already tolerates. Both new tests commit before they check, and `this_repository_passes` runs `HEAD HEAD` on the checkout. Clippy would flag the then unused `head` parameter, but no test would, and a variant that still uses `head` would get past both.\n\nWith that change, `check-plugins <base> <head>` would pass a committed bad reference that was fixed only on disk, and refuse an uncommitted one.\n\n`docs/conventions/testing.md`: \"A bug fix lands with a regression test that fails without the fix.\"\n\nAdd to `tools/hooks-rs/tests/check_plugins.rs`:\n\n```rust\n#[test]\nfn reads_agents_md_references_from_head_not_the_checkout() {\n    let repo = Repo::new(\"plugins-agents-md-head\");\n    let list = \"core/skills/pr-description\\nlimits-for Owner/name 7\\n\";\n    repo.write(SHIPPED, list);\n    let url = \"https://github.com/Owner/name\";\n    git(&repo.dir(), &[\"remote\", \"add\", \"origin\", url]);\n    repo.commit();\n    repo.write(SKILL, &format!(\"{NAMED}See `AGENTS.md` §Altitude.\\n\"));\n    let out = repo.check(\"HEAD\");\n    assert_eq!(out.code, 0, \"uncommitted: {}\", out.stderr);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "301",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-heading-match",
+      "description": "Test adequacy: the heading predicate is not pinned. `!template.contains(&named[1])` (any mention in the template, not a `## ` heading) passes the suite, because the tests only use §Conventions (a heading) and §Altitude (absent from the template). A whole-line heading match, which would refuse `§Git workflow`, also passes.",
+      "body": "**Test adequacy: no test shows that the name must start a `## ` heading.**\n\n[`check_plugins.rs` L301](https://github.com/AlexisBalayre/claude-code-config/blob/98b7340f53a07d8021c3cdcedb7383c79f1b0317/tools/hooks-rs/src/check_plugins.rs#L301) decides what is refused. This change passes the whole suite:\n\n```rust\nif !template.contains(&named[1]) {\n```\n\nIt would accept `AGENTS.md §Testing` or `§Core`. `init` writes both words (a table row and `**Core rule:**`), but neither as a section.\n\nThe opposite change also passes, because no test or plugin page names a multi-word heading by its first word:\n\n```rust\nif !template.lines().any(|line| line == format!(\"## {}\", &named[1])) {\n```\n\nIt would wrongly refuse `§Git workflow`.\n\n`docs/conventions/testing.md` asks a guard's tests to cover \"what it refuses, what it lets through\".\n\nAdd to `tools/hooks-rs/tests/check_plugins.rs`:\n\n```rust\n#[test]\nfn an_agents_md_section_is_a_heading_named_by_its_first_word() {\n    let repo = Repo::new(\"plugins-agents-md-heading\");\n    let list = \"core/skills/pr-description\\nlimits-for Owner/name 7\\n\";\n    repo.write(SHIPPED, list);\n    let url = \"https://github.com/Owner/name\";\n    git(&repo.dir(), &[\"remote\", \"add\", \"origin\", url]);\n    let text = \"See `AGENTS.md` §Testing and `AGENTS.md` §Git workflow.\\n\";\n    repo.write(SKILL, &format!(\"{NAMED}{text}\"));\n    repo.write(MANIFEST, &manifest(\"1.3.0\"));\n    repo.commit();\n    let out = repo.check(\"HEAD^1\");\n    assert!(out.stderr.contains(\"AGENTS.md §Testing\"), \"{}\", out.text());\n    assert!(!out.stderr.contains(\"AGENTS.md §Git\"), \"{}\", out.stderr);\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "293-294",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "grep-error-fails-open",
+      "description": "`agents_references` treats a failed `git grep` as \"no line matches\". `common::git` returns `None` for any non-zero exit and discards stderr, so `unwrap_or_default()` gives the same empty result for exit 1 (no match) and for a real error (exit 128 or 129). The section check would then pass without having looked. The comment `None when no line matches` names only the first case. The listings elsewhere in `problems` and in `size_limits::check` use `git_loud` and return the error. No current trigger was found: `ls-tree` has already validated `head`, both workflows check out full blobs, and the flags are fixed. Accepting only exit 1 as empty and returning any other failure would close it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "287",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "grep-skips-binary-attribute",
+      "description": "`git grep -I` skips files git treats as binary, so a PR adding `*.md binary` or `*.md -diff` in a `.gitattributes` would remove those files from the section check; `-a` in place of `-I` would keep them in.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "281, 301",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "section-pattern-false-refusal",
+      "description": "The pattern `AGENTS\\.md.{0,6}§(\\w+)` can refuse a correct line, which the PR body does not declare (it lists only misses). Skills here cite their own sections as `(§5)`, so a line such as \"restored `AGENTS.md` (§2)\" in `pr-ci-review/SKILL.md` puts three characters between the file name and `§`. It would be refused as `AGENTS.md §2: claude-hooks init writes no such section`, although §2 is the skill's own section. `skeleton/AGENTS.md` §Altitude would be refused too, because nothing anchors the start of the file name. No line under `plugins/` has either form today, and an author can reword around it, so this is a misleading refusal on a future edit, not a current break.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "270-272",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "check-off-without-limits-for",
+      "description": "`is_home` reads only the head's shipped list, so a PR that deletes the `limits-for` line from `.claude-plugin/shipped.txt` turns the new section check off for itself and for every later PR. The two checks react in opposite ways to that deletion: `size_limits::check` still applies its limits when no `limits-for` line exists, while this check stops. The only trace is the generic note that the base's line is gone, and the run stays green. The same function already guards this case for the whole file ('The base's list too, so that removing the file cannot turn the check off'). Testing the base's list as well, `is_home(&list) || base_list.as_deref().is_some_and(size_limits::is_home)`, stops the PR that removes the line from skipping the check. Replacing both the name and the id with another repository's also skips it, and that edit already skipped the size limits before this PR.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "277-279",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "symlink-targets-unscanned",
+      "description": "`git grep` on a tree reads regular files only, so the text behind a symlink under `plugins/` is never scanned. `check-plugins` allows such links (a link beside a `SKILL.md` to a tracked file, for example one outside `plugins/`) and already counts the target as plugin content for the version bump, through `links`. An `AGENTS.md` section reference in a linked file outside `plugins/` therefore ships unchecked, and neither the doc comment's 'Missed' list nor the PR body names this case. Either add the collected link targets to the pathspecs, or add the case to the declared limits.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "282",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-window-boundary",
+      "description": "Test adequacy: the six-character window `.{0,6}` has no boundary test. The tests put only two characters between `AGENTS.md` and `§`, so `.{0,2}` passes the suite, and a link form such as `[AGENTS.md](x) §Altitude` (five characters) would stop being refused. To close it, add a line to the refusal test with exactly six characters between the two, for example `AGENTS.md (the) §Altitude`, and assert that it is refused. The limit itself is declared and intentional.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "277-279",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The doc comment's `Missed:` list leaves out two limits the PR body declares. The regex `AGENTS\\.md.{0,6}§(\\w+)` misses a `§` more than six characters after the file name. It also captures only the first word, and `template.contains(\"\\n## {word}\")` is a prefix match, so any second word passes, and so does a truncated first word (`§Conv` matches `## Conventions`). A reader would take the listed cases to be the only gaps. Add both to the comment (docs/conventions/core.md §Comments).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "303",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Errors",
+      "description": "The new refusal names the reference but not the fix. docs/conventions/core.md §Errors: \"A refusal names what was refused and what to do instead.\" Add the remedy, for example: name a section `init`'s `AGENTS.md` has, or cite the `docs/conventions/` rule. Some older `check-plugins` messages omit a remedy too, while `size_limits::too_long` gives one.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "101, 136, 149, 160-162, 170, 172, 176, 185, 218-221, 229-231, 237, 244, 249, 252, 265-267, 330, 334-336, 346",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "pre-existing",
+      "rule": "unescaped-pr-names-in-log",
+      "description": "The older `check-plugins` messages print names chosen by the PR without escaping: tree paths, plugin folder names, marketplace names and JSON keys. Paths come from `ls-tree -z`, so they are raw and may hold a newline. A file such as `plugins/x/a<newline>::error::text` puts `::error::text` at the start of a line in the Quality job's log, where the runner reads it as a workflow command (a forged annotation, or `::stop-commands::`). `check-agent-config` prints the same strings through `check_plugins::problems`. The job has `contents: read` and `persist-credentials: false`, so the effect is limited to misleading log output. `size_limits.rs` and this PR's new message already use `escape_debug()`. Escaping each problem once at the two print sites (`run` here, and the loop in `check_agent_config.rs` line 132) would cover every path, provided the messages that already escape stop doing so, to avoid double escaping.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.0186279999999996,
+  "duration_ms": 241251,
+  "num_turns": 25,
+  "tokens": {
+    "input": 20,
+    "output": 19914,
+    "cache_read": 662510,
+    "cache_creation": 74509,
+    "total": 756953
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 70,
+      "output": 46874,
+      "cache_read": 1331314,
+      "cache_creation": 336769,
+      "cost_usd": 1.5556973999999997
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 28,
+      "output": 23665,
+      "cache_read": 384318,
+      "cache_creation": 182531,
+      "cost_usd": 1.4629306000000002
+    }
+  ],
+  "permission_denials": []
+}
