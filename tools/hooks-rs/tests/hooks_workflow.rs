@@ -1,7 +1,7 @@
 mod common;
 use common::{
-    commit, git, git_stdout, hooks_scope, hooks_workflow, isolated, run, sandbox_refuses, step,
-    step_script, write, Output, Refused, TempDir,
+    commit, executable, git, git_stdout, hooks_scope, hooks_workflow, isolated, path_with, run,
+    sandbox_refuses, step, step_script, write, Output, Refused, TempDir,
 };
 use std::path::{Path, PathBuf};
 
@@ -157,7 +157,7 @@ fn every_pr_gets_the_check_a_retargeted_one_included() {
 fn a_description_edit_neither_cancels_a_run_nor_takes_a_checks_name() {
     let workflow = hooks_workflow();
     let (hooks, scope, macos) = jobs(&workflow);
-    let group = format!("  group: hooks-rs-${{{{ github.ref }}}}${{{{ {DESCRIPTION_EDIT} && format('-edit-{{0}}', github.run_id) || '' }}}}\n  cancel-in-progress: true\n");
+    let group = format!("  group: hooks-rs-${{{{ github.ref }}}}${{{{ {DESCRIPTION_EDIT} && format('-edit-{{0}}', github.run_id) || '' }}}}\n  cancel-in-progress: ${{{{ github.run_attempt == 1 }}}}\n");
     assert!(hooks.contains(&group), "{group}");
     // A job's own group would take the edit's run too.
     assert!(!workflow.lines().any(|line| line == "    concurrency:"));
@@ -292,11 +292,54 @@ fn only_the_build_steps_wait_on_the_scope() {
     for name in ["Merge the head into the base", "Scope"] {
         assert!(!gated(name), "{name} is gated");
     }
-    // Every step of the macOS job but the check, the checkout too: on Linux it does nothing.
+    // Every step of the macOS job but the two checks, the checkout too: on Linux it does nothing.
     let waits = "if: needs.sandbox-scope.outputs.mac == 'true'";
     let steps = macos.lines().filter(|line| line.starts_with("      - "));
     let waiting = macos.lines().filter(|line| line.trim() == waits);
-    assert_eq!(waiting.count(), steps.count() - 1);
+    assert_eq!(waiting.count(), steps.count() - 2);
+}
+
+/// A rerun cancels no run, so one can end after a retarget's run: it must not pass on the old
+/// base.
+#[test]
+fn a_rerun_fails_when_the_prs_base_changed() {
+    let workflow = hooks_workflow();
+    let (_, _, macos) = jobs(&workflow);
+    let check = "Check the base";
+    for line in [
+        "if: github.run_attempt != 1",
+        "GH_TOKEN: ${{ github.token }}",
+        "BASE_REF: ${{ github.base_ref }}",
+        "PR: ${{ github.event.pull_request.number }}",
+    ] {
+        assert!(has(macos, check, line), "{line}");
+    }
+    assert!(macos.find(check) < macos.find("- uses:"));
+    assert!(macos.contains("\n    permissions:\n      contents: read\n      pull-requests: read\n"));
+
+    let tmp = TempDir::new("hooks-base");
+    let script = step_script(macos, check);
+    assert!(!script.contains("${{"));
+    for (gh, passes) in [
+        ("echo main", true),
+        ("echo release", false),
+        ("exit 1", false),
+    ] {
+        let stub = format!(
+            "#!/bin/sh\n[ \"$*\" = 'api repos/o/r/pulls/5 --jq .base.ref' ] || exit 1\n{gh}\n"
+        );
+        executable(&tmp.path().join("bin/gh"), &stub);
+        let out = run(
+            isolated("bash")
+                .args(["-e", "-c", &script])
+                .env("PATH", path_with(&[&tmp.path().join("bin")]))
+                .env("GITHUB_REPOSITORY", "o/r")
+                .env("BASE_REF", "main")
+                .env("PR", "5"),
+            "",
+        );
+        assert_eq!(out.code == 0, passes, "{gh}: {}", out.text());
+    }
 }
 
 /// A filter would leave unrun a test compiled only on macOS, in a file it does not name.
