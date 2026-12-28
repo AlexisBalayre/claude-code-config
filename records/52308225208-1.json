@@ -1,0 +1,406 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T13:56:44.372Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52308225208",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52308225208",
+  "actor": "AlexisBalayre",
+  "commit_sha": "dc33df52ce8b2330e347996b7ca987940450e215",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 648,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff over 800 changed lines: first of two instances, reading the whole change."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Second instance, depth lens: token files, watch renewal lifecycle and callers outside the diff."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Private key and token confidentiality across the worker boundary."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Gating of the lead's GitHub writes in push-gate and post."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New source covered by a test suite."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, security model, skeleton twin and conventions touched."
+    },
+    {
+      "area": "simplicity",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Over 1,000 changed lines of added code."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #595 read."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Important findings sit on the gate between the user's login and the bot's."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "161-191",
+      "description": "`refused()` tests every argument, option values included, for approval and merge markers. An ordinary comment, reply or review body is refused with a false reason, while `push-gate` denies the same call through `gh` and points back to `post`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "104-115",
+      "description": "`api_writes` matches `/issues`, `/pulls`, `/comments` and the mutation names as substrings. With an App set, `pulls/<n>/update-branch`, `updatePullRequestBranch` and a `contents/` write under a path such as `docs/issues/` go from \"ask the user\" to a hard deny naming `post`. `push-gate.md` still documents the ask.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "501-513",
+      "description": "With a GitHub App set, `git commit -m \"$(cat <<'EOF'` … `EOF` `)\" && gh pr create --fill` is not denied: the second reading strips the heredoc body, but `before_call` keeps the unpaired `\"` of `\"$(`, so `starts_command` is false and the call gets the generic `ask`, which does not name `post`; approving it opens the PR under the user's login.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "502-521",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "lead-write-deny-misses-other-quoted-strings",
+      "description": "The second reading of `gh_posts` removes only a string that is exactly `\"$(…)\"`, and removes it with its contents. This has two effects: A string with text around the substitution still hides the write after it. A `gh` write inside a removed `\"$(…)\"` disappears from the second reading, while the first reading is already blinded by the heredoc, comment or string before it. In both cases the call gets the generic `ask`, not the deny that names `claude-hooks post`.",
+      "body": "**A write after or inside a `\"…$(…)…\"` string is still not denied**\n\nTicket #595: \"With the setting on, a hook refuses a lead's comment, issue or PR made with the user's login and names the command to use\".\n\nThe three shapes from the last round are fixed. The second reading in [`gh_posts`](https://github.com/AlexisBalayre/claude-code-config/blob/dc33df52ce8b2330e347996b7ca987940450e215/tools/hooks-rs/src/push_gate.rs#L502-L521) replaces a string only when it is exactly `\"$(…)\"`, and it drops what the substitution runs. These still get only the generic `ask`, which does not name `claude-hooks post`. Approving it posts under your login.\n\n**Text around the substitution.** The pattern does not match, [`before_call`](https://github.com/AlexisBalayre/claude-code-config/blob/dc33df52ce8b2330e347996b7ca987940450e215/tools/hooks-rs/src/push_gate.rs#L292-L303) leaves the quote unpaired, and `starts_command` returns false:\n\n```sh\nB=\"Fixed in $(git rev-parse HEAD)\"; gh pr comment 5 --body \"$B\"\ngit push origin \"HEAD:$(git branch --show-current)\" && gh pr create --fill\n```\n\nTwo levels of parentheses inside the substitution, and a `$'…'` string before the write, fail the same way.\n\n**The write is inside the removed string.** This one is a regression from the last fix: it was denied at `ac117c8`.\n\n```sh\ncat > b.md <<'EOF'\ntext\nEOF\nURL=\"$(gh pr create --title t --body-file b.md)\"\n```\n\n`push-gate.md` only declares that a `$(...)` in a heredoc body is asked, which covers none of these.\n\n**Fix:** replace the pattern with one quote-aware pass that follows nesting. Each double-quoted string holding a `$(` becomes `Q`, whatever else it holds, and the commands of each `$(…)` are kept and read as commands of their own. Add these shapes to `with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line`, and a write inside a quoted substitution such as `url=\"$(gh pr create --fill)\"` to the deny tests: today no test fails if the raw `command` reading is dropped.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "510",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-comment-regex-escape",
+      "description": "Test adequacy: removing the `\\\\.|` alternative from the comment regex passes the suite. An escaped quote then opens a false string, and a later quoted `#` hides the write.",
+      "body": "**No test pins the escape branch of the comment pattern**\n\nRemoving `\\\\.|` from the [comment regex](https://github.com/AlexisBalayre/claude-code-config/blob/dc33df52ce8b2330e347996b7ca987940450e215/tools/hooks-rs/src/push_gate.rs#L507-L517) passes the suite. No App test in `push_gate_gh.rs` combines a backslash escape with a `#`.\n\nUnder `docs/conventions/testing.md` §Focus, a guard is tested on what it refuses. Add to the deny list in `with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line`:\n\n```rust\n\"# note\\necho \\\\\\\" \\\"issue #5\\\" && gh issue comment 5 --body b\",\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "253",
+      "area": "qa",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "test-post-merge-path-case",
+      "description": "Test adequacy: the mutant `word.contains(\"/merge\")`, with `to_ascii_lowercase()` dropped, passes the suite.",
+      "body": "**No test pins that `post` refuses a mixed-case merge path**\n\nDropping `to_ascii_lowercase()` from the [REST merge check](https://github.com/AlexisBalayre/claude-code-config/blob/dc33df52ce8b2330e347996b7ca987940450e215/tools/hooks-rs/src/post.rs#L250-L253) passes the suite: every merge path refused in `post_runs_gh_with_the_bots_token_alone` is lowercase. The `pulls/5/Merge` case in `push_gate_gh.rs` tests the gate, not `post`.\n\nAdd to the \"merges nothing\" list:\n\n```rust\n&[\"api\", \"-X\", \"PUT\", \"repos/o/r/pulls/5/Merge\"],\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "29",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "words-stop-at-substitution",
+      "description": "`words()` ends a call at `(`, so in `gh api repos/$(gh repo view …)/issues/5/comments -f body=b` the path and `-f` are never read and the write is not denied.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "12-16",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "graphql-mutations-unlisted",
+      "description": "`MUTATIONS` lacks GraphQL twins of denied writes, such as `deletePullRequestReviewComment`, `deletePullRequestReview` and `addLabelsToLabelable`, so these run under the user's login.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "52-71",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "asks-review-numeric-only",
+      "description": "`asks_review` accepts only a numeric PR, so `gh pr comment \"$PR\" --body \"@claude review\"`, or one naming a URL or branch, is denied and pointed at `post`, whose comment would not count as a review request.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "245, 250-254",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "post-refusal-substring-remainder",
+      "description": "`post api` still matches text: an owner or repository starting with `merge` is refused as a merge, and a comment body inline in a GraphQL query that mentions `APPROVE` or `mergePullRequest` is refused.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "241-250",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "post-approval-from-file",
+      "description": "An approval read from a file (`-F event=@file`, `--input`, `query=@file`) passes `post`, and `post.md`'s \"the App's permissions bound what it can do\" does not hold for approvals, which Pull requests write allows.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "188-198",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "issue-subcommands-unlisted",
+      "description": "`gh issue delete`, `transfer`, `lock`, `unlock`, `pin` and `unpin` are neither denied nor asked with an App set, so they run under the user's login.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "148-154",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "cached-token-not-tied-to-app",
+      "description": "A token under 30 minutes old is reused without checking the App or repository it was minted for, so a changed `GITHUB_APP_ID` or new permissions take up to 30 minutes to apply, and nothing says to delete `gh-config/hosts.yml`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/rule_audit.rs",
+      "line": "22-29",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "rule-audit-misses-push-gate-denial",
+      "description": "`DENIALS` lacks `push-gate: `, so `rule-audit` may not count the new JSON deny as a refusal.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/reference/architecture.md",
+      "line": "111-121",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "architecture-external-dependencies",
+      "description": "The External dependencies table has no row for `openssl` and `curl`, which `app-token` now needs, and no doc mentions `openssl`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "skeleton/docs/explanation/security-model.md",
+      "line": "23",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "skeleton-twin-omits-gaps",
+      "description": "The shipped twin's App-token row leaves out the gaps the repository's own row states (a moved `AGENT_WORK`, older workers, other projects' token files, tokens in other readable files).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "232-233",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Errors",
+      "description": "The refusal of `auth`, `alias`, `config` and `extension` does not say what to do instead, such as running it with `gh` yourself.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/push_gate.rs",
+      "line": "507-517",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unreachable-regex-fallback",
+      "description": "Both patterns in `gh_posts` are constants, so the `_ => heard` arm is unreachable; two `.expect(\"a pattern\")` calls save about 5 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "274-280",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "token-filter-then-map",
+      "description": "The `is_some_and(..).then(..).flatten()` chain in `worker_denies` is a plain `filter` then `filter_map`, about 2 lines shorter.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "141-143",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "array-any-as-matches",
+      "description": "The array `iter().any()` over `parts.get(2)` in `posts_to` can be one `matches!`, saving 2 lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1087-1101",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-mint-before-worktree",
+      "description": "Test adequacy: moving the token mint after the queue lock and worktree creation passes the suite, since no refused launch uses a ticket without a worktree.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "82",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-jwt-backdating",
+      "description": "Test adequacy: dropping the clock-skew backdating of `iat` passes, because the test asserts only `exp - iat`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/watch.rs",
+      "line": "159",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-watch-step-order",
+      "description": "Test adequacy: running `app-token` after the other `watch` steps passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/app_token.rs",
+      "line": "298-301",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-app-token-no-app",
+      "description": "Test adequacy: no test runs `app-token` with no App set.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/post.rs",
+      "line": "138",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: the mutant `path.split('/').collect()`, with `.filter(|part| !part.is_empty())` removed, passes the suite. `gh api /repos/o/r/issues -f title=t` would then post under the user's login.",
+      "refutation": "`push_gate_gh.rs:124` expects a deny for `gh api https://api.github.com/repos/o/r/issues -f title=t`. `posts_to` strips the host and leaves `/repos/o/r/issues`, so without the filter the first part is empty, the `repos` check fails and that test fails."
+    }
+  ],
+  "confidence_score": 3,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 3,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 8.943306100000001,
+  "duration_ms": 423436,
+  "num_turns": 27,
+  "tokens": {
+    "input": 18,
+    "output": 28908,
+    "cache_read": 635123,
+    "cache_creation": 109900,
+    "total": 773949
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 74,
+      "output": 67664,
+      "cache_read": 2275253,
+      "cache_creation": 404620,
+      "cost_usd": 2.0807133
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 100,
+      "output": 90457,
+      "cache_read": 2752964,
+      "cache_creation": 900492,
+      "cost_usd": 6.862592799999998
+    }
+  ],
+  "permission_denials": [
+    {
+      "tool": "Bash",
+      "input": "gh pr view 648 --comments"
+    }
+  ]
+}
