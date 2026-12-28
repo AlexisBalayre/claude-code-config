@@ -77,7 +77,13 @@ impl Run {
         if let Some(later) = &self.later {
             fixture("later", listing(later));
         }
-        executable(&tmp.path().join("bin/sleep"), "#!/bin/sh\n");
+        executable(
+            &tmp.path().join("bin/sleep"),
+            &format!(
+                "#!/bin/sh\nprintf 'sleep %s\\n' \"$*\" >> '{}/calls'\n",
+                dir.display()
+            ),
+        );
         let script = format!(
             r#"#!/bin/sh
 cd '{}' || exit 1
@@ -130,6 +136,9 @@ fn a_job_that_got_no_machine_is_rerun() {
     let mut skipped = Run::no_machine();
     skipped.jobs.push(job("Sandbox scope", "skipped", 0, 0));
     assert!(skipped.reruns());
+    let mut unnamed = Run::no_machine();
+    unnamed.jobs[1]["runner_id"] = json!(null);
+    assert!(unnamed.reruns());
 }
 
 #[test]
@@ -209,10 +218,16 @@ fn a_run_that_is_no_longer_the_one_to_judge_is_left_alone() {
 
 #[test]
 fn an_unfinished_newer_run_is_waited_for() {
+    let sleeps = |run: &Run| {
+        let calls = run.answer().1;
+        calls.lines().filter(|call| *call == "sleep 10").count()
+    };
     let mut run = Run::no_machine();
     run.newer = vec![json!({"id": 8, "conclusion": null})];
+    assert_eq!(sleeps(&run), 6);
     run.later = Some(vec![json!({"id": 8, "conclusion": "skipped"})]);
     assert!(run.reruns());
+    assert_eq!(sleeps(&run), 1);
 }
 
 /// An unread reply must not pass for an empty one: with no list of runs, the rerun could cancel a
