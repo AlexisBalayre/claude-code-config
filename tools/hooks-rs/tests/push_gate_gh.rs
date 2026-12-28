@@ -235,6 +235,15 @@ fn with_a_github_app_denies_a_write_after_a_heredoc_or_a_comment_line() {
             "echo $'it\\'s' \"$(date)\"; gh issue comment 5 --body b",
             "cat > b.md <<'EOF'\ntext\nEOF\nURL=\"$(gh pr create --title t --body-file b.md)\"",
             "url=\"$(gh pr create --fill)\"",
+            // A substitution leaves the path or the subcommand around it readable.
+            "cat > b.md <<'EOF'\ntext\nEOF\ngh api \"repos/o/r/issues/$(cat n)/comments\" -F body=@b.md",
+            "# note\ngh issue $(echo comment) 5 --body b",
+            // Parentheses inside one, a `case` pattern outside, and a `#` that opens no comment.
+            "B=\"$( (date) && echo \"a #\")\"; gh issue comment 5 --body b",
+            "# note\ncase x in a) :;; esac\ngh issue comment 5 --body b",
+            "# note\necho a#b && gh issue comment 5 --body b",
+            "# n\necho a\\ #b; gh issue comment 5 --body b",
+            "ls;# it's\ngh issue comment 5 --body b",
         ],
     );
     // Inside the body or the comment it is text.

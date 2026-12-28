@@ -512,32 +512,28 @@ fn gh_posts(command: &str) -> bool {
 }
 
 /// The text of `chars`, up to the `)` closing the `$(` it runs in when `nested`, without
-/// comments: each `$(...)`, and each double-quoted string holding one, reads as Q, and what it
-/// runs follows on lines of its own.
+/// comments: each `$(...)` reads as the expansion `$Q`, and what it runs follows on lines of
+/// its own.
 fn unhidden(chars: &mut Peekable<Chars>, nested: bool) -> String {
     let (mut out, mut ran) = (String::new(), String::new());
-    // Where the open string starts in `out`, and whether it holds a `$(`.
-    let (mut string, mut holds, mut depth) = (None, false, 0);
+    let (mut quoted, mut depth) = (false, 0);
     while let Some(c) = chars.next() {
         match c {
+            // An escaped blank or separator starts no word a `#` could follow.
             '\\' => {
                 out.push(c);
-                out.extend(chars.next());
+                let next = chars.next();
+                out.extend(next.map(|c| if " ;&|()".contains(c) { 'Q' } else { c }));
             }
             '$' if chars.next_if_eq(&'(').is_some() => {
                 ran = ran + "\n" + &unhidden(chars, true);
-                out.push('Q');
-                holds = true;
+                out.push_str("$Q");
             }
             '"' => {
+                quoted = !quoted;
                 out.push(c);
-                match string.take() {
-                    Some(start) if holds => out.replace_range(start.., "Q"),
-                    Some(_) => {}
-                    None => (string, holds) = (Some(out.len() - 1), false),
-                }
             }
-            _ if string.is_some() => out.push(c),
+            _ if quoted => out.push(c),
             // `before_call` pairs no `$'`, so the whole string reads as Q.
             '$' if chars.next_if_eq(&'\'').is_some() => {
                 while chars
