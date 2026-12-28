@@ -1,0 +1,173 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-28T18:35:49.139Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52358437160",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52358437160",
+  "actor": "AlexisBalayre",
+  "commit_sha": "898e113d619758157f76e625433d86e52d60479e",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 647,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "About 50 changed lines in 2 files, so the floor allows medium; shell-parsing logic."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The delta changes what a publication guard scans, a trust boundary."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New guard logic and test rows; starting tier."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New doc and test comments to check against the written rules."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Two test-gap importants in a guard at a trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "b0e917159ab440d6e2c5fe9c06f90d599f9fd746",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "128-149",
+      "description": "`without_quoted_heredocs` takes any `<<'WORD'` or `<<\"WORD\"` in a line for a real heredoc, even inside a quoted search pattern. It then drops every later line when `WORD` never closes. A `\"$(gh pr comment ...)\"` on a later line is never looked at, so the leak is posted unscanned. `push-gate` does not ask on this form either. Still open on 898e113: an unclosed heredoc now hides nothing, but quoted text with a space or one of `)|;&<>` after the delimiter still opens one, and the comment's own `EOF` can close it. `grep -rn \"cat <<'EOF' >\" docs` followed by `url=\"$(gh pr comment 5 --body \"$(cat <<'EOF'` ... `EOF` ... `)\")\"` posts the body unscanned. A `<<'EOF'` in a comment, or in the body of an unquoted heredoc, does the same.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "183-189",
+      "description": "Test adequacy: nothing fails if `substitution()` stops ending at its own `)`. The mutant `(None, ')') if depth == 0 => {}` (always returning `rest`) passes the suite. So does dropping `(Some('\\''), '\\'') |` from the closing-quote arm.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "160",
+      "description": "Test adequacy: nothing fails if a double quote never closes in `backticked()`. The mutant `(Some('\\''), '\\'') => quote = None,` (dropping `| (Some('\"'), '\"')`) passes the suite.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "136",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-heredoc-close",
+      "description": "Test adequacy: deleting `until = None;` (line 136) now passes the suite. The rows at test lines 265-266 used to catch it, but the new end-of-input append masks it: after the terminator, later lines go into `body` and are appended, so they are still scanned. No row opens a second quoted heredoc after a first one closes. Under the mutant that second body is scanned and a clean call is refused.",
+      "body": "**Test adequacy: nothing fails if a closed heredoc is never marked closed.**\n\nDeleting `until = None;` passes the suite. In `cat <<'EOF'\\nnotes\\nEOF\\necho \"$(gh pr comment 5 --body ok)\"`, the `echo` line goes into `body`, the new `code.append(&mut body)` restores it, and the call is still refused. So the rows that used to cover this line no longer do.\n\nWith the line deleted:\n\n- A second quoted heredoc is not recognized, so its literal text is read as commands and a clean call is refused.\n- If the second heredoc reuses the delimiter, its terminator runs `body.clear()` and also drops the code between the two. A comment posted there would pass unchecked.\n\n`docs/conventions/testing.md` §Focus: \"A guard: what it refuses, what it lets through\". Add to `a_clean_comment_and_every_other_call_pass` (the two delimiters must differ):\n\n```rust\n\"cat <<'EOF'\\nx\\nEOF\\ncat <<'END'\\nrun `gh pr review 5`\\nEND\".to_owned(),\n```\n\nhttps://github.com/AlexisBalayre/claude-code-config/blob/898e113d619758157f76e625433d86e52d60479e/tools/hooks-rs/src/comment_leak.rs#L133-L142",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "36-39, 133-142",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "heredoc-terminator-after-line-join",
+      "description": "Backslash-newlines are joined before the heredoc terminator is sought, although a quoted-delimiter body has no line continuation. A body line ending in `\\` hides the terminator, and if a later heredoc reuses the delimiter, the commands between them, a `\"$(gh pr comment ...)\"` included, are not scanned.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets_comment.rs",
+      "line": "267-268",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-comment-overstates-quoted-heredoc",
+      "description": "The new test comment says a `<<'EOF'` that is only quoted text opens no heredoc, but one followed by a space or one of `)|;&<>` does (the `echo \"use <<'EOF' here\"` row opens one). Only quoted text with more of a word after the delimiter opens none.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "152",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: deleting `code.append(&mut body);` (or `body.push(line)`) passes the suite, so \"a heredoc that never ends hides nothing\" is untested.",
+      "refutation": "The row `echo \"use <<'EOF' here\"` followed by `url=\"$(gh pr comment 5 --body ok)\"` does open a heredoc that never ends, because a space follows the delimiter. With either deletion the second line is never scanned, the call passes, and the test fails."
+    }
+  ],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.077141,
+  "duration_ms": 259052,
+  "num_turns": 22,
+  "tokens": {
+    "input": 16,
+    "output": 19654,
+    "cache_read": 550255,
+    "cache_creation": 87659,
+    "total": 657584
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 52,
+      "output": 42134,
+      "cache_read": 986438,
+      "cache_creation": 221291,
+      "cost_usd": 1.2048038
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 24,
+      "output": 15650,
+      "cache_read": 115306,
+      "cache_creation": 107236,
+      "cost_usd": 0.8723372
+    }
+  ],
+  "permission_denials": []
+}
