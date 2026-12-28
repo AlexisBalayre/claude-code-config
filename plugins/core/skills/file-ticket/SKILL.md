@@ -26,7 +26,7 @@ Read each hit that could be the same problem with `gh issue view <n> --comments`
 
 ## 3. Give each candidate a verdict
 
-First, when a candidate is an exploitable security defect, run `gh repo view --json visibility`. Unless it prints `PRIVATE` (`PUBLIC`, `INTERNAL`, an error and no run all count), that candidate gets no verdict and nothing about it is written to the tracker, as a new issue, an addition or a comment: ask the user how to report it (private vulnerability reporting is one way). With a tracker other than GitHub, ask whatever it prints: the repository's visibility says nothing about who reads that tracker.
+First, when a candidate is an exploitable security defect, run `gh repo view --json visibility`. Unless it prints `PRIVATE` (`PUBLIC`, `INTERNAL`, an error and no run all count), that candidate gets no verdict and nothing about it is written to the tracker, as a new issue, an addition or a comment: ask the user how to report it (private vulnerability reporting is one way). With a tracker other than GitHub, skip the command and ask: the repository's visibility says nothing about who reads that tracker.
 
 | Verdict | When | Action |
 | :--- | :--- | :--- |

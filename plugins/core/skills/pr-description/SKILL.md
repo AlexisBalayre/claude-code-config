@@ -77,7 +77,7 @@ When a schema definition or a migration changed, add one line per migration file
 
    Read the diff for the key files (`git diff origin/<trunk>...HEAD -- <path>`); on large diffs lean on `--stat` plus the important files. Generated files (`GENERATED_PATHS_REGEX` in `.claude/project.env`) can dwarf the change: report the code churn without them.
 
-2. **Ground in the tracker (read-only),** as [TRACKER.md](TRACKER.md) says. Only with a tracker.
+2. **Ground in the tracker (read-only),** as [TRACKER.md](TRACKER.md) says.
 
 3. **Draft title + body together.** Title per [Title format](#title-format); body to a temp file (`mktemp "${TMPDIR:-/tmp}/pr.XXXXXX"`: a bare `mktemp` fails in a sandboxed worker) per the template and [Sections](#sections), obeying [Body rules](#body-rules). For an existing PR, treat the current title and body as a draft, not a constraint.
 
