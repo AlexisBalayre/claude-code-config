@@ -1,5 +1,7 @@
 mod common;
-use common::{executable, isolated, path_with, run, step_script, write, Output, TempDir};
+use common::{
+    executable, hooks_workflow, isolated, path_with, run, step_script, write, Output, TempDir,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -233,6 +235,8 @@ fn the_rerun_has_only_its_permissions_and_runs_nothing_of_the_pr() {
     assert!(workflow.contains("\npermissions:\n  actions: write\n  checks: read\n\njobs:\n"));
     assert_eq!(workflow.matches("permissions:").count(), 1);
     assert!(!workflow.lines().any(|line| line.contains("uses:")));
+    // `workflows: [Hooks]` above goes by that workflow's name.
+    assert!(hooks_workflow().starts_with("name: Hooks\n"));
     // The script's tests set these themselves, so their sources are pinned here.
     assert!(workflow.contains(concat!(
         "          GH_TOKEN: ${{ github.token }}\n",
