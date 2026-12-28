@@ -121,6 +121,7 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "gh pr view 5 && gh pr comment 5 --body ok",
         "gh pr view 5\ngh pr comment 5 --body ok",
         "echo \"$(gh api graphql -f query='mutation($b:String!){addPullRequestReviewThreadReply(input:{body:$b}){clientMutationId}}' -f b=ok)\"",
+        "echo \"$(gh issue -R $(cat repo) comment 5 --body ok)\"",
     ] {
         let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("cannot read"), "{reason}");
