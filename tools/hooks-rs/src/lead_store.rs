@@ -23,25 +23,31 @@ pub(crate) struct Lead {
     pinned: Pinned,
 }
 
+/// The main checkout and the state directory of a lead's command, or the end of the run.
+pub(crate) fn anchored(command: &str) -> (PathBuf, PathBuf) {
+    if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
+        refuse(command, "run it as the lead, not in a worker session")
+    }
+    let main = match anchor_here().unwrap_or_else(|reason| refuse(command, &reason)) {
+        Some((main, None)) => main,
+        _ => refuse(
+            command,
+            "run it from the main checkout, not inside .worktrees/",
+        ),
+    };
+    // For its checks alone: a pin would follow the gates into the store's checkout.
+    main_pin(&main).unwrap_or_else(|reason| refuse(command, &reason));
+    // Absolute, since `verify` moves into its checkout.
+    let work = agent_work(&main)
+        .and_then(|work| std::path::absolute(work).ok())
+        .unwrap_or_else(|| refuse(command, "no state directory: set AGENT_WORK"));
+    (main, work)
+}
+
 impl Lead {
     /// The lead's view from its main checkout, or the end of the run.
     pub(crate) fn new(command: &str) -> Lead {
-        if std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty()) {
-            refuse(command, "run it as the lead, not in a worker session")
-        }
-        let main = match anchor_here().unwrap_or_else(|reason| refuse(command, &reason)) {
-            Some((main, None)) => main,
-            _ => refuse(
-                command,
-                "run it from the main checkout, not inside .worktrees/",
-            ),
-        };
-        // For its checks alone: a pin would follow the gates into the store's checkout.
-        main_pin(&main).unwrap_or_else(|reason| refuse(command, &reason));
-        // Absolute, since `verify` moves into its checkout.
-        let work = agent_work(&main)
-            .and_then(|work| std::path::absolute(work).ok())
-            .unwrap_or_else(|| refuse(command, "no state directory: set AGENT_WORK"));
+        let (main, work) = anchored(command);
         let common = main.join(".git");
         let pinned = Pinned::new(&common, &work)
             .unwrap_or_else(|| refuse(command, "could not set up the lead's store"));

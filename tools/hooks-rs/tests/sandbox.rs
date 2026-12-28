@@ -819,10 +819,9 @@ fn a_linked_worktree_reads_what_the_main_checkout_names() {
     assert_eq!(out.code, 0, "{}", out.text());
 }
 
-/// The main checkout is closed to the gates. macOS refuses the read of its profile, which stops
-/// the command; Linux shows an empty folder there, which reads as no profile.
+/// The main checkout is closed to the gates, and the guards one of them runs still pass there.
 #[test]
-fn a_gate_that_reads_the_main_checkouts_profile_is_told_it_cannot() {
+fn a_gate_that_reads_the_main_checkouts_profile_still_passes() {
     if nested() {
         return;
     }
@@ -842,15 +841,7 @@ fn a_gate_that_reads_the_main_checkouts_profile_is_told_it_cannot() {
     let out = run(&mut command, "");
     assert_eq!(out.code, 0, "{}", out.text());
     let log = fs::read_to_string(fixture.path("wt/out.log")).expect("the gate's log");
-    assert!(log.contains("lock 0"), "{log}");
-    if cfg!(target_os = "macos") {
-        assert!(
-            log.contains("commit 2") && log.contains("cannot read"),
-            "{log}"
-        );
-    } else {
-        assert!(log.contains("commit 0"), "{log}");
-    }
+    assert!(log.contains("lock 0") && log.contains("commit 0"), "{log}");
 }
 
 /// What a sibling worktree holds on `PATH` is not reopened: another branch wrote it.

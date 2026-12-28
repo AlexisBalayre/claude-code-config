@@ -109,6 +109,19 @@ fn a_match_clones_mains_folder_and_runs_no_install() {
 }
 
 #[test]
+fn an_unreadable_main_profile_is_an_error_and_clones_nothing() {
+    let trees = Trees::new("unread-main", &["node_modules"]);
+    let config = Config::load(&trees.wt);
+    std::fs::write(trees.main.join(".claude/project.env"), b"X=\xff\n").expect("spoil");
+    let done = sync(&trees.wt, &config, Mode::Gate, copy, &trees.state);
+    assert!(
+        matches!(&done, Err(reason) if reason.contains("cannot read")),
+        "{done:?}"
+    );
+    assert!(!trees.wt.join("node_modules").exists());
+}
+
+#[test]
 fn a_virtualenv_in_main_is_installed() {
     let trees = Trees::new("venv", &["node_modules"]);
     std::fs::write(trees.main.join("node_modules/pyvenv.cfg"), "home\n").expect("venv");

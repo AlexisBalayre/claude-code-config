@@ -104,6 +104,39 @@ fn a_missing_file_still_reads_as_empty() {
     for (name, out) in guards(&repo) {
         assert_eq!(out.code, 0, "{name}: {}", out.stderr);
     }
+    // A `.claude` that links to a folder is that folder.
+    fs::remove_file(repo.join(".claude")).expect("remove the file");
+    fs::create_dir(repo.join("shared")).expect("the folder");
+    symlink(repo.join("shared"), repo.join(".claude")).expect("link");
+    for (name, out) in guards(&repo) {
+        assert_eq!(out.code, 0, "{name}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn verify_queue_needs_the_profile_to_run_alone() {
+    let (tmp, repo) = repo("env-queue");
+    spoil(&repo, Broken::NotUtf8);
+    let head = "a".repeat(40);
+    let queue = |args: &[&str]| {
+        let mut command = hook("verify-queue");
+        command
+            .args(args)
+            .env("AGENT_WORK", tmp.path().join("state"))
+            .env_remove("AGENT_WORKER");
+        call(command, &repo, "")
+    };
+    let added = queue(&["add", &head]);
+    assert_eq!(added.code, 0, "{}", added.stderr);
+    let listed = queue(&["list"]);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    assert_eq!(listed.stdout, format!("{head}\n"));
+    let run = queue(&["run"]);
+    assert_eq!(run.code, 2, "{}", run.stderr);
+    names_the_file("verify-queue run", &run);
+    let dropped = queue(&["drop", &head]);
+    assert_eq!(dropped.code, 0, "{}", dropped.stderr);
+    assert_eq!(queue(&["list"]).stdout, "");
 }
 
 #[test]
