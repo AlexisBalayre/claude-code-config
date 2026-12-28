@@ -1181,6 +1181,7 @@ fn reads_agents_md_references_from_head_not_the_checkout() {
     git(&repo.dir(), &["remote", "add", "origin", url]);
     repo.commit();
     repo.write(SKILL, &format!("{NAMED}See `AGENTS.md` §Altitude.\n"));
+    git(&repo.dir(), &["add", "-A"]);
     let out = repo.check("HEAD");
     assert_eq!(out.code, 0, "uncommitted: {}", out.stderr);
 }
@@ -1192,12 +1193,17 @@ fn an_agents_md_section_is_a_heading_named_by_its_first_word() {
     repo.write(SHIPPED, list);
     let url = "https://github.com/Owner/name";
     git(&repo.dir(), &["remote", "add", "origin", url]);
-    let text = "See `AGENTS.md` §Testing and `AGENTS.md` §Git workflow.\n";
+    let text = "See `AGENTS.md` §Testing, `AGENTS.md` §Git workflow and `AGENTS.md` §Convention.\n";
     repo.write(SKILL, &format!("{NAMED}{text}"));
     repo.write(MANIFEST, &manifest("1.3.0"));
     repo.commit();
     let out = repo.check("HEAD^1");
     assert!(out.stderr.contains("AGENTS.md §Testing"), "{}", out.text());
+    assert!(
+        out.stderr.contains("AGENTS.md §Convention:"),
+        "{}",
+        out.text()
+    );
     assert!(!out.stderr.contains("AGENTS.md §Git"), "{}", out.stderr);
 }
 

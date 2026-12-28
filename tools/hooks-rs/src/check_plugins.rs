@@ -299,7 +299,8 @@ fn agents_references(head: &str, found: &mut Vec<String>) {
         };
         let path = path.split_once(':').map_or(path, |(_, path)| path);
         for named in reference.captures_iter(text) {
-            if !template.contains(&format!("\n## {}", &named[1])) {
+            let mut headings = template.lines().filter_map(|line| line.strip_prefix("## "));
+            if !headings.any(|heading| heading.split_whitespace().next() == Some(&named[1])) {
                 found.push(format!(
                     "{}:{number}: AGENTS.md §{}: `claude-hooks init` writes no such section",
                     path.escape_debug(),
