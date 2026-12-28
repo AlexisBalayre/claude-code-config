@@ -75,8 +75,32 @@ fn a_comment_holding_a_leak_is_refused_by_its_kind_and_never_repeated() {
             assert!(!reason.contains(leak), "{reason}");
         }
     }
-    for mount in ["/var", "/System/Volumes/Data", "/mnt/c"] {
-        let command = format!("gh pr comment 5 --body 'at {mount}{HOME_PATH}'");
+    // What stands before a home path and is no relative path: a mount or another parent, an
+    // option, emphasis, an escape, a colour code or a link's bracket.
+    for before in [
+        "/var",
+        "/System/Volumes/Data",
+        "/mnt/c",
+        "/usr",
+        "/export",
+        "/c",
+        "cc -I",
+        "cc -L",
+        "_",
+        "\u{1b}[36m",
+        "\u{1b}[1;36m",
+        "\\u000a",
+        "[log](",
+        "see(/usr",
+        "see[/usr",
+        "open(",
+        "(-I",
+        "\u{1b}[2K",
+        "[36m",
+        "-F body=@",
+        "../..",
+    ] {
+        let command = format!("gh pr comment 5 --body 'at {before}{HOME_PATH}'");
         let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("holding a path"), "{reason}");
     }
@@ -118,6 +142,14 @@ fn a_clean_comment_and_every_other_call_pass() {
             concat!("/ho", "me/c")
         ),
         format!("gh pr comment 5 --body ui{}", concat!("/ho", "me/c")),
+        format!(
+            "gh pr comment 5 --body 'see my-app{h}, app/[locale]{h}, app/(shop){h}, @{h} (src{h})'",
+            h = concat!("/ho", "me/x")
+        ),
+        format!(
+            "gh pr comment 5 --body 'https://github.com/o/r/blob/main/src{h} http://x.test/src{h}'",
+            h = concat!("/ho", "me/x")
+        ),
     ] {
         assert_eq!(bash(&work, &command), None, "{command}");
     }
@@ -140,6 +172,7 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "echo \"$(gh api graphql -f query='mutation($b:String!){addPullRequestReviewThreadReply(input:{body:$b}){clientMutationId}}' -f b=ok)\"",
         "echo \"$(gh issue -R $(cat repo) comment 5 --body ok)\"",
         "echo \"$(gh api -f body=')' repos/o/r/issues/5/comments)\"",
+        "echo \"$(gh api -f body=\")\" repos/o/r/issues/5/comments)\"",
         "echo \"$(gh api repos/o/r/issues/$(cat n)/comments -f body=ok)\"",
         "echo \"$(gh api -f body=a\\) repos/o/r/issues/5/comments)\"",
     ] {

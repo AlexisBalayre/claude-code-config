@@ -56,21 +56,46 @@ pub fn leak_kind(text: &str) -> Option<&'static str> {
     })
 }
 
-/// The path rule for a comment, where one that follows a name, as in `src/home/x`, is a
-/// repository's own folder. An escaped newline or tab is no name, and a system mount that
-/// holds the home folders is part of the path.
+/// The path rule for a comment, where one inside a relative path, as in `src/home/x`, is a
+/// repository's own folder.
 fn home_path(text: &str) -> bool {
     let regex = Regex::new(LEAKS[0].1).expect("the path rule");
-    let found = regex.find_iter(text).any(|found| {
-        let before = &text[..found.start()];
-        !before.ends_with(|c: char| c.is_ascii_alphanumeric() || "._-".contains(c))
-            || ["\\n", "\\r", "\\t", "/var", "/System/Volumes/Data"]
-                .iter()
-                .any(|prefix| before.ends_with(prefix))
-            // A Windows drive under WSL, `/mnt/c`.
-            || before.get(..before.len().saturating_sub(1)).is_some_and(|rest| rest.ends_with("/mnt/"))
-    });
+    let found = regex
+        .find_iter(text)
+        .any(|found| !in_relative_path(&text[..found.start()]));
     found
+}
+
+/// Whether the path characters that end `before` read as a relative path or a web address. What
+/// is unclear does not.
+fn in_relative_path(before: &str) -> bool {
+    let head =
+        before.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || "._-/@()[]~+".contains(c));
+    let mut run = &before[head.len()..];
+    // `](/x` and `f(/x` open a path of their own.
+    for open in ["(/", "[/"] {
+        if let Some(at) = run.rfind(open) {
+            run = &run[at + 1..];
+        }
+    }
+    if run.starts_with("//") && (head.ends_with("http:") || head.ends_with("https:")) {
+        return true;
+    }
+    // After a backslash or a terminal's escape byte, the run is the tail of a code.
+    if head.ends_with(|c: char| c == '\\' || c.is_control() && !c.is_whitespace()) {
+        return false;
+    }
+    let run = run.trim_start_matches(['(', '[']);
+    // The end of a colour code, as `36m`.
+    let colour = run
+        .strip_suffix('m')
+        .is_some_and(|code| !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit()));
+    // `@/` is an import alias, `=@/` names a file.
+    run == "@" && !head.ends_with('=')
+        || !colour
+            && !run.starts_with(['-', '/'])
+            && !run.ends_with(['(', '['])
+            && run.contains(|c: char| c.is_ascii_alphanumeric())
 }
 
 /// The text to read, and what to read it for.
