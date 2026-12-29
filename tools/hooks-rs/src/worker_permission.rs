@@ -142,6 +142,14 @@ pub(crate) fn basename(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
+/// Whether the word names a shell, by a path or not; macOS finds `BASH` as `bash`.
+pub(crate) fn is_shell(word: &str) -> bool {
+    matches!(
+        basename(word).to_ascii_lowercase().as_str(),
+        "bash" | "sh" | "zsh" | "dash" | "ksh" | "fish" | "csh" | "tcsh" | "rbash" | "ash" | "mksh"
+    )
+}
+
 /// The text with each character outside printable ASCII as a `\uXXXX` escape: a bidi or format
 /// character would show the lead one call while another runs, and a control byte could start a
 /// line of its own in the lead's inbox. JSON stays the same JSON, since only its strings hold
@@ -818,28 +826,16 @@ pub fn run_secrets() {
                 .any(|word| matches!(word, "function" | "eval"))
         })
         || words.as_ref().is_some_and(|words| {
-            // Any option may stand before the `-c`, and macOS finds `BASH` as `bash`.
+            // Any option may stand before the `-c`.
             words.iter().enumerate().any(|(at, word)| {
-                matches!(
-                    basename(word).to_ascii_lowercase().as_str(),
-                    "bash"
-                        | "sh"
-                        | "zsh"
-                        | "dash"
-                        | "ksh"
-                        | "fish"
-                        | "csh"
-                        | "tcsh"
-                        | "rbash"
-                        | "ash"
-                        | "mksh"
-                ) && words[at + 1..].iter().any(|arg| {
-                    // fish takes any prefix of `--command` and `-c'code'` or `-C`.
-                    inline_code("sh", arg)
-                        || arg.starts_with("--")
-                        || arg.starts_with("-c")
-                        || arg.strip_prefix('-').is_some_and(|f| f.contains('C'))
-                })
+                is_shell(word)
+                    && words[at + 1..].iter().any(|arg| {
+                        // fish takes any prefix of `--command` and `-c'code'` or `-C`.
+                        inline_code("sh", arg)
+                            || arg.starts_with("--")
+                            || arg.starts_with("-c")
+                            || arg.strip_prefix('-').is_some_and(|f| f.contains('C'))
+                    })
             })
         });
     let plain = !command.contains('#') && !unreadable && words.is_some();
