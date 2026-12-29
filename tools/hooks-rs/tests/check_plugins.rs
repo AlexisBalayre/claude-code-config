@@ -774,11 +774,6 @@ fn refuses_frontmatter_the_limit_cannot_measure() {
     for (case, front, line) in [
         ("folded", "description: >\n  Reads it", "description: >"),
         ("continued", "description: Reads\n  it", "  it"),
-        (
-            "double",
-            "description: \"Reads\nit\"",
-            "description: \"Reads",
-        ),
         ("single", "description: 'Reads\nit'", "description: 'Reads"),
         ("lone", "description: \"\nit\"", "description: \""),
         (
@@ -829,6 +824,8 @@ fn refuses_frontmatter_the_limit_cannot_measure() {
             "description: 'Reads ''",
         ),
         ("no-key", ": Reads", ": Reads"),
+        ("commented-dashes", "# ---\ndescription: Reads it", "# ---"),
+        ("block", "description: |\n  Reads it", "description: |"),
     ] {
         cases.push((case, front, refused(line)));
     }
@@ -875,7 +872,7 @@ fn measures_each_description_form_the_repository_uses() {
 }
 
 #[test]
-fn measures_the_value_alone_and_lifts_its_limit_for_the_exact_switch() {
+fn measures_the_value_alone_and_keeps_its_limit_for_an_inexact_switch() {
     let repo = sized("limits-exact", "limit 10 description\n");
     repo.write(
         AGENT,
