@@ -4926,6 +4926,11 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
         "{}",
         out.text()
     );
+    assert!(
+        out.text().contains("claude-hooks app-token"),
+        "{}",
+        out.text()
+    );
 
     let config = fixture.work.join("gh-config");
     assert_eq!(
@@ -5040,6 +5045,13 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     }
     let prompt = launch("w5-1.prompt.md");
     assert!(prompt.contains("ask the lead to mark it ready"), "{prompt}");
+    for part in [
+        "A 401 from `gh`",
+        "ask the lead to run `claude-hooks app-token`",
+        "`claude-hooks workers` is running",
+    ] {
+        assert!(prompt.contains(part), "{part}: {prompt}");
+    }
 
     // Neither the token nor the JSON web token is in an argument, a file the launch writes or
     // what it says: `eyJ` starts every JSON web token.
@@ -5282,6 +5294,31 @@ fn a_launch_with_an_app_refuses_what_would_give_the_worker_the_users_token() {
     ));
     let out = fixture.launch(&["w5-1"]);
     assert_eq!(out.code, 0, "{}", out.text());
+}
+
+#[test]
+fn a_failed_mint_stops_a_launch_only_with_no_usable_token() {
+    let fixture = app_fixture("app-kept");
+    let renew = || run(&mut fixture.verb("app-token", &[]), "");
+    assert_eq!(renew().code, 0);
+    write(
+        &fixture.root.join("curl.answer"),
+        r#"{"message":"Not Found"}"#,
+    );
+    let hosts = fixture.work.join("gh-config/hosts.yml");
+
+    age(&hosts, 56);
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 2, "{}", out.text());
+    assert!(out.text().contains("could not be made"), "{}", out.text());
+
+    age(&hosts, 40);
+    assert_eq!(renew().code, 2);
+    let out = fixture.launch(&["w5-1"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    for part in ["could not be made", "Not Found", "earlier mint"] {
+        assert!(out.text().contains(part), "{part}: {}", out.text());
+    }
 }
 
 #[test]

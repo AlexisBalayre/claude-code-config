@@ -395,7 +395,7 @@ fn agent_socket(config: &Config) -> Result<Option<String>, String> {
 /// environment is the tmux server's, which the launcher does not see.
 const WITHOUT_TOKENS: &str = r#"for name in $(env | sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=(gh[pousr]_|github_pat_).*/\1/p'); do unset "$name"; done; unset GH_TOKEN GITHUB_TOKEN; exec "$@""#;
 
-const BOT_PROMPT: &str = "\nYour `gh` posts as the project's bot: never run `gh pr ready` or resolve a review thread; ask the lead to mark it ready, or to resolve the thread.\n";
+const BOT_PROMPT: &str = "\nYour `gh` posts as the project's bot: never run `gh pr ready` or resolve a review thread; ask the lead to mark it ready, or to resolve the thread. A 401 from `gh` means the bot's token, which lasts an hour, expired and nothing is renewing it: ask the lead to run `claude-hooks app-token` and to check that `claude-hooks workers` is running, then run the call again; if it still fails, tell the lead.\n";
 
 /// What a launch adds with `GITHUB_APPROVERS` set: whom to ask, and what a comment is worth.
 fn ask_prompt(logins: &[String], place: &str) -> String {
@@ -1109,8 +1109,13 @@ pub fn run(args: &[String]) {
         let work = Path::new(&work);
         bot_denies = app_token::worker_denies(&main, work, &config, &settings)
             .unwrap_or_else(|error| refuse(&error));
-        app_token::refresh(&main, work, id)
-            .unwrap_or_else(|error| refuse(&format!("the bot's token could not be made: {error}")));
+        app_token::refresh(&main, work, id).unwrap_or_else(|error| {
+            let error = format!("the bot's token could not be made: {error}");
+            if app_token::token(work, app_token::USE_WITHIN).is_none() {
+                refuse(&error);
+            }
+            eprintln!("worker-launch: {error}; it goes on with the token of an earlier mint, which may have only minutes left: `.claude/bin/claude-hooks app-token` renews it");
+        });
         if watch::down(&main, work) {
             eprintln!(
                 "worker-launch: the bot's token lasts an hour; {}",
