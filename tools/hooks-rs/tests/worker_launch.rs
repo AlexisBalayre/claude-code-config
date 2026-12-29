@@ -5045,7 +5045,13 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     }
     let prompt = launch("w5-1.prompt.md");
     assert!(prompt.contains("ask the lead to mark it ready"), "{prompt}");
-    assert!(prompt.contains("A 401 from `gh`"), "{prompt}");
+    for part in [
+        "A 401 from `gh`",
+        "ask the lead to run `claude-hooks app-token`",
+        "`claude-hooks workers` is running",
+    ] {
+        assert!(prompt.contains(part), "{part}: {prompt}");
+    }
 
     // Neither the token nor the JSON web token is in an argument, a file the launch writes or
     // what it says: `eyJ` starts every JSON web token.
