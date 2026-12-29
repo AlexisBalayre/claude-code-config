@@ -1245,10 +1245,18 @@ fn an_agents_md_section_is_a_heading_named_by_its_first_word() {
     let text = "See `AGENTS.md` §Testing, `AGENTS.md` §Git workflow and `AGENTS.md` §Convention.\n";
     // Only a path through a named folder is another file than the root's.
     let paths = "See `skeleton/AGENTS.md` §Role and `../../AGENTS.md` §Deploys.\n";
-    repo.write(SKILL, &format!("{NAMED}{text}{paths}"));
+    // The first starts its line, where no character stands before the name.
+    let starts = "AGENTS.md §Releases says so.\nSee ./AGENTS.md §Rollbacks.\n";
+    repo.write(SKILL, &format!("{NAMED}{text}{paths}{starts}"));
     repo.write(MANIFEST, &manifest("1.3.0"));
     repo.commit();
     let out = repo.check("HEAD^1");
+    assert!(out.stderr.contains("AGENTS.md §Releases"), "{}", out.text());
+    assert!(
+        out.stderr.contains("AGENTS.md §Rollbacks"),
+        "{}",
+        out.text()
+    );
     assert!(out.stderr.contains("AGENTS.md §Deploys"), "{}", out.text());
     assert!(!out.stderr.contains("§Role"), "{}", out.stderr);
     assert!(out.stderr.contains("AGENTS.md §Testing"), "{}", out.text());
