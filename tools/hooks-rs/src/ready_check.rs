@@ -265,7 +265,7 @@ pub(crate) fn gh_json_within(args: &[&str], limit: Duration) -> Result<Value, St
     parsed(args, out)
 }
 
-fn parsed(args: &[&str], out: std::io::Result<Output>) -> Result<Value, String> {
+pub(crate) fn parsed(args: &[&str], out: std::io::Result<Output>) -> Result<Value, String> {
     let call = format!("gh {} {}", args[0], args[1]);
     let out = out.map_err(|error| format!("{call}: {error}"))?;
     if !out.status.success() {
@@ -479,8 +479,12 @@ pub(crate) fn small_skip_set() -> bool {
 /// The logins whose 👎 rules a finding a false positive, lowercased, each with one leading `@`
 /// dropped: none unless the default branch's profile lists them in `REVIEW_DISLIKE_LOGINS`.
 pub(crate) fn dislike_logins() -> Vec<String> {
-    default_setting("REVIEW_DISLIKE_LOGINS")
-        .unwrap_or_default()
+    logins(&default_setting("REVIEW_DISLIKE_LOGINS").unwrap_or_default())
+}
+
+/// The logins a setting lists, lowercased, each with one leading `@` dropped.
+pub(crate) fn logins(listed: &str) -> Vec<String> {
+    listed
         .to_lowercase()
         .split(|c: char| c == ',' || c.is_whitespace())
         .map(|login| login.strip_prefix('@').unwrap_or(login))

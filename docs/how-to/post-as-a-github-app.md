@@ -33,6 +33,17 @@ The lead writes through [`claude-hooks post`](../../plugins/guards/docs/commands
 `gh pr ready`, resolving a review thread, `@claude review`, approvals and merges stay yours.
 A write to another repository is yours too: run it in your own terminal.
 
+## Answer on GitHub
+
+With the bot on, you can also approve a plan, answer a question or ask for a change on the worker's issue or PR.
+
+1. Relaunch every running worker first: one launched before the App holds your login.
+2. Set `GITHUB_APPROVERS` to your login, and any other whose word counts, in the main checkout's `.claude/project.env`.
+3. Restart the `watch` window. Only comments posted after its first cycle count.
+
+Reply to the bot's comment in a new comment, without editing it. A comment that is exactly `/approve-plan` approves the newest plan on the issue; any other comment is feedback. A `needs-answer` label marks a thread that waits for you.
+Merges, grants, force pushes, settings or hook changes and anything private stay in the terminal. [What it leaves open](../explanation/security-model.md).
+
 ## The paid review
 
 The review runs for a PR the bot opens or marks ready only when the repository variable `REVIEW_APP_BOT` names it: see [the App the agents post as](use-the-ci-review.md#a-github-app-the-agents-post-as).

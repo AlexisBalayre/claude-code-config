@@ -82,6 +82,9 @@ impl Repo {
 
     // Drops a deleted branch's line from the approved-plans file.
     fn unlist_plan(&self, branch: &str) {
+        if let Some(work) = crate::common::agent_work(".") {
+            crate::thread::drop_record(&work, branch);
+        }
         // A line holds its checkout's push URL.
         let Ok(url) = git_loud(&["remote", "get-url", "--push", "origin"]) else {
             eprintln!("Kept {branch}'s line in approved-plans: origin has no push URL here");

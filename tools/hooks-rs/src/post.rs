@@ -47,10 +47,14 @@ fn words(text: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// Whether `body` asks for the paid review.
+pub(crate) fn review_ask(body: &str) -> bool {
+    matches!(body, "@claude review" | "@claude review full")
+}
+
 /// Whether the `gh pr comment` of `words` only asks for the paid review, which counts from a
 /// person alone.
 fn asks_review(words: &[String]) -> bool {
-    let review = |body: &str| matches!(body, "@claude review" | "@claude review full");
     let mut bodies = 0;
     let mut words = words.iter().skip_while(|word| *word != "comment").skip(1);
     while let Some(word) = words.next() {
@@ -58,8 +62,8 @@ fn asks_review(words: &[String]) -> bool {
             "-R" | "--repo" => {
                 words.next();
             }
-            "-b" | "--body" if words.next().is_some_and(|body| review(body)) => bodies += 1,
-            word if word.strip_prefix("--body=").is_some_and(review) => bodies += 1,
+            "-b" | "--body" if words.next().is_some_and(|body| review_ask(body)) => bodies += 1,
+            word if word.strip_prefix("--body=").is_some_and(review_ask) => bodies += 1,
             word if word.starts_with("--repo=") || word.bytes().all(|c| c.is_ascii_digit()) => {}
             _ => return false,
         }

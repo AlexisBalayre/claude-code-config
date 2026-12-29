@@ -5636,6 +5636,27 @@ fn an_mcp_config_leaves_the_bots_gh_folder() {
 }
 
 #[test]
+fn a_worker_is_told_whom_to_ask_only_with_approvers_listed() {
+    let fixture = app_fixture("app-approvers");
+    let told = |settings: &str| {
+        fixture.project_env(&format!("{APP}{settings}"));
+        let out = run(&mut fixture.command(&["w5-1"]), "");
+        assert_eq!(out.code, 0, "{}", out.text());
+        fixture.record(&fixture.work.join("launch/w5-1.prompt.md"))
+    };
+    let prompt = told("GITHUB_APPROVERS=\"Alice, @bob\"\n");
+    assert!(
+        prompt.contains("comment on your issue and mention @alice @bob."),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("only what the lead relays counts"),
+        "{prompt}"
+    );
+    assert!(!told("").contains("mention @"));
+}
+
+#[test]
 fn an_mcp_config_leaves_the_gh_variables_to_the_token_file() {
     let fixture = Fixture::new("token-mcp");
     fixture.worktree("issue-1");
