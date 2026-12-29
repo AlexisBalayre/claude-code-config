@@ -247,10 +247,17 @@ describe("the review's one summary comment", () => {
 
   it("spans a finding's added line range with a committable suggestion", () => {
     const ranged = { ...finding("breaks"), line: "1-2", suggestion: "fixed" };
-    const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([ranged])) }, [], "", "uno\ndos\n");
+    const partial = { ...finding("leaks"), line: "2-3", suggestion: "fixed" };
+    const single = { ...finding("drops"), line: "1" };
+    const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([ranged, partial, single])) }, [], "", "uno\ndos\n");
     expect(run.inline).toMatchObject([
       { start_line: 1, start_side: "RIGHT", line: 2, side: "RIGHT", body: expect.stringContaining("```suggestion\n") },
+      { line: 2, body: expect.stringContaining("```\nfixed\n```") },
+      { line: 1 },
     ]);
+    expect(run.inline[1].body).not.toContain("```suggestion");
+    expect(run.inline[1]).not.toHaveProperty("start_line");
+    expect(run.inline[2]).not.toHaveProperty("start_line");
   });
 
   it("lists a finding whose inline comment GitHub refused", () => {
