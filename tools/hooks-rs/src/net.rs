@@ -109,14 +109,12 @@ fn public(ip: IpAddr) -> bool {
                 || first == 100 && (64..128).contains(&second))
         }
         IpAddr::V6(ip) => {
-            let head = ip.segments()[0];
             !(ip.is_loopback()
                 || ip.is_unspecified()
                 || ip.is_multicast()
                 || ip.to_ipv4_mapped().is_some()
-                // Unique local and link local.
-                || head & 0xfe00 == 0xfc00
-                || head & 0xffc0 == 0xfe80)
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local())
         }
     }
 }

@@ -1060,15 +1060,11 @@ fn prefix(
 /// The paths of the unix sockets `table`, which is /proc/net/unix, names: not the abstract ones,
 /// nor one bound by a relative path.
 fn bound_paths(table: &str) -> impl Iterator<Item = &str> {
-    table.lines().filter_map(|line| {
-        // Seven columns, then one space, then the path, spaces and all.
-        let mut rest = line;
-        for _ in 0..7 {
-            rest = rest.trim_start_matches(' ');
-            rest = &rest[rest.find(' ')?..];
-        }
-        rest.strip_prefix(' ').filter(|path| path.starts_with('/'))
-    })
+    // The path, spaces and all, ends the line: no column before it holds a slash.
+    let path = |line: &str| line.find(" /").map(|at| at + 1);
+    table
+        .lines()
+        .filter_map(move |line| Some(&line[path(line)?..]))
 }
 
 /// The `bwrap` arguments that put /dev/null over each unix socket of the host, but those in
@@ -1097,18 +1093,15 @@ fn socket_masks(keep: &Path) -> std::io::Result<Vec<String>> {
 /// past the proxy too: see `net`'s probe.
 fn canaries(words: &[String], scratch: &Path, net: Option<&Net>) -> Result<(), String> {
     let outside = scratch_dir("chc")?;
-    let listener = std::net::TcpListener::bind("127.0.0.1:0");
-    let listener = match net {
-        Some(net) => Some((net, listener.map_err(|error| error.to_string())?)),
-        None => None,
-    };
-    let probe = match &listener {
-        Some((net, listener)) => {
-            let at = listener.local_addr().map_err(|error| error.to_string())?;
-            vec![net.exe.display().to_string(), at.to_string()]
-        }
-        None => Vec::new(),
-    };
+    // Held until the script ends: it is what the code must not reach.
+    let mut listener = None;
+    let mut probe = Vec::new();
+    if let Some(net) = net {
+        let text = |error: std::io::Error| error.to_string();
+        let held = listener.insert(std::net::TcpListener::bind("127.0.0.1:0").map_err(text)?);
+        let at = held.local_addr().map_err(text)?;
+        probe = vec![net.exe.display().to_string(), at.to_string()];
+    }
     let (secret, written) = (outside.join("secret"), outside.join("written"));
     let ran = std::fs::write(&secret, "canary\n").map_err(|error| error.to_string());
     let script = r#"cat "$1" >/dev/null 2>&1 && { echo "it read a file outside" >&2; exit 1; }
