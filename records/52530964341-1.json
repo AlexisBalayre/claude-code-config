@@ -1,0 +1,128 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-29T13:32:24.955Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52530964341",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52530964341",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0c0c5403d50a88ec4a20127dbbfa195f7d4d26ff",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 688,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "qa",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "4 changed lines in 2 files, but the pin changes which binary every install runs."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The pin selects a downloaded executable that runs as session hooks."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Release and versioning rules around a small pin bump."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/guards/PIN",
+      "line": "1",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-watch-after-upgrade",
+      "description": "Installing v4.2.0 while a v4.1.0 `claude-hooks watch` window is running makes a healthy watch show as down. v4.1.0 writes its beat to `<state dir>/watch.beat`; v4.2.0's `watch::down` reads only `<state dir>/logs/watch.beat` (tools/hooks-rs/src/watch.rs:54, moved by #669) and treats a missing file as down. The running watch keeps its old code in memory, so it keeps writing the old path. Consequences: `board` prints `WATCH down` (tools/hooks-rs/src/board.rs:723-725), the inbox can get one `WATCH down` line (board.rs:461-468), and `claude-hooks workers` replaces the window (tools/hooks-rs/src/lead.rs:190-198). Not important because it happens once per upgrade, the message names the command that fixes it, and that restart is needed anyway to run the new watch code. A line in the PR body or release notes, 'rerun `claude-hooks workers` after the setup', would cover it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/hooks/hooks.json",
+      "line": "95-104",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "no-pin-lag-warning",
+      "description": "No hook tells an install that its binary lags the pin. `plugins/guards/docs/commands/pin-check.md:3` says the plugin names `pin-check` under `SessionStart` 'once its pin moves to a release that ships it'. The previous pin, v4.1.0, already shipped it (the v4.1.0..v4.2.0 diff of main.rs adds only `app-token` and `post`), yet SessionStart still runs only `source-check` and `post-compact-state`. So a plugin update to 1.7.26 leaves the v4.1.0 binary in place, with no `pin-check` warning, until someone reruns `scripts/claude-hooks-setup`. The same applies to a revert of the pin. The PR body's 'every install of the guards plugin moves to the v4.2.0 binary' holds only after that rerun. This PR neither causes nor worsens it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/README.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "stale-readme-released-binary",
+      "description": "The README says the git hook hashes \"both the main checkout's `project.env` (what a current binary reads) and the one of the checkout it fires in (what the released binary still reads)\". The pinned release no longer reads the firing checkout's copy. Commit 11cbd90 (\"fix(hooks-rs): read the gates' command keys from the main checkout, with no environment fallback (#364)\") is already in v4.1.0 (`git merge-base 11cbd90 v4.1.0` returns 11cbd904c2ab9bad13d848c0799dc08bde702293), so it is also in v4.2.0. This PR did not make the sentence stale. `plugins/guards/scripts/claude-hooks-setup` line 88 words it correctly: \"a released binary older than that reads the firing checkout's own\". Replace \"what the released binary still reads\" with \"what a binary older than that reads\".",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.7565209000000004,
+  "duration_ms": 83904,
+  "num_turns": 11,
+  "tokens": {
+    "input": 8,
+    "output": 8082,
+    "cache_read": 147974,
+    "cache_creation": 32368,
+    "total": 188432
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 22,
+      "output": 12068,
+      "cache_read": 292417,
+      "cache_creation": 73010,
+      "cost_usd": 0.3810427
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 34,
+      "output": 11992,
+      "cache_read": 579186,
+      "cache_creation": 203933,
+      "cost_usd": 1.3754782
+    }
+  ],
+  "permission_denials": []
+}
