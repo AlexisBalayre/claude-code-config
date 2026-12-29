@@ -222,13 +222,16 @@ impl Thread {
         gh(&args, None)
     }
 
-    /// The comment `id`, null when GitHub holds none.
+    /// The comment `id`, null when GitHub holds none: it fails that query.
     fn comment(&self, id: &str) -> Result<Value, String> {
         let query = format!(
             "query($id:ID!){{node(id:$id){{... on IssueComment{{{COMMENT_FIELDS} \
              issue{{number}} repository{{nameWithOwner}}}}}}}}"
         );
-        Ok(self.graphql(&query, &[("id", id)])?["data"]["node"].take())
+        match self.graphql(&query, &[("id", id)]) {
+            Err(error) if error.contains("Could not resolve to a node") => Ok(Value::Null),
+            found => Ok(found?["data"]["node"].take()),
+        }
     }
 
     fn bot_token(&self) -> Result<String, String> {
@@ -236,9 +239,11 @@ impl Thread {
             .ok_or_else(|| format!("the bot's token is stale or missing; {RENEWER}"))
     }
 
-    fn plan(&self, number: &str, file: &str) -> Result<(), String> {
-        let key = leading_issue(number).filter(|key| *key == number);
-        let key = key.ok_or("the issue is its number")?;
+    fn plan(&self, worktree: &str, file: &str) -> Result<(), String> {
+        let key = worktree_issue(worktree).filter(|_| {
+            !worktree.contains('/') && self.main.join(".worktrees").join(worktree).is_dir()
+        });
+        let key = key.ok_or("name the worker's worktree, issue-<N> or issue-<N>-<slug>")?;
         if ticket_id(&self.config, key).is_some() {
             return Err("the ticket is another tracker's: approve the plan in the terminal".into());
         }
@@ -281,11 +286,12 @@ impl Thread {
         ) else {
             return Err("GitHub answered no comment".into());
         };
-        let record = json!({"id": id, "createdAt": created, "body": body});
+        // The record is the issue's: this tells the lead which of its workers was approved.
+        let record = json!({"id": id, "createdAt": created, "body": body, "worktree": worktree});
         std::fs::create_dir_all(self.work.join("logs/threads"))
             .and_then(|()| write_nofollow(&record_file, record.to_string().as_bytes()))
             .map_err(|error| format!("{}: {error}", record_file.display()))?;
-        println!("thread: plan {id} posted and recorded for #{key}");
+        println!("thread: plan {id} posted and recorded for {worktree} on #{key}");
         Ok(())
     }
 
@@ -469,21 +475,25 @@ impl Thread {
         if plan.is_null() || edited(&plan) || plan["body"] != record["body"] {
             return Err("the plan was deleted or edited: post it again".into());
         }
-        Ok(format!("APPROVED {}", clean(id)))
+        let worktree = record["worktree"].as_str();
+        let worktree = worktree.ok_or("the plan record names no worktree")?;
+        Ok(format!("APPROVED {} {}", clean(id), clean(worktree)))
     }
 }
 
 pub fn run(args: &[String]) {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args[..] {
-        ["plan", issue, file] => Thread::open().and_then(|thread| thread.plan(issue, file)),
+        ["plan", worktree, file] => Thread::open().and_then(|thread| thread.plan(worktree, file)),
         ["poll"] => Thread::open().and_then(|thread| thread.poll()),
         ["read", issue, number, id] => Thread::open()
             .and_then(|thread| thread.read(issue, number, id))
             .map(|text| println!("{text}")),
-        _ => Err("usage: claude-hooks thread plan <issue> <file> | poll | \
+        _ => Err(
+            "usage: claude-hooks thread plan <worktree> <file> | poll | \
                   read <issue> <number> <comment-id>"
-            .into()),
+                .into(),
+        ),
     };
     if let Err(message) = done {
         eprintln!("thread: {message}");

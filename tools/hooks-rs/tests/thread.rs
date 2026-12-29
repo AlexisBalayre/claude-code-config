@@ -41,7 +41,7 @@ for arg in "$@"; do case "$arg" in
   */labels*) echo '[]'; exit 0 ;;
 esac; done
 [ "$1 $2" = "pr list" ] && file=pr-list.json
-[ -f "$file" ] || {{ echo "Could not resolve to a node" >&2; exit 1; }}
+[ -f "$file" ] || {{ echo "gh: Could not resolve to a node with the global id" >&2; exit 1; }}
 cat "$file"
 "#,
             fixture.path("gh").display()
@@ -319,7 +319,8 @@ fn a_reply_counts_only_as_written_by_a_listed_account_on_the_workers_thread() {
 fn planned(test: &str) -> (Fixture, Value, Value) {
     let fixture = Fixture::new(test);
     let plan = bot(PLAN_AT, "the plan, @alice");
-    let record = json!({"id": "P1", "createdAt": PLAN_AT, "body": plan["body"]});
+    let record =
+        json!({"id": "P1", "createdAt": PLAN_AT, "body": plan["body"], "worktree": "issue-1"});
     write(&fixture.path("work/logs/threads/1"), &record.to_string());
     let mut plan = plan;
     plan["id"] = "P1".into();
@@ -332,7 +333,10 @@ fn planned(test: &str) -> (Fixture, Value, Value) {
 fn approve_plan_approves_the_newest_plan_alone() {
     let (fixture, plan, approval) = planned("thread-approve");
     let out = fixture.read(1, &approval);
-    assert_eq!((out.code, out.stdout.as_str()), (0, "APPROVED P1\n"));
+    assert_eq!(
+        (out.code, out.stdout.as_str()),
+        (0, "APPROVED P1 issue-1\n")
+    );
 
     let wordy = comment("C2", "alice", AFTER, "/approve-plan but rename it");
     let out = fixture.read(1, &wordy);
@@ -350,7 +354,7 @@ fn approve_plan_approves_the_newest_plan_alone() {
     changed["body"] = "another plan".into();
     fixture.node(1, &changed);
     fixture.refused(1, &approval, "deleted or edited");
-    fixture.serve("node-P1", &json!({"data": {"node": null}}));
+    std::fs::remove_file(fixture.path("gh/node-P1.json")).expect("delete the plan");
     fixture.refused(1, &approval, "deleted or edited");
 
     std::fs::remove_file(fixture.path("work/logs/threads/1")).expect("remove the record");
@@ -382,21 +386,31 @@ fn plan_posts_as_the_bot_and_records_what_github_answers() {
     write(&file, "The plan, @alice.\n");
     // A failed post must leave no earlier plan to approve.
     write(&fixture.path("work/logs/threads/1"), "{}");
-    let out = fixture.run(&["plan", "1", &file.display().to_string()]);
+    let out = fixture.run(&["plan", "issue-1", &file.display().to_string()]);
     assert_eq!(out.code, 2, "{}", out.stderr);
     assert!(!fixture.path("work/logs/threads/1").exists());
     fixture.serve(
         "post",
         &json!({"node_id": "P9", "created_at": PLAN_AT, "body": "as stored"}),
     );
-    let out = fixture.run(&["plan", "1", &file.display().to_string()]);
+    // The issue's second worktree: the record says which worker the plan is for.
+    std::fs::create_dir_all(fixture.0.repo.join(".worktrees/issue-1-slug")).expect("make it");
+    let out = fixture.run(&["plan", "issue-1-slug", &file.display().to_string()]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     let record: Value =
         serde_json::from_str(&fixture.text("work/logs/threads/1")).expect("the record");
     assert_eq!(
         record,
-        json!({"id": "P9", "createdAt": PLAN_AT, "body": "as stored"})
+        json!({"id": "P9", "createdAt": PLAN_AT, "body": "as stored", "worktree": "issue-1-slug"})
     );
+    for name in ["1", "issue-2", "x/issue-1"] {
+        let out = fixture.run(&["plan", name, &file.display().to_string()]);
+        assert!(
+            out.stderr.contains("the worker's worktree"),
+            "{}",
+            out.stderr
+        );
+    }
     let calls = fixture.text("gh/calls");
     assert!(calls.contains("\nBOT api repos/o/r/issues/1/comments -f body=The plan"));
 }
@@ -432,7 +446,7 @@ fn plan_refuses_a_file_a_worker_can_write_a_leak_and_an_unannounced_plan() {
     for (name, text, why) in cases {
         let file = fixture.path(name);
         write(&file, &text);
-        let out = fixture.run(&["plan", "1", &file.display().to_string()]);
+        let out = fixture.run(&["plan", "issue-1", &file.display().to_string()]);
         assert_eq!(out.code, 2, "{name}: {}", out.stderr);
         assert!(out.stderr.contains(why), "{name}: {}", out.stderr);
     }
@@ -548,6 +562,6 @@ fn another_trackers_ticket_is_read_on_its_pr_alone() {
     assert_eq!(fixture.text("work/lead-inbox.txt"), "COMMENT 1 7 C1\n");
     let file = fixture.path("plan.md");
     write(&file, "@alice\n");
-    let out = fixture.run(&["plan", "1", &file.display().to_string()]);
+    let out = fixture.run(&["plan", "issue-1", &file.display().to_string()]);
     assert!(out.stderr.contains("another tracker's"), "{}", out.stderr);
 }
