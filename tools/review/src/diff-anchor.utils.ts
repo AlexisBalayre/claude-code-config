@@ -59,6 +59,24 @@ export function resolveAnchor(commentable: number[], target: number): number | n
   return best;
 }
 
+/** The widest range a suggestion may replace in one commit. */
+const MAX_SPAN_LINES = 20;
+
+/**
+ * The lines a comment can span with a committable suggestion, when `line` is exactly `N` or
+ * `N-M`, no wider than the cap, and the diff adds every one of them. GitHub also accepts a span
+ * whose unchanged middle lines are hunk context, which a suggestion would then rewrite.
+ */
+export function committableSpan(line: string | null, commentable: number[]): { from: number; to: number } | null {
+  const match = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(line ?? "");
+  if (!match) return null;
+  const from = Number(match[1]);
+  const to = Number(match[2] ?? from);
+  if (to < from || to - from >= MAX_SPAN_LINES) return null;
+  for (let at = from; at <= to; at++) if (!commentable.includes(at)) return null;
+  return { from, to };
+}
+
 /** The line a finding points at; a range such as `105-107` anchors at its start. */
 export function trueLine(line: string | null): number | null {
   const match = /^\s*(\d+)/.exec(line ?? "");

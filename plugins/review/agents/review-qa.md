@@ -13,13 +13,13 @@ Your question is "would the suite notice if this change broke". The orchestrator
 
 A test that runs the path but asserts nothing the revert changes does not count (a hand-built row hides a dropped SELECT column). On a review, settle it by reading and tracing the assertions, never by applying the revert or editing any file, since the other reviewers read the same files while you work. A `Test adequacy:` finding's break is the revert the suite passes, so a line that is correct today concedes nothing: its tag stands.
 
-**Every arm in one pass.** Where the change adds or alters code that decides (a guard, parser, filter, query and its variables), first list each match arm, clause, set or pattern member and passed argument it adds or alters, then check each against the suite. Raise one finding per function naming every unpinned one with its mutant: an arm left for later costs the PR a round.
+**Every arm in one pass.** Where the change adds or alters code that decides (a guard, parser, filter, query and its variables), first list each match arm, clause, set or pattern member and passed argument it adds or alters, then check each against the suite. Raise one finding per function and tag, naming every unpinned one with its mutant, its `line` holding those arms' lines: an arm left for later costs the PR a round.
 
 **Edge cases.** For each changed function, try the inputs its callers can really send that its tests skip: empty, one, many, a duplicate, a missing or stale record, a concurrent second call, an error from the seam it calls, a boundary value of a limit. An input you traced to a real break is an `important` (consolidation files a real defect under `correctness`); one you could not trace is a missing test, not a defect.
 
 **The real flow.** Name the integration test that runs the changed flow end to end through the real modules (the project's integration tests, where `docs/conventions/testing.md` puts them). When none does, return one as a `nit` with its code; when the change crosses a component or package boundary and none does, tag it `important`.
 
-**Missing tests are code.** Every gap you raise carries the test that closes it, in the file and style its siblings use (read one first; `docs/conventions/testing.md` governs), as the finding's `suggestion` or, past a few lines, in its `body`.
+**Missing tests are code.** Every gap you raise carries the test that closes it, in the file and style its siblings use (read one first; `docs/conventions/testing.md` governs), in the finding's `body`, or in its `description` below `important`, which has no body. Never in `suggestion`, which replaces the flagged lines.
 
 ## Boundaries
 

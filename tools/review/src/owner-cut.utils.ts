@@ -45,8 +45,8 @@ export function standingMarkers(conversation: string): OwnerMarker[] {
   return markers;
 }
 
-// Overlap, not equality: an inline comment sits on the first line of its
-// finding's range, so that is the line the owner has to hand.
+// Overlap, not equality: an inline comment shows the first or the last line of
+// its finding's range, so that is the line the owner has to hand.
 function namedBy(entry: PriorImportant, markers: OwnerMarker[]): OwnerResolution | undefined {
   const ranges = lineRanges(entry.line);
   return markers.findLast(
