@@ -844,6 +844,81 @@ fn a_gate_that_reads_the_main_checkouts_profile_still_passes() {
     assert!(log.contains("lock 0") && log.contains("commit 0"), "{log}");
 }
 
+/// Which profile a `pre-commit` that a gate of a linked worktree runs reads, which `verify.md`
+/// states for each system.
+#[test]
+fn a_gates_pre_commit_reads_another_profile_on_each_system() {
+    let profile = |name: &str| {
+        format!(
+            "TEST_CMD=\"bash probe.sh\"\nSOURCE_EXTENSIONS=\"probe\"\nLINT_CMD=\"echo {name}\"\n"
+        )
+    };
+    let fixture = Fixture::new("which-profile", &profile("main-profile"));
+    // The staged file is in an index of its own: the sandbox leaves `.git` read-only.
+    let probe = r#"export GIT_INDEX_FILE="$TMPDIR/index"
+git read-tree HEAD
+git update-index --add --cacheinfo "100644,$(git rev-parse HEAD:probe.sh),x.probe"
+git diff --cached --name-only >out.log
+main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+git -C "$main" rev-parse --show-toplevel >/dev/null 2>&1 && echo named >>out.log || echo unnamed >>out.log
+[ -e "$main/.claude/project.env" ] && echo present >>out.log || echo absent >>out.log
+./hooks pre-commit >>out.log 2>&1; echo "commit $?" >>out.log
+"#;
+    write(&fixture.path("r/probe.sh"), probe);
+    write(
+        &fixture.path("r/.gitignore"),
+        "out.log\nhooks\n.worktrees/\n",
+    );
+    fixture.commit();
+
+    for (branch, at, dir) in [
+        ("outside", "../wt", "wt"),
+        ("inside", ".worktrees/x", "r/.worktrees/x"),
+    ] {
+        git(
+            &fixture.path("r"),
+            &["worktree", "add", "-q", "-b", branch, at],
+        );
+        let tree = fixture.path(dir);
+        write(&tree.join(".claude/project.env"), &profile("own-profile"));
+        git(&tree, &["commit", "-qam", "own profile"]);
+        fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), tree.join("hooks")).expect("copy");
+        let gate_log = |sandbox: &str| {
+            let mut command = hook("verify");
+            command
+                .current_dir(&tree)
+                .env("HOME", fixture.path("home"))
+                .env("VERIFY_SANDBOX", sandbox);
+            let out = run(&mut command, "");
+            assert_eq!(out.code, 0, "{dir}: {}", out.text());
+            fs::read_to_string(tree.join("out.log")).expect("the gate's log")
+        };
+
+        // With no sandbox the gate's `pre-commit` reads the main checkout's profile.
+        let log = gate_log("off");
+        assert!(log.contains("\nmain-profile x.probe\n"), "{dir}: {log}");
+        if nested() {
+            continue;
+        }
+        let log = gate_log("");
+        let found = if cfg!(target_os = "macos") {
+            "x.probe\nunnamed\npresent\n"
+        } else {
+            "x.probe\nnamed\nabsent\n"
+        };
+        assert!(log.starts_with(found), "{dir}: {log}");
+        assert!(
+            log.ends_with("All pre-commit checks passed.\ncommit 0\n"),
+            "{dir}: {log}"
+        );
+        if cfg!(target_os = "macos") {
+            assert!(log.contains("\nown-profile x.probe\n"), "{dir}: {log}");
+        } else {
+            assert!(!log.contains("-profile"), "{dir}: {log}");
+        }
+    }
+}
+
 /// What a sibling worktree holds on `PATH` is not reopened: another branch wrote it.
 #[test]
 fn a_sibling_worktrees_path_folder_stays_closed() {
