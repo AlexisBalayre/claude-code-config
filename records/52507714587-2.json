@@ -1,0 +1,93 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-29T11:18:13.077Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52507714587",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52507714587",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c6ed69e91b9f29ad4467d69fcac4f910c008708b",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 682,
+  "action": "review",
+  "reviewers_spawned": [
+    "quality",
+    "qa",
+    "requirements",
+    "simplicity"
+  ],
+  "reviewers_returned": [
+    "quality",
+    "qa",
+    "requirements",
+    "simplicity"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Two docs and two comments whose claims need checking against code and workflows."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A test row and an integration case are removed, so lost coverage had to be traced."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #673 read."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "The only added code is two test table rows."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "low",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.8598101999999999,
+  "duration_ms": 62057,
+  "num_turns": 15,
+  "tokens": {
+    "input": 10,
+    "output": 8858,
+    "cache_read": 183564,
+    "cache_creation": 56186,
+    "total": 248618
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 50,
+      "output": 21068,
+      "cache_read": 516787,
+      "cache_creation": 205229,
+      "cost_usd": 0.8598101999999999
+    }
+  ],
+  "permission_denials": []
+}
