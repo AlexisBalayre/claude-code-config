@@ -114,6 +114,35 @@ fn a_missing_file_still_reads_as_empty() {
 }
 
 #[test]
+#[allow(unsafe_code)]
+fn verify_names_the_file_in_a_folder_it_may_not_search() {
+    // Root searches it anyway.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let (tmp, repo) = repo("env-unsearchable");
+    // Committed, so that a profile taken for missing is refused.
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "profile"]);
+    git(&repo, &["worktree", "add", "-q", "-b", "wt", "../wt"]);
+    let folder = repo.join(".claude");
+    let mode =
+        |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).expect("chmod");
+    mode(0o000);
+    let mut verify = hook("verify");
+    verify
+        .current_dir(tmp.path().join("wt"))
+        .env("HOME", tmp.path())
+        .env("VERIFY_SANDBOX", "off")
+        .env_remove("AGENT_WORKER");
+    let out = run(&mut verify, "");
+    mode(0o755);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    names_the_file("verify", &out);
+    assert!(!out.stderr.contains("commands would run"), "{}", out.stderr);
+}
+
+#[test]
 fn verify_queue_needs_the_profile_to_run_alone() {
     let (tmp, repo) = repo("env-queue");
     spoil(&repo, Broken::NotUtf8);

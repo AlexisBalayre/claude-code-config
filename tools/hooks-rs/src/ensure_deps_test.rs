@@ -394,6 +394,19 @@ fn a_failed_swap_keeps_the_old_folder_and_trusts_no_stamp() {
 }
 
 #[test]
+fn a_stamp_that_cannot_be_marked_installing_runs_no_install() {
+    let trees = Trees::new("unmarked", &["node_modules"]);
+    let stamp = trees.main.join(".git/worktrees/x/deps-stamp");
+    std::fs::create_dir(stamp).expect("a folder where the stamp goes");
+    let config = Config::load(&trees.wt);
+    let refused = |_: &Path, _: &Path| Err(io::Error::other("no clone"));
+    let done = sync(&trees.wt, &config, Mode::Gate, refused, &trees.state);
+    assert!(done.is_err(), "{done:?}");
+    // The stamp's last write fails too, so only the folder shows whether the install ran.
+    assert_eq!(trees.read("node_modules/log"), "");
+}
+
+#[test]
 fn a_clone_is_staged_beside_its_destination() {
     let trees = Trees::new("staged", &["node_modules"]);
     trees.sync(|from, to| {
