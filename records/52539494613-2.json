@@ -1,0 +1,155 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-29T14:26:26.092Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52539494613",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52539494613",
+  "actor": "AlexisBalayre",
+  "commit_sha": "511f96484764e6e20bfc0d9e53586fa8aacfab38",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 689,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Logic changed in a verify guard and a check regex across 5 files; carried the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "verify's refusal guards which commands run, and check-plugins reads PR-written text."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with testable source changes and new tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New comments and a doc comment on a small mixed diff."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code and tests added on a full review."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The PR closes issue #686, which was read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One test-adequacy important, settled by tracing a regex."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "285-286",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-regex-arms",
+      "description": "Test adequacy: the new `reference` regex `(?:^|[^\\w./-])(?:\\.{1,2}/)*AGENTS\\.md.{0,6}§(\\w+)` has arms no test pins. The suite still passes with `^|` dropped, with `\\w`, `.` or `-` removed from the excluded class, or with `\\.{1,2}/` narrowed to `\\.\\./`. Checked: every AGENTS.md section test in tools/hooks-rs/tests/check_plugins.rs (lines 1161-1294); its references are backtick-quoted, `skeleton/` or `../../`.",
+      "body": "**Test adequacy:** parts of the new `reference` regex can be broken while the tests still pass ([check_plugins.rs L285-L286](https://github.com/AlexisBalayre/claude-code-config/blob/511f96484764e6e20bfc0d9e53586fa8aacfab38/tools/hooks-rs/src/check_plugins.rs#L285-L286)). This was traced by reading the code; no mutant was run.\n\nTwo cases matter most, because they are references that must still be reported:\n\n- **Drop `^|`:** a line that starts with `AGENTS.md §X` is no longer checked. The regex runs on the line's text alone, so only `^` can match at column 0.\n- **Narrow `\\.{1,2}/` to `\\.\\./`:** `./AGENTS.md §X` is no longer checked, although the comment above the regex says `./` leads to the root file.\n\nSecondary: removing `\\w`, `.` or `-` from the excluded class also passes, so nothing holds that `x.AGENTS.md` or `old-AGENTS.md` is another file.\n\nTo close the main gap, extend `an_agents_md_section_is_a_heading_named_by_its_first_word` with one fixture line starting at column 0 with `AGENTS.md §<missing section>` and one `./AGENTS.md §<another missing section>`, and assert that both are reported.",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/unreadable_env.rs",
+      "line": "142",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-assertion",
+      "description": "`assert!(!out.stderr.contains(\"commands would run\"), ...)` can go (`-1 +0`). `names_the_file(\"verify\", &out)` on line 141 already requires \"cannot read\". The refusal this line excludes (`verify.rs:138`, \"... so none of the commands would run ...\") has no \"cannot read\" in it, and `refuse_hidden_commands` calls `exit(1)` right after printing it. A regression back to the old path therefore still fails on line 141. The commit on lines 124-126 is still needed, so that the old code takes the refusal path.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/unreadable_env.rs",
+      "line": "137",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "dead-test-setup",
+      "description": "`.env_remove(\"AGENT_WORKER\");` can go, with the `;` moving to line 136 (`-1 +0`). `hook` is built on `isolated`, which calls `env_clear()` (`tests/common/mod.rs:112-121`, `198-202`) and never sets `AGENT_WORKER`, so there is nothing to remove.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.1897863000000006,
+  "duration_ms": 161651,
+  "num_turns": 18,
+  "tokens": {
+    "input": 12,
+    "output": 14912,
+    "cache_read": 269490,
+    "cache_creation": 47207,
+    "total": 331621
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 88,
+      "output": 40357,
+      "cache_read": 1165186,
+      "cache_creation": 252446,
+      "cost_usd": 1.2221901000000002
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 26,
+      "output": 9440,
+      "cache_read": 201561,
+      "cache_creation": 147676,
+      "cost_usd": 0.9675962000000001
+    }
+  ],
+  "permission_denials": []
+}
