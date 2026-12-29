@@ -189,6 +189,16 @@ fn the_proxy_carries_a_listed_host_and_refuses_the_rest() {
     let mut said = String::new();
     stream.read_to_string(&mut said).expect("an answer");
     assert!(said.ends_with("\r\n\r\nhello"), "{said}");
+    // libcurl, which cargo uses, sends the password of the proxy's address by itself.
+    let curl = std::process::Command::new("curl")
+        .env_clear()
+        .args(["--silent", "--show-error", "--proxytunnel", "--noproxy", ""])
+        .args(["--max-time", "20", "--http0.9", "--proxy"])
+        .arg(format!("http://verify:s3cret@127.0.0.1:{port}"))
+        .arg(format!("http://{at}/"))
+        .output()
+        .expect("run curl");
+    assert_eq!(String::from_utf8_lossy(&curl.stdout), "listed", "{curl:?}");
 }
 
 #[test]
