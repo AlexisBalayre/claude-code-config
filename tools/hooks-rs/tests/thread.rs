@@ -165,7 +165,8 @@ fn poll_reports_each_counted_comment_once_and_never_its_text() {
     automated["author"]["__typename"] = "Bot".into();
     let old = comment("C5", "alice", "2025-01-01T00:00:00Z", "do it");
     let review = comment("C6", "alice", AFTER, "@claude review full");
-    let approve = comment("C7", "alice", AFTER, "/approve 0123");
+    let head = format!("/approve {}", "a".repeat(40));
+    let approve = comment("C7", "alice", AFTER, &head);
     let reply = comment("C8", "alice", AFTER, "and on the PR");
     fixture.thread(
         1,
@@ -377,8 +378,13 @@ fn a_merged_branch_takes_its_plan_record_with_it() {
 #[test]
 fn plan_posts_as_the_bot_and_records_what_github_answers() {
     let fixture = Fixture::new("thread-plan");
-    let file = fixture.path("plan.md");
+    let file = fixture.path("work/plan.md");
     write(&file, "The plan, @alice.\n");
+    // A failed post must leave no earlier plan to approve.
+    write(&fixture.path("work/logs/threads/1"), "{}");
+    let out = fixture.run(&["plan", "1", &file.display().to_string()]);
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    assert!(!fixture.path("work/logs/threads/1").exists());
     fixture.serve(
         "post",
         &json!({"node_id": "P9", "created_at": PLAN_AT, "body": "as stored"}),
@@ -392,7 +398,7 @@ fn plan_posts_as_the_bot_and_records_what_github_answers() {
         json!({"id": "P9", "createdAt": PLAN_AT, "body": "as stored"})
     );
     let calls = fixture.text("gh/calls");
-    assert!(calls.starts_with("BOT api repos/o/r/issues/1/comments -f body=The plan"));
+    assert!(calls.contains("\nBOT api repos/o/r/issues/1/comments -f body=The plan"));
 }
 
 #[test]
@@ -410,8 +416,18 @@ fn plan_refuses_a_file_a_worker_can_write_a_leak_and_an_unannounced_plan() {
             "@alice".to_owned(),
             "a worker can write",
         ),
-        ("leak.md", format!("@alice see {home}"), "the plan holds a"),
-        ("silent.md", "nobody".to_owned(), "mentions no listed login"),
+        // Outside the state directory, a worker may write it too.
+        ("plan.md", "@alice".to_owned(), "a worker can write"),
+        (
+            "work/leak.md",
+            format!("@alice see {home}"),
+            "the plan holds a",
+        ),
+        (
+            "work/silent.md",
+            "nobody".to_owned(),
+            "mentions no listed login",
+        ),
     ];
     for (name, text, why) in cases {
         let file = fixture.path(name);
@@ -421,6 +437,102 @@ fn plan_refuses_a_file_a_worker_can_write_a_leak_and_an_unannounced_plan() {
         assert!(out.stderr.contains(why), "{name}: {}", out.stderr);
     }
     assert_eq!(fixture.text("gh/calls"), "");
+}
+
+#[test]
+fn an_approval_and_any_other_approve_words_reach_the_inbox() {
+    let fixture = Fixture::new("thread-approve-words");
+    let approval = comment("C1", "alice", AFTER, "/approve-plan");
+    let words = comment("C2", "alice", AFTER, "/approve the plan, but rename it");
+    fixture.thread(1, &[], &[&approval, &words]);
+    fixture.poll();
+    assert_eq!(
+        fixture.text("work/lead-inbox.txt"),
+        "COMMENT 1 1 C1\nCOMMENT 1 1 C2\n"
+    );
+}
+
+#[test]
+fn only_the_workers_own_worktree_and_pr_are_its_threads() {
+    let fixture = Fixture::new("thread-own");
+    fixture.profile(
+        "GITHUB_APP_ID=\"9\"\nGITHUB_APPROVERS=\"alice\"\nWORKTREE_BRANCH_PREFIX=\"feat\"\n",
+    );
+    let trees = fixture.0.repo.join(".worktrees");
+    std::fs::remove_dir(trees.join("issue-1")).expect("remove");
+    for name in ["issue-1-slug", "other-2"] {
+        std::fs::create_dir_all(trees.join(name)).expect("make a worktree");
+    }
+    let pr = |number: u64, branch: &str, fork: bool| json!({"number": number, "headRefName": branch, "isCrossRepository": fork});
+    fixture.serve(
+        "pr-list",
+        &json!([
+            pr(7, "feat/issue-1-slug", false),
+            pr(8, "feat/issue-1-slug", true),
+            pr(9, "feat/another", false),
+        ]),
+    );
+    for number in [2, 7, 8, 9] {
+        let reply = comment(&format!("C{number}"), "alice", AFTER, "do it");
+        fixture.thread(number, &[], &[&reply]);
+    }
+    fixture.poll();
+    assert_eq!(fixture.text("work/lead-inbox.txt"), "COMMENT 1 7 C7\n");
+}
+
+#[test]
+fn github_is_asked_for_what_the_trust_rule_reads() {
+    let fixture = Fixture::new("thread-query");
+    fixture.poll();
+    // The id comes from a line a worker can write: `-F` would read `@file`.
+    fixture.run(&["read", "1", "1", "@secret"]);
+    let calls = fixture.text("gh/calls");
+    assert!(calls.contains("-f id=@secret"), "{calls}");
+    for field in [
+        "comments(last:100)",
+        "lastEditedAt",
+        "editor{login}",
+        "authorAssociation",
+        "__typename",
+    ] {
+        assert!(calls.contains(field), "{field}: {calls}");
+    }
+    // Each thread's two fragments and the one comment.
+    assert_eq!(calls.matches("lastEditedAt").count(), 5, "{calls}");
+}
+
+#[test]
+fn a_comment_of_another_repository_is_no_reply() {
+    let fixture = Fixture::new("thread-foreign");
+    let mut node = comment("C1", "alice", AFTER, "do it");
+    node["issue"] = json!({"number": 1});
+    node["repository"] = json!({"nameWithOwner": "o/other"});
+    fixture.serve("node-C1", &json!({"data": {"node": node}}));
+    let out = fixture.run(&["read", "1", "1", "C1"]);
+    assert_eq!((out.code, out.stdout.as_str()), (2, ""), "{}", out.stderr);
+}
+
+#[test]
+fn only_a_reply_of_a_mentioned_login_answers_the_newest_question() {
+    let fixture = Fixture::new("thread-answered");
+    fixture.profile("GITHUB_APP_ID=\"9\"\nGITHUB_APPROVERS=\"alice bob\"\n");
+    let added = "BOT api repos/o/r/issues/1/labels -f labels[]=needs-answer";
+    // Older than the cutoff this first poll writes, and still waiting.
+    std::fs::remove_file(fixture.path("work/logs/threads/since")).expect("remove");
+    let question = bot(AFTER, "@alice: which one?");
+    let other = comment("C1", "bob", LATER, "the first");
+    fixture.thread(1, &["bug"], &[&question, &other]);
+    let mut stranger = bot(AFTER, "@alice done");
+    stranger["author"]["login"] = "github-actions".into();
+    fixture.thread(7, &[], &[&stranger]);
+    fixture.poll();
+    assert_eq!(fixture.label_calls(), [added]);
+    // A newer question after a reply waits again.
+    let reply = comment("C2", "alice", LATER, "the second");
+    let again = bot("2026-05-01T00:00:00Z", "@alice: and now?");
+    fixture.thread(1, &[], &[&question, &reply, &again]);
+    fixture.poll();
+    assert_eq!(fixture.label_calls(), [added, added]);
 }
 
 #[test]

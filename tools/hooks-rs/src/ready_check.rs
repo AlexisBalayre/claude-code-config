@@ -287,6 +287,15 @@ fn level(pass: bool) -> &'static str {
     }
 }
 
+/// The commit id of a comment that is `/approve <head>`.
+pub(crate) fn head_approval(body: &str) -> Option<&str> {
+    // The whole id: whoever controls the branch can forge a commit sharing a short prefix.
+    // Only a bare commit id is echoed back: anyone can comment on a public PR.
+    body.strip_prefix("/approve ").filter(|sha| {
+        sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 /// The login behind a comment that is `/approve <head>`, a human's verdict on the head.
 /// A comment rather than an approving review, which GitHub refuses the PR's own author. Err says
 /// why each other such comment does not count.
@@ -294,11 +303,7 @@ fn human_approval(comments: &Value, head: &str) -> Result<String, Vec<String>> {
     let mut refused = Vec::new();
     for comment in comments["nodes"].as_array().into_iter().flatten() {
         let body = comment["body"].as_str().unwrap_or_default().trim();
-        // The whole id: whoever controls the branch can forge a commit sharing a short prefix.
-        // Only a bare commit id is echoed back: anyone can comment on a public PR.
-        let Some(sha) = body.strip_prefix("/approve ").filter(|sha| {
-            sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        }) else {
+        let Some(sha) = head_approval(body) else {
             continue;
         };
         let login = comment["author"]["login"].as_str().unwrap_or_default();

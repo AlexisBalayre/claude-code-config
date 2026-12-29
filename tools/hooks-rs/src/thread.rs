@@ -8,9 +8,9 @@ use crate::common::{
     Config,
 };
 use crate::post::review_ask;
-use crate::ready_check::{clean, logins, parsed};
+use crate::ready_check::{clean, head_approval, logins, parsed};
 use crate::worker_launch::origin_slug;
-use crate::worker_permission::{issue_of, leading_issue, ticket_id};
+use crate::worker_permission::{leading_issue, ticket_id};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
@@ -42,10 +42,16 @@ fn record_path(work: &Path, issue: &str) -> PathBuf {
     work.join("logs/threads").join(issue)
 }
 
+/// The issue of the worktree `issue-<issue>` or `issue-<issue>-<slug>`, or of its branch.
+fn worktree_issue(name: &str) -> Option<&str> {
+    let name = name.rsplit('/').next()?;
+    name.strip_prefix("issue-").and_then(leading_issue)
+}
+
 /// Drop the plan record of the worker branch's issue, so that an old `/approve-plan` approves
 /// nothing for a later worker.
 pub(crate) fn drop_record(work: &Path, branch: &str) {
-    if let Some(issue) = branch.rsplit('/').next().and_then(issue_of) {
+    if let Some(issue) = worktree_issue(branch) {
         let _ = std::fs::remove_file(record_path(work, issue));
     }
 }
@@ -92,7 +98,7 @@ fn at(comment: &Value) -> &str {
 /// Whether the comment is a command that already has its own meaning.
 fn command_of_its_own(comment: &Value) -> bool {
     let body = body(comment).trim();
-    review_ask(body) || body.starts_with("/approve ")
+    review_ask(body) || head_approval(body).is_some()
 }
 
 fn mentions(text: &str, approvers: &[String]) -> bool {
@@ -162,7 +168,7 @@ impl Thread {
         };
         let mut names: Vec<String> = entries
             .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|name| issue_of(name).is_some())
+            .filter(|name| worktree_issue(name).is_some())
             .collect();
         names.sort();
         if names.is_empty() {
@@ -188,7 +194,7 @@ impl Thread {
         let prefix = prefix.unwrap_or("feature");
         let mut threads = Vec::new();
         for name in &names {
-            let key = issue_of(name).unwrap_or_default();
+            let key = worktree_issue(name).unwrap_or_default();
             if ticket_id(&self.config, key).is_none() {
                 threads.extend(key.parse().ok().map(|number| (key.to_owned(), number)));
             }
@@ -198,6 +204,9 @@ impl Thread {
             });
             threads.extend(own.filter_map(|pr| Some((key.to_owned(), pr["number"].as_u64()?))));
         }
+        // An issue's two worktrees are one thread.
+        threads.sort();
+        threads.dedup();
         Ok(threads)
     }
 
@@ -234,12 +243,16 @@ impl Thread {
             return Err("the ticket is another tracker's: approve the plan in the terminal".into());
         }
         let path = std::fs::canonicalize(file).map_err(|error| format!("{file}: {error}"))?;
-        let workers = [self.work.join("handoffs"), self.main.join(".worktrees")];
-        if workers
-            .iter()
-            .any(|dir| std::fs::canonicalize(dir).is_ok_and(|dir| path.starts_with(dir)))
-        {
-            return Err("a worker can write that file: post your own audited copy".into());
+        // A worker's sandbox denies the state directory outside handoffs/, so no worker can
+        // change a copy there after the lead's audit.
+        let work = std::fs::canonicalize(&self.work)
+            .map_err(|error| format!("{}: {error}", self.work.display()))?;
+        if !path.starts_with(&work) || path.starts_with(work.join("handoffs")) {
+            return Err(format!(
+                "a worker can write that file: post your audited copy from below {}, outside \
+                 handoffs/",
+                work.display()
+            ));
         }
         let text = read_nofollow(&path).ok_or_else(|| format!("{file}: unreadable"))?;
         if let Some(kind) = crate::audit::leak_kind(&text) {
@@ -251,6 +264,14 @@ impl Thread {
         let endpoint = format!("repos/{}/issues/{key}/comments", self.slug);
         let token = self.bot_token()?;
         let body = format!("body={text}");
+        // Gone before the post, so that a half failure leaves no older plan approvable.
+        let record_file = record_path(&self.work, key);
+        match std::fs::remove_file(&record_file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{}: {error}", record_file.display()))
+            }
+            _ => {}
+        }
         // What GitHub answers is what was posted: a second read could be an edited text.
         let posted = gh(&["api", &endpoint, "-f", &body], Some(&token))?;
         let (Some(id), Some(created), Some(body)) = (
@@ -261,10 +282,9 @@ impl Thread {
             return Err("GitHub answered no comment".into());
         };
         let record = json!({"id": id, "createdAt": created, "body": body});
-        let path = record_path(&self.work, key);
         std::fs::create_dir_all(self.work.join("logs/threads"))
-            .and_then(|()| write_nofollow(&path, record.to_string().as_bytes()))
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+            .and_then(|()| write_nofollow(&record_file, record.to_string().as_bytes()))
+            .map_err(|error| format!("{}: {error}", record_file.display()))?;
         println!("thread: plan {id} posted and recorded for #{key}");
         Ok(())
     }
@@ -332,13 +352,20 @@ impl Thread {
         let comments: Vec<&Value> = comments
             .into_iter()
             .flatten()
-            .filter(|comment| at(comment) >= cutoff && !command_of_its_own(comment))
+            .filter(|comment| !command_of_its_own(comment))
             .collect();
-        let replies: Vec<&&Value> = comments
+        let replies: Vec<&Value> = comments
             .iter()
+            .copied()
             .filter(|comment| listed(comment, &self.approvers))
             .collect();
-        self.report(key, number, &replies)?;
+        let counted: Vec<&Value> = replies
+            .iter()
+            .copied()
+            .filter(|comment| at(comment) >= cutoff)
+            .collect();
+        self.report(key, number, &counted)?;
+        // The label takes the whole thread: a new cutoff answers no question.
         let asked = comments
             .iter()
             .filter(|comment| {
@@ -349,10 +376,14 @@ impl Thread {
                         .is_some_and(|login| login.trim_end_matches("[bot]") == bot)
                     && mentions(body(comment), &self.approvers)
             })
-            .map(|comment| at(comment))
-            .max();
-        let answered = replies.iter().map(|comment| at(comment)).max();
-        let waits = asked.is_some_and(|asked| answered.is_none_or(|answered| asked > answered));
+            .max_by_key(|comment| at(comment));
+        // Only a login the question mentions answers it.
+        let waits = asked.is_some_and(|asked| {
+            !replies.iter().any(|reply| {
+                let login = reply["author"]["login"].as_str().unwrap_or_default();
+                at(reply) >= at(asked) && mentions(body(asked), &[login.to_lowercase()])
+            })
+        });
         let labels = thread["labels"]["nodes"].as_array();
         let labelled = labels.is_some_and(|labels| labels.iter().any(|l| l["name"] == LABEL));
         if waits == labelled {
@@ -372,7 +403,7 @@ impl Thread {
 
     /// One inbox line per comment not reported yet, never its text: the inbox also carries what
     /// workers write, and is never the user's word.
-    fn report(&self, key: &str, number: u64, replies: &[&&Value]) -> Result<(), String> {
+    fn report(&self, key: &str, number: u64, replies: &[&Value]) -> Result<(), String> {
         let path = self.work.join("lead-inbox.txt");
         let seen = std::fs::read(&path).unwrap_or_default();
         let seen = String::from_utf8_lossy(&seen);

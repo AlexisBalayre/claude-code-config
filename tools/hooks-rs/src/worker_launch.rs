@@ -1514,7 +1514,7 @@ pub fn run(args: &[String]) {
     // spellings below must cover every one a loaded settings file allows: the checked-in
     // .claude/settings.json allows the lead's reads as `.claude/bin/claude-hooks <verb>`.
     let bot_verbs: &[&str] = if app.is_some() {
-        &["app-token", "post"]
+        &["app-token", "post", "thread"]
     } else {
         &[]
     };

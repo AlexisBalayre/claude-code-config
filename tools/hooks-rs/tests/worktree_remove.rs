@@ -465,6 +465,21 @@ fn worktree_named_in_the_wrong_case_is_removed_not_taken_for_a_leftover() {
 }
 
 #[test]
+fn a_deleted_branch_takes_its_plan_record_with_it() {
+    let fixture = Fixture::new("plan-record");
+    fixture.worktree("issue-3");
+    fixture.merged_pr_ships_every_branch();
+    let record = fixture
+        .tmp
+        .path()
+        .join("home/.agent-work/clone/logs/threads/3");
+    write(&record, "{}");
+    let out = fixture.remove(&["issue-3"]);
+    assert!(!fixture.has_branch("feature/issue-3"), "{}", out.text());
+    assert!(!record.exists(), "{}", out.text());
+}
+
+#[test]
 fn a_merged_worktree_left_with_only_a_pnpm_store_is_removed() {
     let fixture = Fixture::new("pnpm-store");
     fixture.commit_gitignore();
