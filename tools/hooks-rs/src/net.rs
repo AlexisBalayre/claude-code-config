@@ -1,6 +1,5 @@
-//! The network of `verify`'s sandbox where the project lists the hosts its code reaches: a CONNECT
-//! proxy outside the sandbox, the relay that carries it into bwrap's network namespace, and the
-//! probes that show what the code still reaches.
+//! The network of `verify`'s sandbox under a host list: a CONNECT proxy outside the sandbox, the
+//! relay that carries it into bwrap's network namespace, and probes of what the code reaches.
 // fork has no safe std form.
 #![allow(unsafe_code)]
 use std::io::{self, Read, Write};
@@ -198,8 +197,7 @@ fn dial(entries: &[Entry], host: &str, port: u16) -> Result<TcpStream, &'static 
         .ok_or("cannot be reached")
 }
 
-/// A secret of this run's, without which the proxy carries nothing: macOS's loopback is every
-/// process's, a sandboxed worker's included.
+/// The run's password for the proxy: any local process reaches macOS's loopback.
 pub fn secret() -> io::Result<String> {
     let mut bytes = [0; 16];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;

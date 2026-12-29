@@ -1057,8 +1057,7 @@ fn prefix(
     Ok(words)
 }
 
-/// The paths of the unix sockets `table`, which is /proc/net/unix, names: not the abstract ones,
-/// nor one bound by a relative path.
+/// The socket paths /proc/net/unix (`table`) names: no abstract one, none bound by a relative path.
 fn bound_paths(table: &str) -> impl Iterator<Item = &str> {
     // The path, spaces and all, ends the line: no column before it holds a slash.
     let path = |line: &str| line.find(" /").map(|at| at + 1);
