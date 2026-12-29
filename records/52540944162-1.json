@@ -1,0 +1,149 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-29T14:29:17.282Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52540944162",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52540944162",
+  "actor": "AlexisBalayre",
+  "commit_sha": "145fcd0eb69c94aee86cb7845b7a2d6accef62e9",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 690,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Token fallback logic in the launch path across 7 files, above the small-change floor; also carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The change touches which GitHub App token a sandboxed worker receives."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with Rust source and one new integration test."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Command docs, how-to and prompt text changed alongside code."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Small amount of code added on a full review."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The PR closes issue #684, which was read."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "397",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "prompt-checks-wrong-renewer",
+      "description": "BOT_PROMPT tells the worker to ask the lead \"to check that `claude-hooks workers` is running\". That check does not show whether the token is being renewed. `workers` only attaches to or creates the tmux session (plugins/guards/docs/commands/workers.md:5-7), and that session exists whenever a worker does, because `worker-launch` opens the worker as a window of it. What renews the token is the `watch` window (watch.rs:165-169), which can be dead or failing while the session is up. A lead who takes the sentence literally sees the session, answers yes, and the 401 returns an hour after the manual `app-token`. The softening factor is that `board` prints `WATCH down` independently. Asking the lead to check that the watch is up (`claude-hooks board` prints `WATCH down` when it is not) would name the right thing. The test at tools/hooks-rs/tests/worker_launch.rs:5051 pins the current wording.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1102-1108",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "fallback-token-not-bound-to-repo",
+      "description": "The fallback accepts any `hosts.yml` token under 55 minutes old, whatever made the mint fail, and nothing ties that token to the current origin or App. `store` writes only `github.com:\\n    oauth_token: {token}` (app_token.rs, `store`), and `token()` checks only the file's age. If origin's push URL or `GITHUB_APP_ID` changed since the earlier mint, or two checkouts share a state directory (`agent_work` names it by the checkout's folder name alone), a permanent failure such as 'App not installed on the new repository' (`GitHub refused /repos/<slug>/installation: Not Found`) no longer stops the launch once the token is 30 to 55 minutes old. The worker then starts with a token scoped to the previous repository, while security-model.md and app-token.md describe a token for origin's repository alone. Impact is small: the token still belongs to the user's own App, no worker can choose it, it expires within the hour, and `refresh` already accepted a token under 30 minutes old with no such check. The PR only widens that window and drops the refusal that used to surface the mismatch. A fix would record the App id and slug beside the token at mint and have `token()` (or this fallback) ignore a token recorded for another pair.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/app-token.md",
+      "line": "3",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-caller-list",
+      "description": "The `Event:` line reads \"run by [`watch`](watch.md) each cycle and by [`worker-launch`](worker-launch.md), with `GITHUB_APP_ID` set\". The module doc at tools/hooks-rs/src/app_token.rs:3 likewise says it \"runs outside any sandbox, from `watch` and `worker-launch`\". This PR now also directs the lead or user to run the verb by hand: BOT_PROMPT has \"ask the lead to run `claude-hooks app-token`\", RENEWER adds \"or run `.claude/bin/claude-hooks app-token`\", and the how-to says the same. Both caller lists are now incomplete. Add the hand-run case to each, e.g. \"and by hand by the lead or user when a token has gone stale\" (manifest rule on prose the change made stale).",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 1.9604242000000003,
+  "duration_ms": 102902,
+  "num_turns": 16,
+  "tokens": {
+    "input": 10,
+    "output": 12789,
+    "cache_read": 221923,
+    "cache_creation": 48253,
+    "total": 282975
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 54,
+      "output": 25798,
+      "cache_read": 584124,
+      "cache_creation": 187201,
+      "cost_usd": 0.8568823999999999
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 24,
+      "output": 9366,
+      "cache_read": 393154,
+      "cache_creation": 167499,
+      "cost_usd": 1.1035418
+    }
+  ],
+  "permission_denials": []
+}
