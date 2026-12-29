@@ -855,7 +855,7 @@ fn a_gates_pre_commit_reads_another_profile_on_each_system() {
     };
     let fixture = Fixture::new("which-profile", &profile("main-profile"));
     // The staged file is in an index of its own: the sandbox leaves `.git` read-only.
-    let probe = r#"export GIT_INDEX_FILE="$TMPDIR/index"
+    let probe = r#"export GIT_INDEX_FILE="$PWD/index.tmp"
 git read-tree HEAD
 git update-index --add --cacheinfo "100644,$(git rev-parse HEAD:probe.sh),x.probe"
 git diff --cached --name-only >out.log
@@ -867,7 +867,7 @@ git -C "$main" rev-parse --show-toplevel >/dev/null 2>&1 && echo named >>out.log
     write(&fixture.path("r/probe.sh"), probe);
     write(
         &fixture.path("r/.gitignore"),
-        "out.log\nhooks\n.worktrees/\n",
+        "out.log\nhooks\nindex.tmp\n.worktrees/\n",
     );
     fixture.commit();
 
