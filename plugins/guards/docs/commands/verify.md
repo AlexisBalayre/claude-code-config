@@ -68,14 +68,14 @@ It comes from where `VERIFY_ALLOWED_READS` does: the main checkout's `project.en
 Where the tree verified is the main checkout itself, or git names none, the environment's list holds when it has one, else the file's: the branch wrote that file, and an empty list would be the looser choice.
 `verify` says which of the two the list came from. A word that names no host stops it. An empty list, `""`, leaves the network open.
 
-The code reaches a proxy that `verify` runs outside the sandbox, at the address in `HTTP_PROXY` and `HTTPS_PROXY`, and nothing else.
+The code reaches a proxy that `verify` runs outside the sandbox, at the address in `HTTP_PROXY` and `HTTPS_PROXY`, and nothing else. That address holds a password made for the run, without which the proxy answers `407`: another program on the machine cannot use it.
 
 - The proxy answers `CONNECT` only, so a tool that sends plain `http://` requests to a registry, or takes no proxy from the environment, gets no network. It prints `proxy: refused <host>:<port>: <why>` for what it refuses.
 - A listed name that resolves to a loopback, private, link-local, carrier-grade NAT, unique local or IPv4-mapped address is refused. A listed address is taken as written, this machine's own included: the proxy runs on the host on both systems, so `127.0.0.1:8080` reaches the host's service there. `NO_PROXY` holds `localhost`, `127.0.0.1` and `::1`, so a client that reads it reaches such an entry only where it is told to use the proxy.
 - No name resolves inside the sandbox.
 - A listed host that takes uploads can receive what the code reads. The proxy sees the name the code asks for, not what goes through the tunnel, so a host that serves other sites by the same address can be asked for them.
 - **macOS:** a server the code starts on `localhost` accepts connections, but the code cannot connect to it, so a test that does turns red. `trustd` is not reached either, so a tool that checks certificates through the system can fail.
-- **Linux:** the code has a network of its own, with its own loopback and none of the host's abstract sockets. `/var` and `/srv` are closed, what `/etc/resolv.conf` links to is not reopened, and each unix socket that `/proc/net/unix` lists as a command starts is covered. The code still reaches a socket bound after that, by a relative path or from another network namespace, where it lies in a folder it can read, such as `/opt`, `/usr`, `/etc` or a path of `VERIFY_ALLOWED_READS`.
+- **Linux:** the code has a network of its own, with its own loopback and none of the host's abstract sockets. `/var` and `/srv` are closed, what `/etc/resolv.conf` links to is not reopened, and each unix socket that `/proc/net/unix` lists as a sandboxed command starts is covered. The locked gates are one such command and share that list: a socket the host binds during the first stays reachable by the later ones. The code also reaches a socket bound by a relative path, renamed since or bound from another network namespace. Each of these counts only where the socket lies in a folder the code can read, such as `/opt`, `/usr`, `/etc` or a path of `VERIFY_ALLOWED_READS`.
 
 With `VERIFY_SANDBOX="off"`, and in a worker's own `verify` on macOS, no list is enforced, and `verify` says so.
 

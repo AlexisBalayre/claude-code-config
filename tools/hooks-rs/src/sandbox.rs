@@ -82,6 +82,8 @@ struct Net {
     proxy: Option<PathBuf>,
     /// The run's scratch folder, whose unix sockets alone the code reaches on macOS.
     scratch: PathBuf,
+    /// What the proxy asks of a caller.
+    secret: String,
 }
 
 /// The paths a sandbox is built from, each resolved.
@@ -630,6 +632,7 @@ fn resolvers(link: &Path) -> [PathBuf; 2] {
     [PathBuf::from("/run/systemd/resolve"), real(link)]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rules(
     checkout: &Path,
     git_dirs: &[PathBuf],
@@ -639,6 +642,8 @@ fn rules(
     own: &[&Path],
     reads: &str,
     deps: &str,
+    // Whether a host list closes the network.
+    listed: bool,
 ) -> Result<Rules, String> {
     let system: &[&str] = if cfg!(target_os = "macos") {
         &[
@@ -653,11 +658,17 @@ fn rules(
             "/home", "/root", "/tmp", "/var/tmp", "/run", "/media", "/mnt",
         ]
     };
+    // Where daemons keep sockets, though /proc/net/unix masks those it lists.
+    let daemons: &[&str] = match listed && cfg!(target_os = "linux") {
+        true => &["/var", "/srv"],
+        false => &[],
+    };
     let checkout = real(checkout);
     let state = checkout.to_str().and_then(agent_work).map(real);
     // The main checkout may sit outside them, with env files no run reads.
     let mut closed: Vec<PathBuf> = system
         .iter()
+        .chain(daemons)
         .map(real)
         .chain(home())
         .chain(state)
@@ -744,12 +755,6 @@ fn restrict(rules: &mut Rules, net: Net) {
         // systemd's resolver keeps its sockets there, which would answer for any name.
         let resolving = resolvers(Path::new("/etc/resolv.conf"));
         rules.open.retain(|path| !resolving.contains(path));
-        // Where daemons keep sockets, though /proc/net/unix masks those it lists.
-        rules
-            .closed
-            .extend(["/var", "/srv"].map(|dir| real(Path::new(dir))));
-        rules.closed.sort();
-        rules.closed.dedup();
     }
     rules.open.push(net.exe.clone());
     rules.open.extend(net.proxy.clone());
@@ -1018,7 +1023,7 @@ fn prefix(
     }
     words.push(format!("VERIFY_SANDBOXED={NAME}"));
     if let Some(net) = &rules.net {
-        let proxy = format!("http://127.0.0.1:{}", net.port);
+        let proxy = format!("http://verify:{}@127.0.0.1:{}", net.secret, net.port);
         for name in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"] {
             words.push(format!("{name}={proxy}"));
         }
@@ -1031,18 +1036,20 @@ fn prefix(
         words.extend(["-p".into(), profile(rules)]);
     } else {
         words.extend(bwrap_args(rules));
-        if let Some((net, folder)) = rules
-            .net
-            .as_ref()
-            .and_then(|net| Some((net, net.proxy.as_ref()?)))
+        if let Some(Net {
+            proxy: Some(folder),
+            exe,
+            port,
+            ..
+        }) = &rules.net
         {
             words.extend([
                 format!("{SOCKETS}{}", folder.display()),
-                net.exe.display().to_string(),
+                exe.display().to_string(),
                 "sandbox-net".into(),
                 "relay".into(),
                 folder.join("proxy").display().to_string(),
-                net.port.to_string(),
+                port.to_string(),
                 "--".into(),
             ]);
         }
@@ -1334,7 +1341,7 @@ pub fn enter(
     // What a run with no sandbox of its own owes a project that lists hosts.
     let unenforced = || {
         if !list.trim().is_empty() {
-            eprintln!("verify: {} is not enforced by this run.", net::KEY);
+            eprintln!("network: {} is not enforced by this run.", net::KEY);
         }
     };
     match switch.as_str() {
@@ -1368,7 +1375,10 @@ pub fn enter(
             .chain(&data)
             .map(PathBuf::as_path)
             .collect();
-        let mut rules = rules(checkout, git_dirs, main, live, &folders, &reads, &deps)?;
+        let listed = hosts > 0;
+        let mut rules = rules(
+            checkout, git_dirs, main, live, &folders, &reads, &deps, listed,
+        )?;
         // A proxy that cannot listen is told after the canaries, so that a sandbox which does not
         // start inside another says that first.
         let started = match hosts {
@@ -1394,10 +1404,7 @@ pub fn enter(
         Ok(words) => {
             pin_git(checkout)?;
             if hosts > 0 {
-                eprintln!(
-                    "verify: network: only the hosts of {}, from {source}.",
-                    net::KEY
-                );
+                eprintln!("network: only the hosts of {}, from {source}.", net::KEY);
             }
             set(NAME, words, folders)
         }
@@ -1425,13 +1432,14 @@ fn start_proxy(
     folder: &mut Option<PathBuf>,
 ) -> Result<Net, String> {
     let exe = real(std::env::current_exe().map_err(|error| error.to_string())?);
+    let secret = net::secret().map_err(|error| error.to_string())?;
     let (port, proxy) = if cfg!(target_os = "macos") {
-        let port = net::proxy_on_loopback(entries).map_err(|error| error.to_string())?;
+        let port = net::proxy_on_loopback(entries, &secret).map_err(|error| error.to_string())?;
         (port, None)
     } else {
         // Outside what the code writes: a socket it moved would take the relay elsewhere.
         let own = folder.insert(scratch_dir("chv-net")?).clone();
-        net::proxy_at(entries, &own.join("proxy")).map_err(|error| error.to_string())?;
+        net::proxy_at(entries, &secret, &own.join("proxy")).map_err(|error| error.to_string())?;
         (RELAY_PORT, Some(own))
     };
     Ok(Net {
@@ -1439,6 +1447,7 @@ fn start_proxy(
         exe,
         proxy,
         scratch: scratch.to_path_buf(),
+        secret,
     })
 }
 

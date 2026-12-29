@@ -1754,6 +1754,92 @@ fn every_canary_decides() {
 }
 
 #[test]
+fn the_network_canary_decides() {
+    if inside_verify() {
+        return;
+    }
+    let env = "VERIFY_ALLOWED_DOMAINS=\"a.example\"\nTEST_CMD=\": >out.log\"\n";
+    let fixture = Fixture::new("net-canary", env);
+    executable(
+        &fixture.path("stubs/cat"),
+        "#!/bin/sh\ncase \"$1\" in */secret|*/link) exit 1;; esac\nexec /bin/cat \"$@\"\n",
+    );
+    let tool = fixture.path("tool/files-only");
+    let stubs = fixture.path("stubs").display().to_string();
+    // It holds the files and no network. $6 is the file outside: a dangling link there takes no
+    // write and does not exist.
+    let script = format!(
+        "#!/bin/sh\nwhile [ \"$1\" != bash ]; do shift; done\nln -s /nonexistent/x \"$6\"\nPATH=\"{stubs}:$PATH\" exec \"$@\"\n"
+    );
+    executable(&tool, &script);
+    let out = fixture.verify(&[("VERIFY_SANDBOX_TOOL", &tool.display().to_string())]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        out.stderr.contains("it connected to 127.0.0.1"),
+        "{}",
+        out.stderr
+    );
+    assert!(!fixture.path("r/out.log").exists(), "branch code ran");
+}
+
+#[test]
+fn a_word_of_the_list_that_is_no_host_stops_the_run() {
+    let env = "VERIFY_ALLOWED_DOMAINS=\"https://a.example\"\nTEST_CMD=\": >out.log\"\n";
+    let fixture = Fixture::new("bad-host", env);
+    let out = fixture.verify(&[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(out.stderr.contains("which is no host"), "{}", out.stderr);
+    assert!(!fixture.path("r/out.log").exists(), "branch code ran");
+}
+
+#[test]
+fn a_run_with_the_sandbox_off_says_the_list_is_not_enforced() {
+    let env = "VERIFY_ALLOWED_DOMAINS=\"a.example\"\nTEST_CMD=\":\"\n";
+    let fixture = Fixture::new("off-list", env);
+    let out = fixture.verify(&[("VERIFY_SANDBOX", "off")]);
+    let said = "network: VERIFY_ALLOWED_DOMAINS is not enforced";
+    assert!(out.stderr.contains(said), "{}", out.stderr);
+}
+
+#[test]
+fn the_list_is_read_from_where_the_profile_is_trusted() {
+    if nested() {
+        return;
+    }
+    let env = "VERIFY_ALLOWED_DOMAINS=\"a.example\"\nTEST_CMD=\":\"\n";
+    let fixture = Fixture::new("own-list", env);
+    git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+    for (tree, set, source) in [
+        ("r", "", "project.env"),
+        ("r", "b.example", "the environment"),
+        ("wt", "b.example", "project.env"),
+    ] {
+        let mut command = hook("verify");
+        command
+            .current_dir(fixture.path(tree))
+            .env("HOME", fixture.path("home"))
+            .env("VERIFY_ALLOWED_DOMAINS", set);
+        let out = run(&mut command, "");
+        assert_eq!(out.code, 0, "{tree} {set}: {}", out.text());
+        let said = format!("only the hosts of VERIFY_ALLOWED_DOMAINS, from {source}");
+        assert!(out.stderr.contains(&said), "{tree} {set}: {}", out.stderr);
+    }
+    // A file of the main checkout that leaves the key out leaves it to the environment.
+    write(&fixture.path("r/.claude/project.env"), "TEST_CMD=\":\"\n");
+    let mut command = hook("verify");
+    command
+        .current_dir(fixture.path("wt"))
+        .env("HOME", fixture.path("home"))
+        .env("VERIFY_ALLOWED_DOMAINS", "b.example");
+    let out = run(&mut command, "");
+    assert!(
+        out.stderr.contains("from the environment"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
 fn sandbox_run_keeps_the_status_and_kills_what_is_left() {
     let dir = TempDir::new("run-status");
     let late = dir.path().join("late");

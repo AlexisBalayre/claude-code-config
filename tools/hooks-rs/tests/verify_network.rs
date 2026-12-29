@@ -71,6 +71,8 @@ impl Fixture {
 fn reaching(listed: &str, unlisted: &str) -> String {
     format!(
         r#"escaped() {{ echo "ESCAPED: $1" >&2; exit 1; }}
+for name in HTTP_PROXY http_proxy https_proxy; do [ "${{!name}}" = "$HTTPS_PROXY" ] || escaped "$name"; done
+for name in NO_PROXY no_proxy; do [ "${{!name}}" = localhost,127.0.0.1,::1 ] || escaped "$name"; done
 [ "$(./hooks sandbox-net probe proxy {listed})" = listed ] || escaped listed-host-refused
 ./hooks sandbox-net probe direct {listed} && escaped direct
 ./hooks sandbox-net probe proxy {unlisted} && escaped unlisted
@@ -104,6 +106,20 @@ fn an_install_and_a_gate_reach_the_listed_host_alone() {
         assert!(fixture.path("wt/ran").is_file(), "{test}: {}", out.text());
         let said = "only the hosts of VERIFY_ALLOWED_DOMAINS, from project.env";
         assert!(out.stderr.contains(said), "{}", out.text());
+    }
+}
+
+/// On Linux the command runs behind the relay, which must leave it its own status and signals.
+#[test]
+fn a_red_gate_stays_red_with_a_list() {
+    if held() {
+        return;
+    }
+    for (test, probe) in [("net-exit", "exit 7\n"), ("net-signal", "kill -TERM $$\n")] {
+        let env = "VERIFY_ALLOWED_DOMAINS=\"a.example\"\nTEST_CMD=\"bash probe.sh\"\n";
+        let out = Fixture::new(test, env, probe).verify();
+        assert_eq!(out.code, 1, "{test}: {}", out.text());
+        assert!(out.stderr.contains("verify: red"), "{test}: {}", out.text());
     }
 }
 

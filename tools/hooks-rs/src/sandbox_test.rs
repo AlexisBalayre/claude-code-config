@@ -44,9 +44,43 @@ fn listed() -> Rules {
             exe: "/opt/hooks".into(),
             proxy: Some("/tmp/proxy".into()),
             scratch: "/tmp/scratch".into(),
+            secret: "s3cret".into(),
         }),
         ..nothing()
     }
+}
+
+#[test]
+fn a_listed_run_reaches_the_sockets_of_its_scratch_folder_alone() {
+    let text = profile(&Rules {
+        writable: vec!["/work".into()],
+        ..listed()
+    });
+    let socket = |path: &str| format!("(remote unix-socket (subpath \"{path}\"))");
+    assert!(text.contains(&socket("/tmp/scratch")), "{text}");
+    assert!(!text.contains(&socket("/work")), "{text}");
+    for rule in [
+        "(deny network-inbound (local ip \"*:*\"))",
+        "(allow network-inbound (local ip \"localhost:*\"))",
+    ] {
+        assert!(text.contains(rule), "{text}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_listed_run_closes_where_daemons_keep_sockets() {
+    let dir = Dir::new("daemons");
+    git_in(&dir.0, &["init", "-q", "main"]);
+    let main = super::real(dir.0.join("main"));
+    let mut rules = rules(&main, &[], Some(&main), false, &[], "", "", true).expect("rules");
+    for daemons in ["/var", "/srv"] {
+        let closed = super::real(daemons);
+        assert!(rules.closed.contains(&closed), "{:?}", rules.closed);
+    }
+    restrict(&mut rules, listed().net.expect("a list"));
+    let resolving = resolvers(Path::new("/etc/resolv.conf"));
+    assert!(resolving.iter().all(|path| !rules.open.contains(path)));
 }
 
 #[test]
@@ -303,7 +337,7 @@ fn a_removed_worktree_has_not_moved_and_a_renamed_one_has() {
     for tree in ["gone", "inner", "holder/deep"] {
         git_in(&main, &["worktree", "add", "-q", tree]);
     }
-    let rules = rules(&main, &[], Some(&main), false, &[], "", "").expect("rules");
+    let rules = rules(&main, &[], Some(&main), false, &[], "", "", false).expect("rules");
     let pins = run_pins(&rules);
     assert_eq!(pins.len(), 3, "{pins:?}");
 
@@ -327,7 +361,7 @@ fn a_removed_worktree_has_not_moved_and_a_renamed_one_has() {
     fs::write(fake.join("gitdir"), back).expect("point back");
     let named = format!("gitdir: {}/.git/../fake\n", main.display());
     fs::write(tree.join(".git"), named).expect("point");
-    let rules = super::rules(&main, &[], Some(&main), false, &[], "", "").expect("rules");
+    let rules = super::rules(&main, &[], Some(&main), false, &[], "", "", false).expect("rules");
     let pins = run_pins(&rules);
     let trees = mounted_trees(&rules);
     assert!(!trees.iter().any(|(path, _)| *path == tree), "{trees:?}");
@@ -420,7 +454,7 @@ fn a_link_left_in_the_main_checkout_reopens_nothing() {
 }
 
 fn rules_of(checkout: &Path, main: &Path) -> Result<Rules, String> {
-    rules(checkout, &[], Some(main), true, &[], "", "")
+    rules(checkout, &[], Some(main), true, &[], "", "", false)
 }
 
 #[test]
@@ -433,13 +467,14 @@ fn the_rules_follow_no_link_of_the_main_checkout() {
     git_in(&dir.0, &["init", "-q", "out"]);
     let reads = main.join("notes").display().to_string();
     let out = dir.0.join("out");
-    let rules = rules(&out, &[], Some(&main), false, &[], &reads, "").expect("rules");
+    let rules = rules(&out, &[], Some(&main), false, &[], &reads, "", false).expect("rules");
     let secret = main.join("secret");
     assert!(!rules.open.contains(&secret), "{:?}", rules.open);
 
     // Nor through a link of the checkout under test, for a read relative to it.
     symlink("../main/secret", out.join("notes")).expect("link");
-    let rules = super::rules(&out, &[], Some(&main), false, &[], "notes", "").expect("rules");
+    let rules =
+        super::rules(&out, &[], Some(&main), false, &[], "notes", "", false).expect("rules");
     assert!(!rules.open.contains(&secret), "{:?}", rules.open);
 }
 
@@ -619,7 +654,7 @@ fn a_worktree_kept_elsewhere_is_closed_and_one_inside_hidden() {
     symlink("secret", main.join("notes")).expect("link");
     let reads = format!("plain notes {}", dir.0.join("out/notes").display());
 
-    let rules = rules(&main, &[], Some(&main), true, &[], &reads, "").expect("rules");
+    let rules = rules(&main, &[], Some(&main), true, &[], &reads, "", false).expect("rules");
     let (out, inner) = (dir.0.join("out"), main.join("inner"));
     assert!(rules.closed.contains(&out), "{:?}", rules.closed);
     assert!(rules.hidden.contains(&inner), "{:?}", rules.hidden);
@@ -640,10 +675,10 @@ fn a_worktree_kept_elsewhere_is_closed_and_one_inside_hidden() {
     // `verify <commit id>` checks out a tree of its own: only `main` leads to the worktrees.
     git_in(&dir.0, &["init", "-q", "tree"]);
     let tree = super::real(dir.0.join("tree"));
-    let rules = super::rules(&tree, &[], Some(&main), false, &[], "", "").expect("rules");
+    let rules = super::rules(&tree, &[], Some(&main), false, &[], "", "", false).expect("rules");
     assert!(rules.closed.contains(&out), "{:?}", rules.closed);
 
     // With no main checkout named, one inside it is closed like any other.
-    let rules = super::rules(&out, &[], None, false, &[], "", "").expect("rules");
+    let rules = super::rules(&out, &[], None, false, &[], "", "", false).expect("rules");
     assert!(rules.closed.contains(&inner), "{:?}", rules.closed);
 }

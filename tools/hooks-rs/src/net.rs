@@ -200,7 +200,43 @@ fn dial(entries: &[Entry], host: &str, port: u16) -> Result<TcpStream, &'static 
         .ok_or("cannot be reached")
 }
 
-fn serve(entries: &[Entry], mut client: impl Stream) {
+/// A secret of this run's, without which the proxy carries nothing: macOS's loopback is every
+/// process's, a sandboxed worker's included.
+pub fn secret() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(format!("{:032x}", u128::from_ne_bytes(bytes)))
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let group = |three: &[u8]| {
+        let bits = (0..3).fold(0, |bits, at| {
+            (bits << 8) | usize::from(*three.get(at).unwrap_or(&0))
+        });
+        let digit = |at: usize| match at <= three.len() {
+            true => char::from(DIGITS[(bits >> (18 - 6 * at)) & 63]),
+            false => '=',
+        };
+        (0..4).map(digit).collect::<String>()
+    };
+    bytes.chunks(3).map(group).collect()
+}
+
+struct Proxy {
+    entries: Vec<Entry>,
+    /// The `Proxy-Authorization` value of a caller that holds the secret.
+    auth: String,
+}
+
+impl Proxy {
+    fn new(entries: Vec<Entry>, secret: &str) -> Arc<Proxy> {
+        let auth = format!("Basic {}", base64(format!("verify:{secret}").as_bytes()));
+        Arc::new(Proxy { entries, auth })
+    }
+}
+
+fn serve(proxy: &Proxy, mut client: impl Stream) {
     client.patience(Some(PATIENCE));
     let Some((head, early)) = head(&mut client) else {
         return;
@@ -216,7 +252,19 @@ fn serve(entries: &[Entry], mut client: impl Stream) {
         let _ = client.write_all(b"HTTP/1.1 405 CONNECT only\r\n\r\n");
         return;
     };
-    match dial(entries, &host, port) {
+    let mut headers = head.lines().filter_map(|line| line.split_once(':'));
+    let known = headers.any(|(name, value)| {
+        name.eq_ignore_ascii_case("proxy-authorization") && value.trim() == proxy.auth
+    });
+    if !known {
+        let _ = client.write_all(
+            b"HTTP/1.1 407 Proxy Authentication Required\r\n\
+              Proxy-Authenticate: Basic realm=\"verify\"\r\n\
+              Content-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        return;
+    }
+    match dial(&proxy.entries, &host, port) {
         Ok(mut server) => {
             let answer = b"HTTP/1.1 200 Connection established\r\n\r\n";
             if client.write_all(answer).is_ok() && server.write_all(&early).is_ok() {
@@ -233,60 +281,44 @@ fn serve(entries: &[Entry], mut client: impl Stream) {
 }
 
 fn accept<S: Stream>(
-    entries: &Arc<Vec<Entry>>,
+    proxy: &Arc<Proxy>,
     connections: impl Iterator<Item = io::Result<S>> + Send + 'static,
 ) {
-    let entries = Arc::clone(entries);
+    let proxy = Arc::clone(proxy);
     spawn(move || {
         for client in connections.flatten() {
-            let entries = Arc::clone(&entries);
-            spawn(move || serve(&entries, client));
+            let proxy = Arc::clone(&proxy);
+            spawn(move || serve(&proxy, client));
         }
     });
 }
 
 /// The proxy on this machine's loopback, for as long as this process lives. Both loopbacks take
 /// the one port where they can: seatbelt's `localhost` names them both.
-pub fn proxy_on_loopback(entries: Vec<Entry>) -> io::Result<u16> {
-    let entries = Arc::new(entries);
-    let mut tries = 0;
-    loop {
+pub fn proxy_on_loopback(entries: Vec<Entry>, secret: &str) -> io::Result<u16> {
+    let proxy = Proxy::new(entries, secret);
+    for _ in 0..10 {
         let four = TcpListener::bind(("127.0.0.1", 0))?;
         let port = four.local_addr()?.port();
         let six = TcpListener::bind((Ipv6Addr::LOCALHOST, port));
-        tries += 1;
-        let taken = six
-            .as_ref()
-            .is_err_and(|error| error.kind() == io::ErrorKind::AddrInUse);
-        if taken && tries < 10 {
+        let kind = six.as_ref().err().map(io::Error::kind);
+        if kind == Some(io::ErrorKind::AddrInUse) {
             continue;
         }
-        if taken {
-            return Err(io::Error::from(io::ErrorKind::AddrInUse));
-        }
-        accept(&entries, Incoming(four));
-        if let Ok(six) = six {
-            accept(&entries, Incoming(six));
+        for listener in [Some(four), six.ok()].into_iter().flatten() {
+            let next = move || Some(listener.accept().map(|(stream, _)| stream));
+            accept(&proxy, std::iter::from_fn(next));
         }
         return Ok(port);
     }
-}
-
-struct Incoming(TcpListener);
-
-impl Iterator for Incoming {
-    type Item = io::Result<TcpStream>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        Some(self.0.accept().map(|(stream, _)| stream))
-    }
+    Err(io::ErrorKind::AddrInUse.into())
 }
 
 /// The proxy on the unix socket `path`, which the relay in bwrap reaches.
-pub fn proxy_at(entries: Vec<Entry>, path: &Path) -> io::Result<()> {
+pub fn proxy_at(entries: Vec<Entry>, secret: &str, path: &Path) -> io::Result<()> {
     let listener = UnixListener::bind(path)?;
     let connections = std::iter::from_fn(move || Some(listener.accept().map(|(stream, _)| stream)));
-    accept(&Arc::new(entries), connections);
+    accept(&Proxy::new(entries, secret), connections);
     Ok(())
 }
 
@@ -344,9 +376,15 @@ fn forward(listener: TcpListener, socket: &str) -> ! {
 /// Ask the proxy of `HTTPS_PROXY` for `target`: its status line, and what the host then says.
 fn through_proxy(target: &str) -> io::Result<(String, String)> {
     let proxy = std::env::var("HTTPS_PROXY").unwrap_or_default();
-    let mut stream = TcpStream::connect(proxy.trim_start_matches("http://"))?;
+    let proxy = proxy.trim_start_matches("http://");
+    let (user, at) = proxy.rsplit_once('@').unwrap_or(("", proxy));
+    let mut stream = TcpStream::connect(at)?;
     stream.set_read_timeout(Some(PATIENCE))?;
-    write!(stream, "CONNECT {target} HTTP/1.1\r\n\r\n")?;
+    let auth = base64(user.as_bytes());
+    write!(
+        stream,
+        "CONNECT {target} HTTP/1.1\r\nProxy-Authorization: Basic {auth}\r\n\r\n"
+    )?;
     let Some((head, mut said)) = head(&mut stream) else {
         return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
     };

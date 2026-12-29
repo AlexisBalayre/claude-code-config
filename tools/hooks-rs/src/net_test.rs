@@ -51,8 +51,11 @@ fn a_name_leads_only_to_a_public_address() {
         "192.168.1.1",
         "169.254.169.254",
         "100.64.0.1",
+        "100.127.255.255",
         "0.0.0.0",
         "224.0.0.1",
+        "255.255.255.255",
+        "ff02::1",
         "::1",
         "::",
         "fc00::1",
@@ -63,8 +66,26 @@ fn a_name_leads_only_to_a_public_address() {
     ] {
         assert!(!public(address.parse().expect("an address")), "{address}");
     }
-    for address in ["8.8.8.8", "100.128.0.1", "2606:4700::1111"] {
+    for address in [
+        "8.8.8.8",
+        "100.63.255.255",
+        "100.128.0.1",
+        "2606:4700::1111",
+    ] {
         assert!(public(address.parse().expect("an address")), "{address}");
+    }
+}
+
+#[test]
+fn base64_pads_a_short_group() {
+    for (plain, coded) in [
+        ("", ""),
+        ("f", "Zg=="),
+        ("fo", "Zm8="),
+        ("foo", "Zm9v"),
+        ("foobar", "Zm9vYmFy"),
+    ] {
+        assert_eq!(base64(plain.as_bytes()), coded);
     }
 }
 
@@ -121,14 +142,63 @@ fn the_proxy_carries_a_listed_host_and_refuses_the_rest() {
             let _ = caller.write_all(b"listed");
         }
     });
-    let list = parse(&at.to_string()).expect("a list");
-    let port = proxy_on_loopback(list).expect("start the proxy");
+    let echo = TcpListener::bind("127.0.0.1:0").expect("listen");
+    let echoed = echo.local_addr().expect("an address");
+    std::thread::spawn(move || {
+        for mut caller in echo.incoming().flatten() {
+            let mut five = [0; 5];
+            if caller.read_exact(&mut five).is_ok() {
+                let _ = caller.write_all(&five);
+            }
+        }
+    });
+    let list = parse(&format!("{at} {echoed}")).expect("a list");
+    let port = proxy_on_loopback(list, "s3cret").expect("start the proxy");
+    let held = |request: &str, user: &[u8]| {
+        let auth = base64(user);
+        asked(
+            port,
+            &format!("{request}\r\nProxy-Authorization: Basic {auth}"),
+        )
+    };
+    let knowing = |request: &str| held(request, b"verify:s3cret");
+    let connect = format!("CONNECT {at} HTTP/1.1");
 
-    let carried = asked(port, &format!("CONNECT {at} HTTP/1.1"));
+    let carried = knowing(&connect);
     assert!(carried.starts_with("HTTP/1.1 200 "), "{carried}");
     assert!(carried.ends_with("\r\n\r\nlisted"), "{carried}");
-    let refused = asked(port, "CONNECT unlisted.invalid:443 HTTP/1.1");
+    let refused = knowing("CONNECT unlisted.invalid:443 HTTP/1.1");
     assert!(refused.starts_with("HTTP/1.1 403 "), "{refused}");
-    let plain = asked(port, &format!("GET http://{at}/ HTTP/1.1"));
-    assert!(plain.starts_with("HTTP/1.1 405 "), "{plain}");
+    for stranger in [asked(port, &connect), held(&connect, b"verify:guess")] {
+        assert!(stranger.starts_with("HTTP/1.1 407 "), "{stranger}");
+        assert!(!stranger.contains("listed"), "{stranger}");
+    }
+    for plain in [
+        format!("GET {at} HTTP/1.1"),
+        "CONNECT 127.0.0.1 HTTP/1.1".to_string(),
+    ] {
+        let said = knowing(&plain);
+        assert!(said.starts_with("HTTP/1.1 405 "), "{plain}: {said}");
+    }
+    // Bytes sent along with the request's head reach the host.
+    let auth = base64(b"verify:s3cret");
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("reach the proxy");
+    let request =
+        format!("CONNECT {echoed} HTTP/1.1\r\nProxy-Authorization: Basic {auth}\r\n\r\nhello");
+    stream.write_all(request.as_bytes()).expect("ask");
+    let mut said = String::new();
+    stream.read_to_string(&mut said).expect("an answer");
+    assert!(said.ends_with("\r\n\r\nhello"), "{said}");
+}
+
+#[test]
+fn the_canary_tells_a_reached_host_from_a_refused_one() {
+    if loopback_closed() {
+        return;
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listen");
+    let at = listener.local_addr().expect("an address").to_string();
+    assert_eq!(blocked(&at), Err(format!("it connected to {at}")));
+    drop(listener);
+    assert_eq!(blocked(&at), Ok(()));
 }
