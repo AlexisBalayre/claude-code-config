@@ -15,21 +15,18 @@ permissions:
   contents: read
 
 # One group per PR, so a run after a push or a change of base cancels the older one. A
-# description edit sends `edited` too, changes nothing tested and takes its own group.
+# description edit sends `edited` too and changes nothing tested: each takes its own group, so
+# none is cancelled. A rerun cancels no run, as one may be newer than the rerun workflow saw.
 concurrency:
-  group: hooks-rs-${{ github.ref }}${{ github.event.action == 'edited' && github.event.changes.base == null && '-edit' || '' }}
-  cancel-in-progress: true
+  group: hooks-rs-${{ github.ref }}${{ github.event.action == 'edited' && github.event.changes.base == null && format('-edit-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 jobs:
   hooks-rs:
-    # A ruleset can require the check by this name. No `if:` here: a skipped job passes a
-    # required check.
-    name: Hooks
-    # A description edit runs this job too, from its own workflow group: this group still has
-    # the newest run replace an older one. Sharing the workflow group's name would cancel both.
-    concurrency:
-      group: hooks-rs-job-${{ github.ref }}
-      cancel-in-progress: true
+    # A ruleset can require the check by this name. A description edit takes another one: the
+    # job it skips would else pass the check over a red or running one.
+    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'Hooks, description edit' || 'Hooks' }}
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.base == null) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -78,6 +75,7 @@ jobs:
             ':(top)docs/how-to/move-to-the-plugins.md' \
             ':(top).claude' \
             ':(top).github/workflows/hooks-rs.yml' \
+            ':(top).github/workflows/hooks-rs-rerun.yml' \
             ':(top).github/workflows/plugin-tag.yml' \
             ':(top).github/workflows/pr-size.yml' \
             ':(top).github/workflows/quality.yml' \
@@ -184,6 +182,9 @@ jobs:
     # Linux when the scope job gave no answer: an empty runner would never start the job.
     runs-on: ${{ needs.sandbox-scope.result == 'success' && needs.sandbox-scope.outputs.mac == 'true' && 'macos-15' || 'ubuntu-24.04' }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Check the scope
         if: always()
@@ -199,6 +200,21 @@ jobs:
               exit 1
               ;;
           esac
+
+      # A rerun tests the base its run started with, and can end after a retarget's run: it
+      # must not pass then.
+      - name: Check the base
+        if: github.run_attempt != 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          base=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .base.ref)
+          if [ "$base" != "$BASE_REF" ]; then
+            echo "The PR's base is '$base' now, not '$BASE_REF': nothing was tested."
+            exit 1
+          fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.sandbox-scope.outputs.mac == 'true'

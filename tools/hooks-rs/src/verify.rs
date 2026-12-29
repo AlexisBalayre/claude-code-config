@@ -241,14 +241,14 @@ pub fn gates(
     let krate = "tools/hooks-rs";
     // What the tests read outside the crate: they run setup.sh, read the settings and the files
     // tracked under .claude/, .gitignore, the guards plugin, the marketplace, the shipped list,
-    // the move-to-the-plugins page, the README's Quickstart, the Hooks, PR size, Quality,
-    // Template release and Plugin tag workflows, and compile in files of plugins/guards/worker/
-    // and the review package's kept-verdict line and summary comment. They also read
-    // upstream-sync.sh and skeleton/. The Hooks workflow's Scope step adds the docs skeleton/
-    // holds a twin of, which the tests read only there. `this_repository_passes` reads every
-    // file of plugins/, the pages of plugins/guards/docs included, for the `AGENTS.md` sections
-    // they name. Those pages are left out because `check-agent-config` makes that check on every
-    // run.
+    // the move-to-the-plugins page, the README's Quickstart, the Hooks, Hooks rerun, PR size,
+    // Quality, Template release and Plugin tag workflows, and compile in files of
+    // plugins/guards/worker/ and the review package's kept-verdict line and summary comment.
+    // They also read upstream-sync.sh and skeleton/. The Hooks workflow's Scope step adds the
+    // docs skeleton/ holds a twin of, which the tests read only there. `this_repository_passes`
+    // reads every file of plugins/, the pages of plugins/guards/docs included, for the
+    // `AGENTS.md` sections they name. Those pages are left out because `check-agent-config` makes
+    // that check on every run.
     let read_by_crate = [
         krate,
         "setup.sh",
@@ -261,6 +261,7 @@ pub fn gates(
         "docs/how-to/move-to-the-plugins.md",
         ".claude",
         ".github/workflows/hooks-rs.yml",
+        ".github/workflows/hooks-rs-rerun.yml",
         ".github/workflows/plugin-tag.yml",
         ".github/workflows/pr-size.yml",
         ".github/workflows/quality.yml",
