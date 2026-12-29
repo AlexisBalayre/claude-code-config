@@ -1,0 +1,171 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-29T14:59:21.000Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52546390402",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52546390402",
+  "actor": "AlexisBalayre",
+  "commit_sha": "c9e76cffb0a17a62707666de9ac8e427e5a9da5d",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 692,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff with real logic in the poster and rerun workflow; 178 lines, so it also carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Touches committable suggestions from model output and a privileged rerun workflow."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Fix PR changing testable TypeScript and workflow logic."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Agent prompts, README, schema text and comments changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code added on a full review, well under 1,000 lines."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with issue #687 read."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/review/agents/review-qa.md",
+      "line": "16",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "grouped-line-list-blocks-kept-verdict",
+      "description": "`qa` is now told to give a grouped finding a `line` \"holding those arms' lines\". For arms that are not adjacent, that is a list such as `12, 40-42`. `minorRanges` (tools/review/src/kept-verdict.utils.ts:49-50) accepts only `N` or `N-M` on a nit and returns null for the whole record otherwise. One such grouped nit therefore stops a clean round from being the base of a kept verdict, and a push that only rewrites that round's other nit lines starts a paid round, although REVIEW.md §1 says it keeps the verdict. The failure is on the safe side (an extra review, never a wrong pass), and the orchestrator's sweep step could already produce such lists. Having `minorRanges` parse the comma list with `lineRanges` would remove the cost.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/src/diff-anchor.utils.ts",
+      "line": "80",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The `trueLine` doc, untouched by this PR, says \"a range such as `105-107` anchors at its start.\" This is now false for a range the diff adds in full (20 lines at most): `post-review.script.ts` posts it with `line: span?.to ?? anchor`, so the comment anchors at the end of the range and `start_line` holds the start. `docs/conventions/core.md` §Comments: \"A comment explains **WHY** (invariant, unit, ordering, gotcha), never WHAT.\" The function still returns the start line, so the doc should say that and drop the claim about anchoring.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/review/agents/review-qa.md",
+      "line": "22",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "multiline-test-in-one-line-description",
+      "description": "The new text puts a below-important finding's test code \"in its `description`\", but the output schema defines that field as \"One-line description of the issue. On nit and pre-existing findings this is the line the author reads in the review body's collapsed sections\" (`tools/review/src/review-metrics.schemas.ts:79`). `findingLine` (`tools/review/src/review-body.utils.ts:52`) interpolates it into a single `- ` list item without indenting continuation lines. A multi-line test therefore either breaks out of the list as a column-0 fence or is squeezed to fit the one-line field. Either limit the below-important test to a short inline form, or change the schema description and the renderer to accept a block.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/unit/review-body-utils.test.ts",
+      "line": "82-85",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-test",
+      "description": "Delete the new `it(\"offers an inert fence on an anchor that cannot take the suggestion\")` (-4 +0). The integration test `spans a finding's added line range with a committable suggestion` already covers this path. Its `partial` finding has a null relocation and `committable` false, and it asserts that the body contains the plain fence around `fixed` (single-summary-comment.test.ts:415). Reverting `committable` to `relocatedFrom === null` in `commentBody` still fails that assertion.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/review/test/integration/single-summary-comment.test.ts",
+      "line": "418",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-assertion",
+      "description": "Delete `expect(run.inline[1].body).not.toContain(\"```suggestion\")` (-1 +0). Line 415 already requires \"```\\nfixed\\n```\" in that body. A committable fence reads \"```suggestion\\nfixed\\n```\", which does not contain that substring, so the revert still fails without this line.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.3246175000000004,
+  "duration_ms": 137035,
+  "num_turns": 18,
+  "tokens": {
+    "input": 10,
+    "output": 12758,
+    "cache_read": 229610,
+    "cache_creation": 55550,
+    "total": 297928
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 60,
+      "output": 34819,
+      "cache_read": 861242,
+      "cache_creation": 247297,
+      "cost_usd": 1.1360017
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 26,
+      "output": 11465,
+      "cache_read": 368059,
+      "cache_creation": 177120,
+      "cost_usd": 1.1886157999999998
+    }
+  ],
+  "permission_denials": []
+}
