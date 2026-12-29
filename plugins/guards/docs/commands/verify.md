@@ -99,7 +99,7 @@ A skipped run stamps its own tree as any green run does, in the same format.
 The whole output goes to `logs/verify-<first 7 of the id>.log` in the state directory, which the next run of that head replaces, and the command prints the verdict and the log's path: `verify: tree <tree> of <head> is green. Sandbox: <what>.` and `log: <path>` on exit 0, or the last `verify: ` line (`verify: red: <gates>`, with ` -- failing: <names>` as for `verify`) and `log: <path>` on stderr, with the status of the run.
 The log opens without following a link and is refused when it has another hard link, and `logs` is refused when it is a link: a refusal exits 2 with `cannot write the log`, before any gate runs.
 The branch's code (install scripts, build script, tests) runs in [the sandbox](#the-sandbox).
-It refuses as `store` does, and, as `verify` does, where the commands cannot be found.
+It refuses as `store` does, and, as `verify` does, where the commands cannot be found or read.
 
 Each locked gate step is announced by a `# step <nonce> <n>: <command>` line in the output, the nonce unique to the run, and the detail comes from the text after the red step's own marker, so a green step's output never names a red one and the markers of a nested verify in a step's output are ignored.
 The detail has no control character and at most 160 characters.

@@ -212,7 +212,8 @@ fn origin_is(repository: &str) -> bool {
 }
 
 /// The description the model is shown: none for a skill that only the user can invoke. This reads
-/// no YAML, so it refuses each frontmatter line that is not a whole `key: value` of its own.
+/// no YAML: it refuses a line holding `---` or a lone `\r`, and any other that is not blank, a
+/// whole `key: value` or a line starting with `#`.
 fn description(text: &str, skill: bool) -> Result<Option<&str>, String> {
     let mut lines = text.lines();
     if lines.next() != Some("---") {

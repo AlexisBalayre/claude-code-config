@@ -95,7 +95,7 @@ pub fn run(args: &[String]) {
 }
 
 /// The profile whose commands `verify` runs: the main checkout's, else `top`'s. A missing one is
-/// empty; one that cannot be read stops the run.
+/// empty unless `refuse_hidden_commands` refuses it; one that cannot be read stops the run.
 pub fn commands(main: Option<&Path>, top: &Path) -> Config {
     if let Some(main) = main {
         refuse_hidden_commands(main);
