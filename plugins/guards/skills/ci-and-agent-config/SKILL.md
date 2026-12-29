@@ -26,7 +26,7 @@ Done when every shape on the list the change can meet has a case that was red be
 
 ## 2. Portability
 
-Workers run macOS: `/bin/bash` 3.2 and BSD tools. CI runs ubuntu: bash 5 and GNU tools, as the non-root `runner` user. Write each line for both, using the repo's existing answers:
+Workers run macOS: `/bin/bash` 3.2 and BSD tools. CI runs ubuntu, its macOS jobs aside: bash 5 and GNU tools, as the non-root `runner` user. Write each line for both, using the repo's existing answers:
 
 - A `set -u` error inside `$((...))` exits 0 under bash 3.2: a script that must fail closed guards with `trap 'exit 1' EXIT`.
 - File times: try GNU `stat -c` first, then BSD `stat -f`.

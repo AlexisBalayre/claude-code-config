@@ -354,7 +354,7 @@ fn hooks_workflow_takes(repo: &Repo) -> bool {
 
 // The crate's tests run setup.sh, read the settings, the files tracked under .claude/, .gitignore,
 // the marketplace, the shipped list, the move-to-the-plugins page, the README's Quickstart and the
-// Hooks, PR size, Quality, Template release and Plugin tag workflows as they run, and compile in
+// Hooks, Hooks rerun, PR size, Quality, Template release and Plugin tag workflows as they run, and compile in
 // files of plugins/guards/worker/ and the review package's kept-verdict line and summary comment,
 // and read upstream-sync.sh and skeleton/, so a change to one of these alone can turn them red.
 #[test]
@@ -372,6 +372,7 @@ fn runs_the_crate_gates_when_the_range_touches_one_file_the_crate_tests_read() {
         ".github/workflows/plugin-tag.yml",
         "plugins/guards/worker/workers.tmux.conf",
         ".github/workflows/hooks-rs.yml",
+        ".github/workflows/hooks-rs-rerun.yml",
         ".github/workflows/pr-size.yml",
         ".github/workflows/quality.yml",
         ".github/workflows/template-release.yml",
