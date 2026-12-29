@@ -44,9 +44,9 @@ A red run's last stderr line is `verify: red: <gate>`, followed by ` -- failing:
   A source or built file of such a name (`config/credentials.py`, `dist/credentials.js`) is hidden when git does not track it, so a gate that reads it turns red, and so does one that rebuilds or cleans it (`rm -rf dist && tsc`): delete it before the run, or name its folder in `DEPS_DIRS`, in the main checkout's `project.env` for a linked worktree, in the environment for the main checkout. With `DEPS_LOCKFILES` set, `ensure-deps` acts on that folder too.
 - **Moves:** no folder above a hidden file or `.claude/`, inside a writable one, can be moved. On macOS it cannot be cloned either. On Linux such a folder is a mount of its own, so a rename or a hard link into or out of it fails as across filesystems and `rm -rf` cannot remove it. `verify` also stops when a step moved or replaced a hidden file, or repointed a link on the way to it: it looks before a step, before the stamp and at every exit it chooses, not when a signal such as SIGINT or SIGTERM stops the run. On macOS a step that calls `setsid` outlives `verify` and can repoint such a link after the last look. Restore it before the next run: on Linux a link to a secret takes no mask, and once it is gone the next run no longer knows to hide what it led to.
 - **Writes:** the checkout, a `HOME` and a `TMPDIR` made for the run, `CARGO_TARGET_DIR`, a `CARGO_HOME` of its own and, in a live checkout, `verify-data` in the state directory, which is `XDG_DATA_HOME` there. Never the checkout's `.git`, a git directory or, in a live checkout, `.claude/`, and none of the writable folders can itself be moved or removed. `verify` stops on a link or a file where its cargo or build folder goes, or, in a live checkout, `.claude/`, which it makes when absent.
-- **Environment:** a short list of variables only: `PATH` and the user, terminal, locale, CI and toolchain ones. Proxy and certificate variables are among those left out. No token reaches the code, its input is closed and it has no controlling terminal. On macOS the selected developer tools' `git` comes before `/usr/bin` on `PATH`, whose shim writes a cache outside the sandbox.
-- **Network:** open. On Linux that includes the host's unix sockets the reads above reach and its abstract sockets, so a service that listens there (a container engine, say) can act for the code outside the sandbox.
-- **macOS:** no Apple Events, no Launch Services, no keychain, no unix socket outside the writable folders.
+- **Environment:** a short list of variables only: `PATH` and the user, terminal, locale, CI and toolchain ones. Proxy and certificate variables are among those left out; with [a host list](#the-host-list), `verify` sets its own proxy ones. No token reaches the code, its input is closed and it has no controlling terminal. On macOS the selected developer tools' `git` comes before `/usr/bin` on `PATH`, whose shim writes a cache outside the sandbox.
+- **Network:** closed to all but the hosts of `VERIFY_ALLOWED_DOMAINS`, where it lists one ([below](#the-host-list)). With none, open: on Linux that includes the host's unix sockets the reads above reach and its abstract sockets, so a service that listens there (a container engine, say) can act for the code outside the sandbox.
+- **macOS:** no Apple Events, no Launch Services, no keychain, no unix socket outside the writable folders, and with a host list none outside the run's `HOME` and `TMPDIR`.
 
 `CARGO_HOME` is `verify-cargo-home` beside `CARGO_TARGET_DIR` where that names a folder outside the checkout and the main checkout, as in `verify <commit id>`, and in the state directory otherwise. It is kept between runs, as the build folder is, so one branch's code can change what a later run builds; its `config`, `config.toml`, `env` and `bin` are deleted as each run starts, and `verify` stops where one cannot be.
 `verify-data` keeps what an install leaves outside the checkout for the next run, such as uv's Pythons; every checkout of the repository and every branch share it, so a verify of one branch can rewrite a Python that the main checkout's venv links to, and what a tool keeps in `HOME` instead goes with the run. Where it cannot be made, the run uses a folder that goes too.
@@ -61,6 +61,24 @@ A worker's own `verify` on macOS cannot start a sandbox inside the worker's: whe
 
 The verdict line of a green run ends with what contained it: `Sandbox: seatbelt.`, `bwrap.`, `off.` or `worker sandbox, not verify's.`. The line before it counts the lines the gates print that start `SKIPPED `.
 
+## The host list
+
+`VERIFY_ALLOWED_DOMAINS` holds the hosts that the code reaches, separated by spaces: `name`, `*.suffix` (every name below `suffix`, not `suffix` itself), an IPv4 address or `[v6]`, each for port 443, or with `:port` for another.
+It comes from where `VERIFY_ALLOWED_READS` does: the main checkout's `project.env`, or the environment where the file leaves the key out.
+Where the tree verified is the main checkout itself, or git names none, the environment's list holds when it has one, else the file's: the branch wrote that file, and an empty list would be the looser choice.
+`verify` says which of the two the list came from. A word that names no host stops it. An empty list, `""`, leaves the network open.
+
+The code reaches a proxy that `verify` runs outside the sandbox, at the address in `HTTP_PROXY` and `HTTPS_PROXY`, and nothing else.
+
+- The proxy answers `CONNECT` only, so a tool that sends plain `http://` requests to a registry, or takes no proxy from the environment, gets no network. It prints `proxy: refused <host>:<port>: <why>` for what it refuses.
+- A listed name that resolves to a loopback, private, link-local, carrier-grade NAT, unique local or IPv4-mapped address is refused. A listed address is taken as written, this machine's own included: the proxy runs on the host on both systems, so `127.0.0.1:8080` reaches the host's service there. `NO_PROXY` holds `localhost`, `127.0.0.1` and `::1`, so a client that reads it reaches such an entry only where it is told to use the proxy.
+- No name resolves inside the sandbox.
+- A listed host that takes uploads can receive what the code reads. The proxy sees the name the code asks for, not what goes through the tunnel, so a host that serves other sites by the same address can be asked for them.
+- **macOS:** a server the code starts on `localhost` accepts connections, but the code cannot connect to it, so a test that does turns red. `trustd` is not reached either, so a tool that checks certificates through the system can fail.
+- **Linux:** the code has a network of its own, with its own loopback and none of the host's abstract sockets. `/var` and `/srv` are closed, what `/etc/resolv.conf` links to is not reopened, and each unix socket that `/proc/net/unix` lists as a command starts is covered. The code still reaches a socket bound after that, by a relative path or from another network namespace, where it lies in a folder it can read, such as `/opt`, `/usr`, `/etc` or a path of `VERIFY_ALLOWED_READS`.
+
+With `VERIFY_SANDBOX="off"`, and in a worker's own `verify` on macOS, no list is enforced, and `verify` says so.
+
 ## The review tooling's gates
 
 Where the tree holds `tools/review/package.json` and the branch changed `tools/review/` or one of the files listed below, `verify` and `verify <commit id>` also run, under the lock, `cd tools/review && pnpm install --frozen-lockfile`, then `pnpm typecheck` and `pnpm test` the same way: the three steps of the `Review tooling` workflow.
@@ -68,9 +86,10 @@ The files listed are the review and retro workflows, `docs/how-to/use-the-ci-rev
 The tests also read `.claude/review-manifest.md`, which does not trigger the gates: an adopter fills it in, and the tests expect the shipped empty one.
 No `project.env` key sets or skips them.
 They need pnpm and the npm registry wherever they run. Each starts inside `tools/review` instead of using `--dir`: Corepack takes the pnpm version pinned in the folder it starts from, and the run's `HOME` holds no default.
+With [a host list](#the-host-list) it must name the registry.
 They add no network access to a worker's sandbox, which reaches no registry unless `WORKER_ALLOWED_DOMAINS` names one: a worker commits and asks the lead to run `verify <commit id>`.
 That run executes code the branch controls: the package's scripts and tests, and the shell those tests take from the review and retro workflows.
-[The sandbox](#the-sandbox) contains it, with the network open, so read the branch's whole diff first, not only `tools/review/`.
+[The sandbox](#the-sandbox) contains it, with the network open unless [a host list](#the-host-list) is set, so read the branch's whole diff first, not only `tools/review/`.
 
 # `verify <commit id>`
 

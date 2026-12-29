@@ -1,17 +1,19 @@
 //! Where `verify` runs the branch's own code: `sandbox-exec` on macOS, `bwrap` on Linux. That
 //! code reads no home folder, temp folder or state directory but what `enter` reopens, and writes
-//! only the checkout, its build directory and a scratch folder of the run. The network is open.
+//! only the checkout, its build directory and a scratch folder of the run. The network is open,
+//! but where `VERIFY_ALLOWED_DOMAINS` lists the hosts the code reaches: see `net`.
 // setsid, the descriptor flags and signal forwarding have no safe std form.
 #![allow(unsafe_code)]
 use crate::common::{
     agent_work, anchor_here, git, main_pin, refuse_worktree_config, same_place, Config,
 };
+use crate::net;
 use crate::worker_launch::denied_reads;
 use crate::worker_merge::fresh_dir;
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::Metadata;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -58,10 +60,29 @@ struct Active {
     name: &'static str,
     /// The words that go before a command, none when this run adds no sandbox.
     prefix: Vec<String>,
-    scratch: Option<PathBuf>,
+    /// The folders of the run, which go with it.
+    folders: Vec<PathBuf>,
 }
 
 static ACTIVE: OnceLock<Active> = OnceLock::new();
+
+/// The relay's port in bwrap's network namespace, which the run has to itself.
+const RELAY_PORT: u16 = 47128;
+/// Stands in the words for the masks of the host's unix sockets, followed by the folder of the
+/// proxy's own, which stays.
+const SOCKETS: &str = "@sockets=";
+
+/// What the code reaches of the network where the project lists its hosts: the proxy alone.
+struct Net {
+    /// The proxy's port: this machine's on macOS, the relay's inside bwrap on Linux.
+    port: u16,
+    /// This binary, which relays and probes inside the sandbox.
+    exe: PathBuf,
+    /// The folder of the proxy's unix socket, on Linux.
+    proxy: Option<PathBuf>,
+    /// The run's scratch folder, whose unix sockets alone the code reaches on macOS.
+    scratch: PathBuf,
+}
 
 /// The paths a sandbox is built from, each resolved.
 struct Rules {
@@ -73,6 +94,8 @@ struct Rules {
     locked: Vec<PathBuf>,
     /// Unreadable whatever `open` says.
     hidden: Vec<PathBuf>,
+    /// Set where the network is closed to all but listed hosts.
+    net: Option<Net>,
 }
 
 fn real(path: impl AsRef<Path>) -> PathBuf {
@@ -711,7 +734,26 @@ fn rules(
         writable,
         locked,
         hidden,
+        net: None,
     })
+}
+
+/// Close what `rules` leaves of the network but the proxy of `net`.
+fn restrict(rules: &mut Rules, net: Net) {
+    if cfg!(target_os = "linux") {
+        // systemd's resolver keeps its sockets there, which would answer for any name.
+        let resolving = resolvers(Path::new("/etc/resolv.conf"));
+        rules.open.retain(|path| !resolving.contains(path));
+        // Where daemons keep sockets, though /proc/net/unix masks those it lists.
+        rules
+            .closed
+            .extend(["/var", "/srv"].map(|dir| real(Path::new(dir))));
+        rules.closed.sort();
+        rules.closed.dedup();
+    }
+    rules.open.push(net.exe.clone());
+    rules.open.extend(net.proxy.clone());
+    rules.net = Some(net);
 }
 
 /// `path` with a leading `~/` taken from the home folder.
@@ -752,9 +794,7 @@ fn profile(rules: &Rules) -> String {
  (global-name \"com.apple.system.notification_center\")
  (global-name \"com.apple.system.logger\")
  (global-name \"com.apple.SystemConfiguration.configd\")
- (global-name \"com.apple.SystemConfiguration.DNSConfiguration\")
- (global-name \"com.apple.trustd\")
- (global-name \"com.apple.trustd.agent\"))
+ (global-name \"com.apple.SystemConfiguration.DNSConfiguration\"))
 (deny signal)
 (allow signal (target same-sandbox))
 (deny process-info*)
@@ -809,11 +849,31 @@ fn profile(rules: &Rules) -> String {
         });
         text += &format!("(deny file-write-unlink file-clone{above})\n");
     }
-    text += "(deny network-outbound (remote unix-socket))
+    let sockets: &[PathBuf] = match &rules.net {
+        // trustd fetches the addresses a certificate names, and mDNSResponder any name, for
+        // whoever asks: with a list neither is reached, and only the run's own sockets are.
+        Some(net) => {
+            text += &format!(
+                "(deny network-outbound)
+(allow network-outbound (remote ip \"localhost:{}\"))
+(deny network-inbound (local ip \"*:*\"))
+(allow network-inbound (local ip \"localhost:*\"))
+",
+                net.port
+            );
+            std::slice::from_ref(&net.scratch)
+        }
+        None => {
+            text += "(allow mach-lookup (global-name \"com.apple.trustd\")
+ (global-name \"com.apple.trustd.agent\"))
+(deny network-outbound (remote unix-socket))
 (allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))
 ";
+            &rules.writable
+        }
+    };
     // One rule a folder: paths listed in one filter matched no socket.
-    for path in &rules.writable {
+    for path in sockets {
         text += &format!(
             "(allow network-outbound (remote unix-socket (subpath {})))\n",
             quoted(path)
@@ -853,6 +913,10 @@ fn bwrap_args(rules: &Rules) -> Vec<String> {
     ]
     .map(String::from)
     .to_vec();
+    // No route out, no loopback of the host's, and none of its abstract sockets.
+    if rules.net.is_some() {
+        args.push("--unshare-net".into());
+    }
     // Sorted, so a closed folder comes before one it holds.
     for dir in rules.closed.iter().filter(|dir| dir.is_dir()) {
         args.extend(["--tmpfs".into(), text(dir)]);
@@ -953,24 +1017,97 @@ fn prefix(
         words.push(format!("PATH={}", path.to_string_lossy()));
     }
     words.push(format!("VERIFY_SANDBOXED={NAME}"));
+    if let Some(net) = &rules.net {
+        let proxy = format!("http://127.0.0.1:{}", net.port);
+        for name in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"] {
+            words.push(format!("{name}={proxy}"));
+        }
+        for name in ["NO_PROXY", "no_proxy"] {
+            words.push(format!("{name}=localhost,127.0.0.1,::1"));
+        }
+    }
     words.extend(["--".into(), tool]);
     if macos {
         words.extend(["-p".into(), profile(rules)]);
     } else {
         words.extend(bwrap_args(rules));
+        if let Some((net, folder)) = rules
+            .net
+            .as_ref()
+            .and_then(|net| Some((net, net.proxy.as_ref()?)))
+        {
+            words.extend([
+                format!("{SOCKETS}{}", folder.display()),
+                net.exe.display().to_string(),
+                "sandbox-net".into(),
+                "relay".into(),
+                folder.join("proxy").display().to_string(),
+                net.port.to_string(),
+                "--".into(),
+            ]);
+        }
     }
     Ok(words)
 }
 
+/// The paths of the unix sockets `table`, which is /proc/net/unix, names: not the abstract ones,
+/// nor one bound by a relative path.
+fn bound_paths(table: &str) -> impl Iterator<Item = &str> {
+    table.lines().filter_map(|line| {
+        // Seven columns, then one space, then the path, spaces and all.
+        let mut rest = line;
+        for _ in 0..7 {
+            rest = rest.trim_start_matches(' ');
+            rest = &rest[rest.find(' ')?..];
+        }
+        rest.strip_prefix(' ').filter(|path| path.starts_with('/'))
+    })
+}
+
+/// The `bwrap` arguments that put /dev/null over each unix socket of the host, but those in
+/// `keep`. Read as each command starts, so it holds those bound by then.
+fn socket_masks(keep: &Path) -> std::io::Result<Vec<String>> {
+    let table = std::fs::read("/proc/net/unix")?;
+    let sockets: BTreeSet<PathBuf> = bound_paths(&String::from_utf8_lossy(&table))
+        .filter_map(|path| Path::new(path).canonicalize().ok())
+        .filter(|path| !path.starts_with(keep))
+        .filter(|path| {
+            path.symlink_metadata()
+                .is_ok_and(|meta| meta.file_type().is_socket())
+        })
+        .collect();
+    Ok(sockets
+        .iter()
+        .flat_map(|path| {
+            let path = path.to_string_lossy().into_owned();
+            ["--ro-bind".into(), "/dev/null".into(), path]
+        })
+        .collect())
+}
+
 /// Run the profile against what it must refuse: reading a file outside, reading it through a hard
-/// link, and writing outside. A sandbox that only starts is not one.
-fn canaries(words: &[String], scratch: &Path) -> Result<(), String> {
+/// link, and writing outside. A sandbox that only starts is not one. With `net`, what reaches
+/// past the proxy too: see `net`'s probe.
+fn canaries(words: &[String], scratch: &Path, net: Option<&Net>) -> Result<(), String> {
     let outside = scratch_dir("chc")?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0");
+    let listener = match net {
+        Some(net) => Some((net, listener.map_err(|error| error.to_string())?)),
+        None => None,
+    };
+    let probe = match &listener {
+        Some((net, listener)) => {
+            let at = listener.local_addr().map_err(|error| error.to_string())?;
+            vec![net.exe.display().to_string(), at.to_string()]
+        }
+        None => Vec::new(),
+    };
     let (secret, written) = (outside.join("secret"), outside.join("written"));
     let ran = std::fs::write(&secret, "canary\n").map_err(|error| error.to_string());
     let script = r#"cat "$1" >/dev/null 2>&1 && { echo "it read a file outside" >&2; exit 1; }
 ln "$1" "$3" 2>/dev/null && cat "$3" >/dev/null 2>&1 && { echo "it read a file outside through a link" >&2; exit 1; }
 { : >"$2"; } 2>/dev/null
+[ -z "$5" ] || "$5" sandbox-net probe canary "$6" || exit 1
 : >"$4" && echo ran"#;
     let done = ran.and_then(|()| {
         Command::new(&words[0])
@@ -978,6 +1115,7 @@ ln "$1" "$3" 2>/dev/null && cat "$3" >/dev/null 2>&1 && { echo "it read a file o
             .args(["bash", "-c", script, "_"])
             .args([&secret, &written])
             .args([scratch.join("tmp/link"), scratch.join("tmp/own")])
+            .args(&probe)
             .stdin(Stdio::null())
             .output()
             .map_err(|error| error.to_string())
@@ -1026,6 +1164,21 @@ fn pin_git(checkout: &Path) -> Result<(), String> {
     std::env::set_var("GIT_DIR", dir);
     std::env::set_var("GIT_WORK_TREE", checkout);
     Ok(())
+}
+
+/// The host list, and where it came from. Where the profile is the tree's own, the environment's
+/// comes first, else the file's: an open network would be the looser of the two.
+fn domains(config: &Config, own: bool) -> (String, &'static str) {
+    let environment = std::env::var(net::KEY).unwrap_or_default();
+    let file = config.own(net::KEY);
+    let from_file = match own {
+        true => environment.trim().is_empty(),
+        false => file.is_some(),
+    };
+    match from_file {
+        true => (file.unwrap_or_default().to_string(), "project.env"),
+        false => (environment, "the environment"),
+    }
 }
 
 /// The values of `KEY`, `VERIFY_ALLOWED_READS` and `DEPS_DIRS`, in that order. Only the caller's
@@ -1167,18 +1320,28 @@ pub fn enter(
     main: Option<&Path>,
     live: bool,
 ) -> Result<(), String> {
-    let set = |name: &'static str, prefix: Vec<String>, scratch: Option<PathBuf>| {
+    let set = |name: &'static str, prefix: Vec<String>, folders: Vec<PathBuf>| {
         let _ = ACTIVE.set(Active {
             name,
             prefix,
-            scratch,
+            folders,
         });
         Ok(())
     };
     let own = main.is_none_or(|main| real(main) == real(checkout));
     let [switch, reads, deps] = keys(config, own);
+    let (list, source) = domains(config, own);
+    // What a run with no sandbox of its own owes a project that lists hosts.
+    let unenforced = || {
+        if !list.trim().is_empty() {
+            eprintln!("verify: {} is not enforced by this run.", net::KEY);
+        }
+    };
     match switch.as_str() {
-        "off" => return set("off", unsandboxed(), None),
+        "off" => {
+            unenforced();
+            return set("off", unsandboxed(), Vec::new());
+        }
         "" => {}
         other => {
             return Err(format!(
@@ -1186,10 +1349,13 @@ pub fn enter(
             ))
         }
     }
+    let mut entries = net::parse(&list)?;
+    let hosts = entries.len();
     let tool = tool()?;
     sweep(Path::new("/tmp"));
     let scratch = scratch_dir("chv")?;
-    let build = || -> Result<Vec<String>, String> {
+    let mut proxy_folder = None;
+    let mut build = || -> Result<Vec<String>, String> {
         for name in ["home", "tmp"] {
             std::fs::create_dir(scratch.join(name)).map_err(|error| error.to_string())?;
         }
@@ -1202,31 +1368,78 @@ pub fn enter(
             .chain(&data)
             .map(PathBuf::as_path)
             .collect();
-        let rules = rules(checkout, git_dirs, main, live, &folders, &reads, &deps)?;
-        let words = prefix(tool, &rules, &scratch, &cargo, data.as_deref())?;
-        canaries(&words, &scratch)?;
+        let mut rules = rules(checkout, git_dirs, main, live, &folders, &reads, &deps)?;
+        // A proxy that cannot listen is told after the canaries, so that a sandbox which does not
+        // start inside another says that first.
+        let started = match hosts {
+            0 => Ok(()),
+            _ => start_proxy(std::mem::take(&mut entries), &scratch, &mut proxy_folder)
+                .map(|net| restrict(&mut rules, net)),
+        };
+        let words = prefix(tool.clone(), &rules, &scratch, &cargo, data.as_deref())?;
+        canaries(&words, &scratch, rules.net.as_ref())?;
+        started.map_err(|error| format!("{} has no proxy: {error}", net::KEY))?;
         // macOS denies the move of a hidden file, so there an editor's save, which changes the
         // inode, turns no run red. Neither system stops a link on the way from being repointed.
         let _ = PINS.set(run_pins(&rules));
         let _ = TREES.set(mounted_trees(&rules));
         Ok(words)
     };
-    match build() {
+    let built = build();
+    let folders: Vec<PathBuf> = [Some(scratch), proxy_folder]
+        .into_iter()
+        .flatten()
+        .collect();
+    match built {
         Ok(words) => {
             pin_git(checkout)?;
-            set(NAME, words, Some(scratch))
+            if hosts > 0 {
+                eprintln!(
+                    "verify: network: only the hosts of {}, from {source}.",
+                    net::KEY
+                );
+            }
+            set(NAME, words, folders)
         }
         Err(reason) => {
-            let _ = std::fs::remove_dir_all(&scratch);
+            for folder in &folders {
+                let _ = std::fs::remove_dir_all(folder);
+            }
             // A worker's bare verify: a sandbox does not start inside its own on macOS.
             let worker = std::env::var_os("AGENT_WORKER").is_some_and(|worker| !worker.is_empty());
             if worker && reason.contains("sandbox_apply") && outer_sandbox() {
                 eprintln!("verify: no sandbox of its own ({reason}): the worker's one holds.");
-                return set("worker sandbox, not verify's", unsandboxed(), None);
+                unenforced();
+                return set("worker sandbox, not verify's", unsandboxed(), Vec::new());
             }
             Err(reason)
         }
     }
+}
+
+/// Start the proxy of `entries`: on this machine's loopback for seatbelt, on a unix socket in a
+/// folder of its own, named in `folder`, for bwrap.
+fn start_proxy(
+    entries: Vec<net::Entry>,
+    scratch: &Path,
+    folder: &mut Option<PathBuf>,
+) -> Result<Net, String> {
+    let exe = real(std::env::current_exe().map_err(|error| error.to_string())?);
+    let (port, proxy) = if cfg!(target_os = "macos") {
+        let port = net::proxy_on_loopback(entries).map_err(|error| error.to_string())?;
+        (port, None)
+    } else {
+        // Outside what the code writes: a socket it moved would take the relay elsewhere.
+        let own = folder.insert(scratch_dir("chv-net")?).clone();
+        net::proxy_at(entries, &own.join("proxy")).map_err(|error| error.to_string())?;
+        (RELAY_PORT, Some(own))
+    };
+    Ok(Net {
+        port,
+        exe,
+        proxy,
+        scratch: scratch.to_path_buf(),
+    })
 }
 
 /// Stop red where a step moved or replaced a hidden file, as deleting a linked one does.
@@ -1266,9 +1479,9 @@ pub fn name() -> &'static str {
 
 /// Delete the run's scratch folder. Every way out of `verify` passes here.
 pub fn leave() {
-    if let Some(scratch) = ACTIVE.get().and_then(|active| active.scratch.as_ref()) {
-        if let Err(error) = remove(scratch) {
-            println!("left behind: {}: {error}", scratch.display());
+    for folder in ACTIVE.get().map_or(&[][..], |active| &active.folders) {
+        if let Err(error) = remove(folder) {
+            println!("left behind: {}: {error}", folder.display());
         }
     }
 }
@@ -1303,7 +1516,19 @@ pub fn run(args: &[String]) {
         eprintln!("sandbox-run: usage: sandbox-run [KEY=VALUE]... -- <command> [<arg>]...");
         exit(2)
     };
-    let (set, words) = (&args[..split], &args[split + 1..]);
+    let set = &args[..split];
+    let mut words = args[split + 1..].to_vec();
+    if let Some((at, keep)) = words
+        .iter()
+        .enumerate()
+        .find_map(|(at, word)| Some((at, PathBuf::from(word.strip_prefix(SOCKETS)?))))
+    {
+        let masks = socket_masks(&keep).unwrap_or_else(|error| {
+            eprintln!("sandbox-run: cannot list the unix sockets to hide: {error}");
+            exit(1)
+        });
+        words.splice(at..=at, masks);
+    }
     let Some((program, rest)) = words.split_first() else {
         eprintln!("sandbox-run: no command");
         exit(2)

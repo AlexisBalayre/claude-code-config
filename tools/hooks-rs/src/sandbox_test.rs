@@ -26,16 +26,62 @@ impl Drop for Dir {
     }
 }
 
-#[test]
-fn bwrap_drops_every_capability() {
-    let rules = Rules {
+fn nothing() -> Rules {
+    Rules {
         closed: Vec::new(),
         open: Vec::new(),
         writable: Vec::new(),
         locked: Vec::new(),
         hidden: Vec::new(),
-    };
-    let args = bwrap_args(&rules).join(" ");
+        net: None,
+    }
+}
+
+fn listed() -> Rules {
+    Rules {
+        net: Some(Net {
+            port: 4321,
+            exe: "/opt/hooks".into(),
+            proxy: Some("/tmp/proxy".into()),
+            scratch: "/tmp/scratch".into(),
+        }),
+        ..nothing()
+    }
+}
+
+#[test]
+fn an_unlisted_run_keeps_the_network() {
+    let args = bwrap_args(&nothing()).join(" ");
+    assert!(!args.contains("--unshare-net"), "{args}");
+    let profile = profile(&nothing());
+    assert!(profile.contains("com.apple.trustd"), "{profile}");
+    assert!(profile.contains("mDNSResponder"), "{profile}");
+    assert!(!profile.contains("(deny network-outbound)\n"), "{profile}");
+}
+
+#[test]
+fn a_listed_run_has_the_proxy_alone() {
+    assert!(bwrap_args(&listed()).contains(&"--unshare-net".to_string()));
+    let profile = profile(&listed());
+    assert!(!profile.contains("trustd"), "{profile}");
+    assert!(!profile.contains("mDNSResponder"), "{profile}");
+    assert!(profile.contains("(deny network-outbound)\n"), "{profile}");
+    assert!(profile.contains("localhost:4321"), "{profile}");
+}
+
+#[test]
+fn a_socket_path_is_read_from_the_kernel_table() {
+    let table = "Num       RefCount Protocol Flags    Type St Inode Path\n\
+        ffff: 00000002 00000000 00010000 0001 01 100 /run/a b.sock\n\
+        ffff: 00000002 00000000 00010000 0001 01    7 @abstract\n\
+        ffff: 00000002 00000000 00010000 0001 01    8 relative.sock\n\
+        ffff: 00000003 00000000 00000000 0001 03    9\n";
+    assert_eq!(bound_paths(table).collect::<Vec<_>>(), ["/run/a b.sock"]);
+}
+
+#[test]
+fn bwrap_drops_every_capability() {
+    let args = bwrap_args(&nothing()).join(" ");
     assert!(args.contains("--cap-drop ALL"), "{args}");
 }
 
@@ -154,6 +200,7 @@ fn a_folder_above_a_hidden_file_is_mounted_before_the_locked_ones() {
         writable: vec![dir.0.clone()],
         locked: vec![at(".claude")],
         hidden: vec![at("a/b/.env"), at(".claude/.env")],
+        net: None,
     };
     let args = bwrap_args(&rules);
     let place = |flag: &str, path: PathBuf| {
@@ -220,6 +267,7 @@ fn a_saved_hidden_file_has_not_moved() {
         writable: vec![dir.0.clone()],
         locked: Vec::new(),
         hidden: vec![dir.0.join("cfg/.env")],
+        net: None,
     });
     dir.write("cfg/new");
     fs::rename(dir.0.join("cfg/new"), dir.0.join("cfg/.env")).expect("save");
@@ -238,6 +286,7 @@ fn a_saved_hidden_file_has_moved() {
         writable: vec![dir.0.clone()],
         locked: Vec::new(),
         hidden: vec![dir.0.join("cfg/.env")],
+        net: None,
     });
     dir.write("cfg/new");
     fs::rename(dir.0.join("cfg/new"), dir.0.join("cfg/.env")).expect("save");
@@ -347,6 +396,7 @@ fn a_hidden_link_that_led_nowhere_has_not_moved() {
             writable: vec![dir.0.clone()],
             locked: Vec::new(),
             hidden: vec![dir.0.join("cfg/.env")],
+            net: None,
         },
         true,
     );
@@ -454,6 +504,7 @@ fn a_hidden_file_that_moved_is_seen() {
         writable: vec![dir.0.clone()],
         locked: Vec::new(),
         hidden: vec![dir.0.join("cfg/.env"), PathBuf::from("/dev/null")],
+        net: None,
     };
     let pins = pins(&rules, true);
     assert_eq!(pins.len(), 1, "{pins:?}");

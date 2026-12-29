@@ -26,6 +26,7 @@ mod lead_store;
 mod memory_lint;
 mod merge_poll;
 mod message_form;
+mod net;
 mod next_version;
 mod nofollow;
 mod pin_check;
@@ -108,6 +109,7 @@ fn main() {
         "gate-lock" => gate_lock::run(rest),
         "verify" => verify::run(rest),
         "sandbox-run" => sandbox::run(rest),
+        "sandbox-net" => net::run(rest),
         "verify-queue" => verify_queue::run(rest),
         "watch" => watch::run(rest),
         "app-token" => app_token::run(rest),

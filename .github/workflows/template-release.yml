@@ -86,6 +86,17 @@ jobs:
             entries=$(jq -c --arg path "$path" --arg sha "$blob" \
               '. + [{path: $path, mode: "100644", type: "blob", sha: $sha}]' <<<"$entries")
           done
+          # A copy lists its own hosts, so the profile ships with this repository's list emptied.
+          # A list in a form this cannot empty creates no tag.
+          entries=$(gh api "$api/contents/.claude/project.env?ref=$GITHUB_SHA" \
+            -H 'Accept: application/vnd.github.raw+json' |
+            jq -Rsc --argjson entries "$entries" '
+              [split("\n")[] | select(test("^\\s*#") | not) | select(contains("VERIFY_ALLOWED_DOMAINS"))] as $set
+              | if ($set | length) == 1 and ($set[0] | test("^VERIFY_ALLOWED_DOMAINS=\"[^\"]*\"$")) then .
+                else error(".claude/project.env does not set VERIFY_ALLOWED_DOMAINS on one line") end
+              | split("\n")
+              | map(if startswith("VERIFY_ALLOWED_DOMAINS=") then "VERIFY_ALLOWED_DOMAINS=\"\"" else . end)
+              | $entries + [{path: ".claude/project.env", mode: "100644", type: "blob", content: join("\n")}]')
           base=$(gh api "$api/git/commits/$GITHUB_SHA" --jq .tree.sha)
           tree=$(jq -n --arg base "$base" --argjson tree "$entries" '{base_tree: $base, tree: $tree}' |
             gh api "$api/git/trees" --input - --jq .sha)

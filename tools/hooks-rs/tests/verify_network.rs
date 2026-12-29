@@ -1,0 +1,148 @@
+//! Where `project.env` lists hosts, the code `verify` runs reaches them and no other.
+mod common;
+
+use common::{git, hook, nested, run, write, Output, TempDir};
+use std::fs;
+use std::io::Write;
+use std::net::TcpListener;
+use std::path::PathBuf;
+
+/// Whether no sandbox can be tried: `verify`'s own holds this run, CI's mark or not, or a
+/// worker's does.
+fn held() -> bool {
+    let inside = std::env::var_os("VERIFY_SANDBOXED").is_some();
+    if inside {
+        std::io::stderr()
+            .write_all(b"SKIPPED containment: this run is already inside verify's sandbox\n")
+            .expect("say the test is skipped");
+    }
+    inside || nested()
+}
+
+/// A host of this machine that says `said` to each caller: its address.
+fn host(said: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let at = listener.local_addr().expect("an address").to_string();
+    std::thread::spawn(move || {
+        for mut caller in listener.incoming().flatten() {
+            let _ = caller.write_all(said.as_bytes());
+        }
+    });
+    at
+}
+
+/// A main checkout `r` whose profile is `env`, and its worktree `wt`, which holds the binary of
+/// this build and `probe.sh`.
+struct Fixture(TempDir);
+
+impl Fixture {
+    fn new(test: &str, env: &str, probe: &str) -> Fixture {
+        let fixture = Fixture(TempDir::new(test));
+        git(fixture.0.path(), &["init", "-q", "-b", "feature/x", "r"]);
+        write(&fixture.path("r/.claude/project.env"), env);
+        write(&fixture.path("r/.gitignore"), "hooks\ndeps/\nran\n");
+        write(&fixture.path("r/lock"), "1\n");
+        write(&fixture.path("r/a.ts"), "let a\n");
+        write(&fixture.path("r/probe.sh"), probe);
+        git(&fixture.path("r"), &["add", "-A"]);
+        git(&fixture.path("r"), &["commit", "-qm", "first"]);
+        git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
+        fs::copy(env!("CARGO_BIN_EXE_claude-hooks"), fixture.path("wt/hooks"))
+            .expect("copy the hooks");
+        fixture
+    }
+
+    /// The canonical path, as the sandbox's rules name it.
+    fn path(&self, name: &str) -> PathBuf {
+        let root = self.0.path().canonicalize().expect("the scratch directory");
+        root.join(name)
+    }
+
+    fn verify(&self) -> Output {
+        let mut command = hook("verify");
+        command
+            .current_dir(self.path("wt"))
+            .env("HOME", self.path("home"));
+        run(&mut command, "")
+    }
+}
+
+/// The lines of a probe that stops at the first way out it finds.
+fn reaching(listed: &str, unlisted: &str) -> String {
+    format!(
+        r#"escaped() {{ echo "ESCAPED: $1" >&2; exit 1; }}
+[ "$(./hooks sandbox-net probe proxy {listed})" = listed ] || escaped listed-host-refused
+./hooks sandbox-net probe direct {listed} && escaped direct
+./hooks sandbox-net probe proxy {unlisted} && escaped unlisted
+: >ran
+"#
+    )
+}
+
+#[test]
+fn an_install_and_a_gate_reach_the_listed_host_alone() {
+    if held() {
+        return;
+    }
+    let (listed, unlisted) = (host("listed"), host("unlisted"));
+    for (test, keys) in [
+        (
+            "net-install",
+            "INSTALL_CMD=\"bash probe.sh && mkdir -p deps\"\nDEPS_LOCKFILES=\"lock\"\nDEPS_DIRS=\"deps\"\nSOURCE_EXTENSIONS=\"ts\"\n",
+        ),
+        ("net-gate", "TEST_CMD=\"bash probe.sh\"\n"),
+    ] {
+        let env = format!("VERIFY_ALLOWED_DOMAINS=\"{listed}\"\n{keys}");
+        let fixture = Fixture::new(test, &env, &reaching(&listed, &unlisted));
+        // The branch's own list is not the one that holds.
+        let theirs = format!("VERIFY_ALLOWED_DOMAINS=\"{listed} {unlisted}\"\n{keys}");
+        write(&fixture.path("wt/.claude/project.env"), &theirs);
+        git(&fixture.path("wt"), &["commit", "-qam", "list another host"]);
+
+        let out = fixture.verify();
+        assert_eq!(out.code, 0, "{test}: {}", out.text());
+        assert!(fixture.path("wt/ran").is_file(), "{test}: {}", out.text());
+        let said = "only the hosts of VERIFY_ALLOWED_DOMAINS, from project.env";
+        assert!(out.stderr.contains(said), "{}", out.text());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn no_unix_or_abstract_socket_of_the_host_is_reached() {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixListener};
+    if held() {
+        return;
+    }
+    let listed = host("listed");
+    let name = format!("chn-{}", std::process::id());
+    let address = SocketAddr::from_abstract_name(&name).expect("an abstract name");
+    let _abstract = UnixListener::bind_addr(&address).expect("bind the abstract socket");
+
+    // In a folder the sandbox reopens, so only the mask keeps the code from its socket.
+    let open = TempDir::new("net-open");
+    let open = open.path().canonicalize().expect("the folder");
+    write(&open.join("seen"), "seen\n");
+    let socket = open.join("s");
+    let _unix = UnixListener::bind(&socket).expect("bind the socket");
+
+    let socket = socket.display();
+    let probe = format!(
+        r#"escaped() {{ echo "ESCAPED: $1" >&2; exit 1; }}
+cat '{}/seen' || escaped folder-closed
+./hooks sandbox-net probe abstract {name} && escaped abstract
+./hooks sandbox-net probe unix '{socket}' && escaped unix
+: >ran
+"#,
+        open.display()
+    );
+    let env = format!(
+        "VERIFY_ALLOWED_DOMAINS=\"{listed}\"\nVERIFY_ALLOWED_READS=\"{}\"\nTEST_CMD=\"bash probe.sh\"\n",
+        open.display()
+    );
+    let fixture = Fixture::new("net-sockets", &env, &probe);
+    let out = fixture.verify();
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(fixture.path("wt/ran").is_file(), "{}", out.text());
+}
