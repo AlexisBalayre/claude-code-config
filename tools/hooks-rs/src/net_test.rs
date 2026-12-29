@@ -63,6 +63,11 @@ fn a_name_leads_only_to_a_public_address() {
         "fe80::1",
         "::ffff:8.8.8.8",
         "::ffff:127.0.0.1",
+        "64:ff9b::7f00:1",
+        "2002:7f00:1::1",
+        "198.18.0.1",
+        "198.19.255.255",
+        "240.0.0.1",
     ] {
         assert!(!public(address.parse().expect("an address")), "{address}");
     }
@@ -70,6 +75,9 @@ fn a_name_leads_only_to_a_public_address() {
         "8.8.8.8",
         "100.63.255.255",
         "100.128.0.1",
+        "198.17.255.255",
+        "198.20.0.1",
+        "64:ff9c::1",
         "2606:4700::1111",
     ] {
         assert!(public(address.parse().expect("an address")), "{address}");

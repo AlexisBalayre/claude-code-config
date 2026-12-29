@@ -71,6 +71,8 @@ const RELAY_PORT: u16 = 47128;
 /// Stands in the words for the masks of the host's unix sockets, followed by the folder of the
 /// proxy's own, which stays.
 const SOCKETS: &str = "@sockets=";
+/// The proxy's address and password, to `sandbox-run`: any local process reads an argument list.
+const PROXY_URL: &str = "VERIFY_PROXY_URL";
 
 /// What the code reaches of the network where the project lists its hosts: the proxy alone.
 struct Net {
@@ -82,8 +84,6 @@ struct Net {
     proxy: Option<PathBuf>,
     /// The run's scratch folder, whose unix sockets alone the code reaches on macOS.
     scratch: PathBuf,
-    /// What the proxy asks of a caller.
-    secret: String,
 }
 
 /// The paths a sandbox is built from, each resolved.
@@ -1022,11 +1022,7 @@ fn prefix(
         words.push(format!("PATH={}", path.to_string_lossy()));
     }
     words.push(format!("VERIFY_SANDBOXED={NAME}"));
-    if let Some(net) = &rules.net {
-        let proxy = format!("http://verify:{}@127.0.0.1:{}", net.secret, net.port);
-        for name in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"] {
-            words.push(format!("{name}={proxy}"));
-        }
+    if rules.net.is_some() {
         for name in ["NO_PROXY", "no_proxy"] {
             words.push(format!("{name}=localhost,127.0.0.1,::1"));
         }
@@ -1434,12 +1430,13 @@ fn start_proxy(
         net::proxy_at(entries, &secret, &own.join("proxy")).map_err(|error| error.to_string())?;
         (RELAY_PORT, Some(own))
     };
+    let url = format!("http://verify:{secret}@127.0.0.1:{port}");
+    std::env::set_var(PROXY_URL, url);
     Ok(Net {
         port,
         exe,
         proxy,
         scratch: scratch.to_path_buf(),
-        secret,
     })
 }
 
@@ -1542,6 +1539,9 @@ pub fn run(args: &[String]) {
         }
     }
     command.envs(set.iter().filter_map(|pair| pair.split_once('=')));
+    let url = std::env::var_os(PROXY_URL);
+    let names = ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"];
+    command.envs(url.iter().flat_map(|url| names.map(|name| (name, url))));
     // Only async-signal-safe calls between fork and exec.
     unsafe {
         command.pre_exec(|| {

@@ -101,8 +101,10 @@ fn public(ip: IpAddr) -> bool {
             !(ip.is_private()
                 || ip.is_loopback()
                 || ip.is_link_local()
-                || ip.is_broadcast()
                 || ip.is_multicast()
+                // 240.0.0.0/4, broadcast included, and benchmarking's 198.18.0.0/15.
+                || first >= 240
+                || first == 198 && second & 0xfe == 18
                 || first == 0
                 // Carrier-grade NAT.
                 || first == 100 && (64..128).contains(&second))
@@ -113,7 +115,9 @@ fn public(ip: IpAddr) -> bool {
                 || ip.is_multicast()
                 || ip.to_ipv4_mapped().is_some()
                 || ip.is_unique_local()
-                || ip.is_unicast_link_local())
+                || ip.is_unicast_link_local()
+                // NAT64 and 6to4, which carry an IPv4 address of any kind.
+                || matches!(ip.segments(), [0x2002, ..] | [0x64, 0xff9b, 0, 0, 0, 0, _, _]))
         }
     }
 }

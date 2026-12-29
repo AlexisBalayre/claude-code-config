@@ -44,9 +44,31 @@ fn listed() -> Rules {
             exe: "/opt/hooks".into(),
             proxy: Some("/tmp/proxy".into()),
             scratch: "/tmp/scratch".into(),
-            secret: "s3cret".into(),
         }),
         ..nothing()
+    }
+}
+
+#[test]
+fn no_argument_holds_the_proxy_password() {
+    let dir = Dir::new("password");
+    let mut folder = None;
+    let net = start_proxy(Vec::new(), &dir.0, &mut folder).expect("a proxy");
+    let url = std::env::var(PROXY_URL).expect("an address");
+    let held = url.strip_prefix("http://verify:").expect("a user");
+    let (password, _) = held.split_once('@').expect("a password");
+    assert_eq!(password.len(), 32, "{url}");
+    let rules = Rules {
+        net: Some(net),
+        ..nothing()
+    };
+    let words = prefix("tool".into(), &rules, &dir.0, &dir.0, None).expect("words");
+    assert!(words.iter().any(|word| word.starts_with("NO_PROXY=")));
+    for word in &words {
+        assert!(!word.contains(password), "{word}");
+    }
+    if let Some(folder) = folder {
+        fs::remove_dir_all(folder).expect("remove the proxy's folder");
     }
 }
 
