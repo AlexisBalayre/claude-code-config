@@ -102,7 +102,6 @@ fn public(ip: IpAddr) -> bool {
                 || ip.is_loopback()
                 || ip.is_link_local()
                 || ip.is_multicast()
-                // 240.0.0.0/4, broadcast included, and benchmarking's 198.18.0.0/15.
                 || first >= 240
                 || first == 198 && second & 0xfe == 18
                 || first == 0
@@ -225,7 +224,6 @@ fn base64(bytes: &[u8]) -> String {
 
 struct Proxy {
     entries: Vec<Entry>,
-    /// The `Proxy-Authorization` value of a caller that holds the secret.
     auth: String,
 }
 

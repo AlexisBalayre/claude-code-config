@@ -68,8 +68,7 @@ static ACTIVE: OnceLock<Active> = OnceLock::new();
 
 /// The relay's port in bwrap's network namespace, which the run has to itself.
 const RELAY_PORT: u16 = 47128;
-/// Stands in the words for the masks of the host's unix sockets, followed by the folder of the
-/// proxy's own, which stays.
+/// Stands for the masks of the host's unix sockets, before the proxy's own folder, which stays.
 const SOCKETS: &str = "@sockets=";
 /// The proxy's address and password, to `sandbox-run`: any local process reads an argument list.
 const PROXY_URL: &str = "VERIFY_PROXY_URL";
