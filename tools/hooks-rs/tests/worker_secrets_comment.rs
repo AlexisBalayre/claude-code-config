@@ -312,6 +312,7 @@ fn a_call_that_only_names_a_comment_command_passes() {
         "cat >notes.md <<'EOF'\nrun `gh pr comment`\nEOF",
         "cat > n <<'EOF'\nEOF2\ngh pr comment\nEOF",
         "gh pr view 5 && echo '$(gh pr comment 5)'",
+        "git commit -m \"$(cat <<'EOF'\nfix(scope): don't (see `x`), it's (a\nwrapped `gh pr comment`) (#1)\nEOF\n)\"",
     ] {
         assert_eq!(bash(&work, command), None, "{command}");
     }
@@ -381,6 +382,14 @@ fn a_comment_command_in_any_other_shape_is_read() {
         "gh pr view 5\nbash -c 'gh pr comment 5 --body ok'",
         "bash -c 'gh pr \\\ncomment 5 --body ok'",
         // Each is a heredoc that does not fold.
+        // Each body has a `)` that bash 3.2 may take for the end of the `$(`.
+        "git commit -m \"$(cat <<'EOF'\na )\" ; gh pr comment 5 --body ok ; echo \"\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\n1) see `gh pr comment 5 --body ok`\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\na \\(x)\" ; gh pr comment 5 --body ok ; echo \"\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\na # (\nb )\" ; gh pr comment 5 --body ok\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\n(' \")\" ; gh pr comment 5 --body ok\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\n:( `gh pr comment`\nEOF\n)\"",
+        "cat > .git/config <<'EOF'\n`gh pr comment`\nEOF\ngh pr create --title t --body b",
         "cat <<-EOF\nx\nEOF\ngh pr comment 5 --body ok\n-EOF",
         "cat <<'EOF'\n`gh pr comment 5`",
         "cat <<EOF\nEO\\\nF\ngh pr comment 5 --body ok\nEOF",

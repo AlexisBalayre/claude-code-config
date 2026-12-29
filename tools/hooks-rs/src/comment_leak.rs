@@ -78,8 +78,9 @@ fn posts_nothing(command: &str) -> bool {
         commands.iter().all(|words| {
             let words: Vec<&str> = words.iter().map(String::as_str).collect();
             match words.as_slice() {
-                // A file written here could be a hook or a config that git then runs.
-                ["git", ..] if writes => false,
+                // A file written here could be a hook or a config that git, which gh runs
+                // too, then runs.
+                ["git" | "gh", ..] if writes => false,
                 words => names_no_comment(words) || worker_reads::reads_stages_or_commits(words),
             }
         })
@@ -166,7 +167,8 @@ fn fold<'a>(before: &str, head: &str, tail: &'a str) -> Option<(String, &'a str,
                 words.as_slice(),
                 ["gh", "pr" | "issue", "create" | "edit", ..]
             );
-        return (!early && after_word.is_empty() && takes_text).then_some((kept, after, false));
+        return (!early && pairs_up(text) && after_word.is_empty() && takes_text)
+            .then_some((kept, after, false));
     }
     let (head, target) = match redirected(head) {
         Some(head) => (head, true),
@@ -182,6 +184,41 @@ fn fold<'a>(before: &str, head: &str, tail: &'a str) -> Option<(String, &'a str,
     // zsh writes a bare redirect's input out through `cat`, so a heredoc needs a command.
     (command.len() > 1 && (!to_file || command[0] == "cat"))
         .then(|| (head.to_owned(), after, to_file))
+}
+
+/// Whether bash 3.2 ends a `$(` around this heredoc body where the call ends it: it reads the
+/// body for that `)`, quotes and comments included. So every parenthesis pairs up, with nothing
+/// between the two that can hide one of them alone.
+fn pairs_up(body: &str) -> bool {
+    let comments = |text: &str| {
+        text.match_indices('#').any(|(at, _)| {
+            at == 0 || text[..at].ends_with(|c: char| c.is_whitespace() || ";&|<>".contains(c))
+        })
+    };
+    let mut left = body.to_owned();
+    while let Some(close) = left.find(')') {
+        let Some(open) = left[..close].rfind('(') else {
+            return false;
+        };
+        let inside = &left[open + 1..close];
+        let mut quotes = ['\'', '"', '`']
+            .map(|quote| inside.matches(quote).count())
+            .into_iter()
+            .filter(|count| *count > 0);
+        let (first, second) = (quotes.next(), quotes.next());
+        // A comment before `(` on its line hides it, and not a `)` on a later line.
+        let line = left[..open].rfind('\n').map_or(0, |at| at + 1);
+        if left[..open].ends_with('\\')
+            || inside.contains('\\')
+            || second.is_some()
+            || first.is_some_and(|count| count % 2 == 1)
+            || inside.contains('\n') && comments(&left[line..close])
+        {
+            return false;
+        }
+        left.replace_range(open..=close, " ");
+    }
+    !left.contains('(')
 }
 
 /// `head` without the plain `> path` or `>> path` it ends on.
