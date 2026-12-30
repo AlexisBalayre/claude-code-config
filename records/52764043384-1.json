@@ -1,0 +1,193 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-30T13:57:57.376Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52764043384",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52764043384",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ea880457853f4a69792bd0b27c5c21441ac4d7fc",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 701,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed diff over 100 lines and 3 files; new shell condition runs at every session start, with the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "A new hook command runs at session start over project-controlled files."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New behaviour with new tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Several docs and a plugin version change."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Test code and a helper were added."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #697 was read."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "plugins/guards/hooks/hooks.json",
+      "line": "105",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "stale-tag-after-binary-replace",
+      "description": "A relaunched worker's worktree that holds a `claude-hooks.tag` gets a false \"installed binary is <old release>\" warning. `worker-launch` replaces the worktree's binary but leaves the old tag beside it, and this hook now reads that tag at every session start.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/hooks/hooks.json",
+      "line": "105",
+      "area": "requirements",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "missing-tag-skips-vs-ticket",
+      "description": "Claimed item not fully met: \"A matching binary prints nothing; a missing or differing tag prints the warning that points at the setup script.\" With no `.claude/bin/claude-hooks.tag`, the hook command short-circuits before `pin-check` in a linked worktree and in a project holding `tools/hooks-rs`, so a missing tag prints nothing there. The new tests `a_linked_worktree_with_no_tag_is_silent` and `a_project_with_the_crate_and_no_tag_is_silent` assert that silence. `plugins/guards/docs/commands/pin-check.md:3` and the PR body declare the exception, but ticket #697 states none and has no comment allowing one.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/pin-check.md",
+      "line": "3",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "inaccurate-main-checkout-warning-claim",
+      "description": "The last sentence promises a warning that never comes in the case it describes. It reads: \"So a worktree whose binary lags the main checkout's is not told: the warning comes from the main checkout.\" When a worktree lags the main checkout, the usual reason is that setup was already rerun in main. Main's tag then equals `PIN`, and `pin-check` is silent there too (`pin_check.rs:30`, `Some(_) => None`), so no checkout warns. Main warns only when main itself differs from the pin. The PR body states this cost correctly (\"is not told\"). Dropping the clause after the colon, or saying that nothing warns until the worktree's binary is refreshed, would make the doc match.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/adr/0001-ship-the-library-as-plugins.md",
+      "line": "78",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "stale-adr-statement",
+      "description": "This file is untouched by the PR. Line 78 reads: \"`plugins/guards/PIN` records the binary release tag the hook commands are written for. A test checks them against that tag, and nothing installs or checks the binary when a hook runs.\" The PR wires a SessionStart hook in `plugins/guards/hooks/hooks.json` that checks the installed binary's tag against that `PIN`, so \"nothing ... checks the binary\" no longer holds. It could be narrowed to say that nothing installs the binary and no hook call verifies it, with `pin-check` warning at session start. The sentence can also be read as \"no per-call check\", hence medium confidence. Cited from this manifest's stale prose check.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pin_check.rs",
+      "line": "259",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-test-crate-other-release",
+      "description": "Delete `a_project_with_the_crate_on_another_release_is_warned` (lines 258-267 with its blank line, -10 +0). In PIN_CHECK, one `[ ! -e .../claude-hooks.tag ]` test gates both skips: `[ ! -e tag ] && { [ -d tools/hooks-rs ] || grep ... .git; } || pin-check`. With a tag present, neither skip arm is evaluated. `a_linked_worktree_on_another_release_is_warned` already shows that a tag overrides the skip, and `a_project_with_the_crate_and_no_tag_is_silent` covers the crate arm. No production behaviour changes. The cut loses only a guard against a future rewrite that gates the two arms separately.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pin_check.rs",
+      "line": "203",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-test-other-release",
+      "description": "Delete `a_session_on_another_release_is_warned` (lines 202-210 with its blank line, -10 +0). It duplicates coverage. `a_different_tag_warns_and_exits_one` already pins the binary's mismatch warning. `a_linked_worktree_on_another_release_is_warned` drives the same mismatch through the wired shell command (`assert_warns(&out, \"is v0.0.1\")`). `a_session_on_the_pinned_binary_hears_nothing` covers a plain checkout with a tag.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/pin_check.rs",
+      "line": "150",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "single-caller-helper",
+      "description": "`fn pinned()` has one caller, at line 189 in `a_session_on_the_pinned_binary_hears_nothing`. core.md, Altitude / YAGNI, says \"Inline by default. No new file, helper, wrapper ... with a single caller\". Inline it there as `let tag = std::fs::read_to_string(plugin().join(\"PIN\")).expect(\"read the PIN\");` and pass `Some(&tag)` (-5 +1, counting the blank line). The test reads the same file and asserts the same result.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.5565837000000005,
+  "duration_ms": 168827,
+  "num_turns": 19,
+  "tokens": {
+    "input": 14,
+    "output": 16096,
+    "cache_read": 383057,
+    "cache_creation": 58678,
+    "total": 457845
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 62,
+      "output": 35299,
+      "cache_read": 1104993,
+      "cache_creation": 272922,
+      "cost_usd": 1.2339353000000004
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 32,
+      "output": 15497,
+      "cache_read": 339702,
+      "cache_creation": 188928,
+      "cost_usd": 1.3226484
+    }
+  ],
+  "permission_denials": []
+}
