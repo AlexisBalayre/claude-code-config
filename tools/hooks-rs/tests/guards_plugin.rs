@@ -1,10 +1,10 @@
 mod common;
-use common::{git, is_a_copy, is_the_template, may_be_the_template, TempDir, TEMPLATE};
+use common::{
+    git, hook_name, is_a_copy, is_the_template, may_be_the_template, TempDir, HOOK_PREFIX, TEMPLATE,
+};
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
-
-const PREFIX: &str = "\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks ";
 
 fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -157,7 +157,7 @@ fn each_guard_matches_the_tools_it_guards() {
         ("Edit|Write", "protect-generated"),
         ("Write", "validate-file-naming"),
     ] {
-        let command = format!("{PREFIX}{name}");
+        let command = format!("{HOOK_PREFIX}{name}");
         assert!(
             hooks.iter().any(|(event, matched, hook)| {
                 event == "PreToolUse"
@@ -201,9 +201,7 @@ fn the_plugin_names_only_commands_the_pinned_release_ships() {
     let main = String::from_utf8_lossy(&shown.stdout);
     for (_, _, hook) in hooks_of("plugins/guards/hooks/hooks.json") {
         let command = hook["command"].as_str().expect("a command");
-        let name = command
-            .strip_prefix(PREFIX)
-            .unwrap_or_else(|| panic!("{command} does not run the binary"));
+        let name = hook_name(command);
         assert!(
             main.contains(&format!("\"{name}\" =>")),
             "{tag} ships no {name} command"

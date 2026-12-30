@@ -63,7 +63,8 @@ A rule fires on the first Read, Edit, or Write of a matching path (not on MCP re
     ├── protect-generated          # PreToolUse(Edit|Write): block generated files
     ├── validate-file-naming       # PreToolUse(Write): enforce the project's file naming
     ├── post-compact-state         # SessionStart(compact): re-inject live git/PR state
-    └── source-check               # SessionStart: warn on a binary built from other sources
+    ├── source-check               # SessionStart: warn on a binary built from other sources
+    └── pin-check                  # SessionStart: warn on a binary other than the plugin's pin
 ```
 
 The doc of each subcommand is in `plugins/guards/docs/`, the worker templates in `plugins/guards/worker/` (a project's own copy goes in `.claude/worker/`) and the lead's board mod in `plugins/lead-board/`.
@@ -172,6 +173,7 @@ Subcommands of one binary, `.claude/bin/claude-hooks <hook-name>`, that run outs
 | `validate-file-naming` | PreToolUse(Write) | Enforce `FILE_NAMING_REGEX` on new files under this checkout |
 | `post-compact-state` | SessionStart(compact) | Re-inject the session's directory, the project checkout's branch, worktrees, open PRs and their CI-review state after compaction |
 | `source-check` | SessionStart | Warn when the binary was built from other sources than `tools/hooks-rs`; `bash setup.sh` replaces it |
+| `pin-check` | SessionStart | Warn when the installed release tag differs from the `guards` plugin's `PIN`; the plugin's `claude-hooks-setup` installs the pinned one |
 | `plugin-export <sha> <dir>` | none (run by hand) | Export one commit's `core` plugin into a new folder for a trial load and show its diff from the remote trunk; refuses a commit whose tree differs from that trunk's in a `.gitattributes`, a path a disk could write under another name, and a link out of the exported files ([Plugins](#6-plugins)) |
 | `memory-lint [<dir>]` | none (run by hand) | Check the auto-memory directory: the `MEMORY.md` budget and links, each memory file listed once, its frontmatter and `[[name]]` links; exits 1 on an error, 0 on warnings alone, 2 when it cannot run. Pass `<dir>` when `autoMemoryDirectory` moves it |
 | `rule-audit [--dir <transcripts>]` | none (run by hand) | Count, from local transcripts, the calls that broke or tried to break a rule, with the session ids; prints no command, path or message |

@@ -1,3 +1,5 @@
+mod common;
+use common::hook_name;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -117,7 +119,7 @@ fn the_page_lists_each_hook_of_the_guards_plugin() {
         for matcher in matchers.as_array().expect("an array of matchers") {
             for hook in matcher["hooks"].as_array().expect("a hooks array") {
                 let command = hook["command"].as_str().expect("a command");
-                let name = command.rsplit(' ').next().expect("a hook name");
+                let name = hook_name(command);
                 assert!(
                     page.contains(&format!("| `{name}` |")),
                     "{PAGE} has no settings row for the hook {name}"

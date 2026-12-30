@@ -201,6 +201,24 @@ pub fn hook(subcommand: &str) -> Command {
     command
 }
 
+/// What each hook of the guards plugin starts with, `pin-check` aside.
+pub const HOOK_PREFIX: &str = "\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks ";
+
+/// The one hook with a shell test before the binary: a worktree gets the binary without its tag,
+/// and `setup.sh` writes none, so with no tag file it skips a linked worktree and a project that
+/// holds the hooks crate.
+pub const PIN_CHECK: &str = r#"[ ! -e "$CLAUDE_PROJECT_DIR"/.claude/bin/claude-hooks.tag ] && { [ -d "$CLAUDE_PROJECT_DIR"/tools/hooks-rs ] || grep -qs /worktrees/ "$CLAUDE_PROJECT_DIR"/.git; } || "$CLAUDE_PROJECT_DIR"/.claude/bin/claude-hooks pin-check "${CLAUDE_PLUGIN_ROOT}"/PIN"#;
+
+/// The subcommand a hook of the guards plugin runs; panics on any other command.
+pub fn hook_name(command: &str) -> &str {
+    if command == PIN_CHECK {
+        return "pin-check";
+    }
+    command
+        .strip_prefix(HOOK_PREFIX)
+        .unwrap_or_else(|| panic!("{command} does not run the binary"))
+}
+
 /// Run the command with `stdin` as its input and collect its exit code and output.
 pub fn run(command: &mut Command, stdin: &str) -> Output {
     let mut child = {

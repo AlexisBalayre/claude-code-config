@@ -1,12 +1,14 @@
+mod common;
+use common::hook_name;
 use serde_json::Value;
 
-const PREFIX: &str = "\"$CLAUDE_PROJECT_DIR\"/.claude/bin/claude-hooks ";
-const HOOKS: [&str; 11] = [
+const HOOKS: [&str; 12] = [
     "comment-pruner",
     "convention-spot-check",
     "post-compact-state",
     "quality-checks",
     "source-check",
+    "pin-check",
     "frozen-paths",
     "git-safety",
     "protect-generated",
@@ -37,9 +39,7 @@ fn wired_hooks() -> Vec<(String, String, Option<String>)> {
             .flat_map(|matcher| matcher["hooks"].as_array().expect("a hooks array"));
         for hook in hooks {
             let command = hook["command"].as_str().expect("a command");
-            let name = command
-                .strip_prefix(PREFIX)
-                .unwrap_or_else(|| panic!("{command} does not run the binary"));
+            let name = hook_name(command);
             let on_failure = hook["onFailure"].as_str().map(String::from);
             wired.push((event.clone(), name.to_string(), on_failure));
         }
