@@ -187,38 +187,32 @@ fn fold<'a>(before: &str, head: &str, tail: &'a str) -> Option<(String, &'a str,
 }
 
 /// Whether bash 3.2 ends a `$(` around this heredoc body where the call ends it: it reads the
-/// body for that `)`, quotes and comments included. So every parenthesis pairs up, with nothing
-/// between the two that can hide one of them alone.
+/// body for that `)`, quotes included. So quotes and parentheses must pair up, with nothing that
+/// makes it read them another way.
 fn pairs_up(body: &str) -> bool {
-    let comments = |text: &str| {
-        text.match_indices('#').any(|(at, _)| {
-            at == 0 || text[..at].ends_with(|c: char| c.is_whitespace() || ";&|<>".contains(c))
-        })
-    };
-    let mut left = body.to_owned();
-    while let Some(close) = left.find(')') {
-        let Some(open) = left[..close].rfind('(') else {
-            return false;
-        };
-        let inside = &left[open + 1..close];
-        let mut quotes = ['\'', '"', '`']
-            .map(|quote| inside.matches(quote).count())
-            .into_iter()
-            .filter(|count| *count > 0);
-        let (first, second) = (quotes.next(), quotes.next());
-        // A comment before `(` on its line hides it, and not a `)` on a later line.
-        let line = left[..open].rfind('\n').map_or(0, |at| at + 1);
-        if left[..open].ends_with('\\')
-            || inside.contains('\\')
-            || second.is_some()
-            || first.is_some_and(|count| count % 2 == 1)
-            || inside.contains('\n') && comments(&left[line..close])
-        {
-            return false;
+    let (mut quote, mut depth, mut last) = (None, 0_usize, '\n');
+    for (at, c) in body.char_indices() {
+        match (quote, c) {
+            (_, '\\') => return false,
+            (_, '(' | '{' | '[') | (None, '\'' | '"') if last == '$' => return false,
+            (Some('"'), '`') => return false,
+            (Some(open), _) if c == open => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"' | '`') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') if depth == 0 => return false,
+            (None, ')') => depth -= 1,
+            (None, '#') if last.is_whitespace() || ";&|<>".contains(last) => {
+                let rest = body[at..].lines().next().unwrap_or_default();
+                if rest.contains(['\'', '"', '`', '(', ')']) {
+                    return false;
+                }
+            }
+            (None, _) => {}
         }
-        left.replace_range(open..=close, " ");
+        last = c;
     }
-    !left.contains('(')
+    quote.is_none() && depth == 0
 }
 
 /// `head` without the plain `> path` or `>> path` it ends on.

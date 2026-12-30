@@ -382,7 +382,10 @@ fn a_comment_command_in_any_other_shape_is_read() {
         "gh pr view 5\nbash -c 'gh pr comment 5 --body ok'",
         "bash -c 'gh pr \\\ncomment 5 --body ok'",
         // Each is a heredoc that does not fold.
-        // Each body has a `)` that bash 3.2 may take for the end of the `$(`.
+        // Bash 3.2 reads these bodies for the end of the `$(`.
+        "git commit -m \"$(cat <<'EOF'\nit's `gh pr comment`\nEOF\n)\" ; echo ' )\" ; gh pr comment 5 --body ok # '",
+        "git commit -m \"$(cat <<'EOF'\n\"`\"`\" `gh pr comment`\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\n$[ `gh pr comment`\nEOF\n)\"",
         "git commit -m \"$(cat <<'EOF'\na )\" ; gh pr comment 5 --body ok ; echo \"\nEOF\n)\"",
         "git commit -m \"$(cat <<'EOF'\n1) see `gh pr comment 5 --body ok`\nEOF\n)\"",
         "git commit -m \"$(cat <<'EOF'\na \\(x)\" ; gh pr comment 5 --body ok ; echo \"\nEOF\n)\"",
