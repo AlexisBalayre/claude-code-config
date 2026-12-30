@@ -51,6 +51,7 @@ mod source_check;
 mod stamp;
 mod statusline;
 mod template_sync;
+mod thread;
 mod tool_result_size;
 mod transcripts;
 mod unreviewed_script;
@@ -112,6 +113,7 @@ fn main() {
         "watch" => watch::run(rest),
         "app-token" => app_token::run(rest),
         "post" => post::run(rest),
+        "thread" => thread::run(rest),
         "store" => lead_store::store(rest),
         "trunk-update" => lead_store::trunk_update(rest),
         "pre-commit" => pre_commit::run(rest),

@@ -265,7 +265,7 @@ pub(crate) fn gh_json_within(args: &[&str], limit: Duration) -> Result<Value, St
     parsed(args, out)
 }
 
-fn parsed(args: &[&str], out: std::io::Result<Output>) -> Result<Value, String> {
+pub(crate) fn parsed(args: &[&str], out: std::io::Result<Output>) -> Result<Value, String> {
     let call = format!("gh {} {}", args[0], args[1]);
     let out = out.map_err(|error| format!("{call}: {error}"))?;
     if !out.status.success() {
@@ -287,6 +287,15 @@ fn level(pass: bool) -> &'static str {
     }
 }
 
+/// The commit id of a comment that is `/approve <head>`.
+pub(crate) fn head_approval(body: &str) -> Option<&str> {
+    // The whole id: whoever controls the branch can forge a commit sharing a short prefix.
+    // Only a bare commit id is echoed back: anyone can comment on a public PR.
+    body.strip_prefix("/approve ").filter(|sha| {
+        sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 /// The login behind a comment that is `/approve <head>`, a human's verdict on the head.
 /// A comment rather than an approving review, which GitHub refuses the PR's own author. Err says
 /// why each other such comment does not count.
@@ -294,11 +303,7 @@ fn human_approval(comments: &Value, head: &str) -> Result<String, Vec<String>> {
     let mut refused = Vec::new();
     for comment in comments["nodes"].as_array().into_iter().flatten() {
         let body = comment["body"].as_str().unwrap_or_default().trim();
-        // The whole id: whoever controls the branch can forge a commit sharing a short prefix.
-        // Only a bare commit id is echoed back: anyone can comment on a public PR.
-        let Some(sha) = body.strip_prefix("/approve ").filter(|sha| {
-            sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        }) else {
+        let Some(sha) = head_approval(body) else {
             continue;
         };
         let login = comment["author"]["login"].as_str().unwrap_or_default();
@@ -479,8 +484,12 @@ pub(crate) fn small_skip_set() -> bool {
 /// The logins whose 👎 rules a finding a false positive, lowercased, each with one leading `@`
 /// dropped: none unless the default branch's profile lists them in `REVIEW_DISLIKE_LOGINS`.
 pub(crate) fn dislike_logins() -> Vec<String> {
-    default_setting("REVIEW_DISLIKE_LOGINS")
-        .unwrap_or_default()
+    logins(&default_setting("REVIEW_DISLIKE_LOGINS").unwrap_or_default())
+}
+
+/// The logins a setting lists, lowercased, each with one leading `@` dropped.
+pub(crate) fn logins(listed: &str) -> Vec<String> {
+    listed
         .to_lowercase()
         .split(|c: char| c == ',' || c.is_whitespace())
         .map(|login| login.strip_prefix('@').unwrap_or(login))

@@ -77,6 +77,7 @@ fn poll(
     let url = git(main, &["remote", "get-url", "--push", "origin"])
         .ok_or("origin has no push URL here")?;
     for (_, branch, _) in &new {
+        crate::thread::drop_record(work, branch);
         for file in plans {
             unlist_plan(file, branch, &url)
                 .map_err(|error| format!("{}: {error}", file.display()))?;
