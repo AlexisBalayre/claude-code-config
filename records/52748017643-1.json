@@ -1,0 +1,479 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-30T12:25:50.985Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52748017643",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52748017643",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0bc2d15975aa3157fa927a9406994f8cdde27d6b",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 694,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "correctness",
+    "security",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Whole change: 1292 changed lines of new trust logic."
+    },
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Depth lens on queries, lifecycle and callers, as the diff passes the size gate."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The trust rule that lets a GitHub comment carry the user's authority."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Integration surface: worker denial, settings source and authority rules."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "New tested source on a mixed diff."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, skill, AGENTS.md twins and plugin rules changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Over 1000 changed lines of added code."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The PR closes issue #596, which was read."
+    },
+    {
+      "area": "validator",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Important findings sit on a trust boundary."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "53-57",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "plan-record-dropped-for-sibling-worktree",
+      "description": "`drop_record` deletes the issue's plan record by issue number alone. Merging or removing one branch of an issue therefore destroys the pending plan recorded for that issue's other worktree, and the user's `/approve-plan` is then refused.",
+      "body": "**A merged or removed branch drops the plan of the issue's other worktree.**\n\n`drop_record` turns the branch into its issue number and deletes `logs/threads/<issue>` without looking at which worktree the record is for. The record stores `worktree`, and the module supports two worktrees per issue (\"An issue's two worktrees are one thread\").\n\nSuppose `thread plan issue-1-slug plan.md` has posted the plan of the second worktree. Each of these then deletes it:\n- `merge-poll` reporting the merge of `feature/issue-1`\n- `worktree-remove issue-1`\n- `worktree-remove --merged` cleaning up a leftover `feature/issue-1` branch\n\nThe plan comment is still on the issue, but `thread read` refuses the user's `/approve-plan` with \"no plan is recorded for this issue\".\n\nDelete the record only when it belongs to the branch's own worktree. The sentences about the drop in `merge-poll.md` and `thread.md` would need the same precision.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L53-L57>",
+      "suggestion": "pub(crate) fn drop_record(work: &Path, branch: &str) {\n    let Some(issue) = worktree_issue(branch) else {\n        return;\n    };\n    let path = record_path(work, issue);\n    let record = read_nofollow(&path).and_then(|text| serde_json::from_str::<Value>(&text).ok());\n    // The issue's other worktree may hold the newest plan.\n    let others = record\n        .as_ref()\n        .and_then(|record| record[\"worktree\"].as_str())\n        .is_some_and(|worktree| Some(worktree) != branch.rsplit('/').next());\n    if !others {\n        let _ = std::fs::remove_file(path);\n    }\n}"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "177-206",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "closed-pr-comments-lost",
+      "description": "`threads()` lists open PRs only, and it feeds both `poll` and `read`. A counted comment on a worker's PR that merges or closes before the next successful poll is never reported and can no longer be read. The PR also keeps its `needs-answer` label for good.",
+      "body": "**A reply on a PR is lost when the PR merges or closes before the next poll.**\n\n`threads()` asks for `gh pr list --state open`, and it is the only source of PR threads for `poll` and `read`. Once a PR leaves that list, even while its worktree still exists:\n- A comment posted since the last successful poll gets no `COMMENT` line. GitHub's \"Close with comment\" does exactly this.\n- A comment already reported is refused by `thread read` with \"is no thread of the worker\".\n- `needs-answer` is never removed, although the answer was given on GitHub.\n\nNothing shows that a reply was dropped, and it contradicts the security model's \"a stopped watch only delays\".\n\nOne fix is to keep a worker's PR as a thread while its worktree exists, by looking up each worktree's branch with `--head <branch> --state all`. That also removes the limit of 100 open PRs.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L177-L206>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "338-345",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "pr-reviews-never-polled",
+      "description": "The poll selects only `comments` (issue comments) on a PR, and `read` resolves only `IssueComment`. A \"Request changes\" review, its summary and inline review replies never reach the inbox and cannot be read, although requested changes on a PR are in scope.",
+      "body": "**A change requested through a PR review is never reported.**\n\nThe poll selects only `comments(last:100)`, which on a `PullRequest` holds conversation comments, not `reviews` or `reviewThreads`. `comment()` resolves only `... on IssueComment`.\n\n- A review summary (\"Request changes\" or \"Comment\" with a body) gets no `COMMENT` line.\n- An inline comment or reply is at most counted by `board`, and `thread read` cannot read it.\n- A review that answers the bot's question leaves `needs-answer` on.\n\nWith the App on, the bot authors the PR, so the user can submit \"Request changes\" and believe they answered while the worker keeps waiting.\n\nPoll and read reviews and review-thread comments under the same trust rule. If only conversation comments are meant to count, say so in `post-as-a-github-app.md` (\"Answer on GitHub\") and `thread.md`.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L338-L345>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "262-281",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "docs/explanation/security-model.md §Output and data protection",
+      "description": "`thread plan` posts worker-authored plan text as raw Markdown, so the user can approve a plan containing text GitHub never displays.",
+      "body": "**The user can approve plan text GitHub never shows them.**\n\n`thread plan` checks the file's location, `leak_kind` and `mentions`, then posts the raw Markdown. `/approve-plan` compares raw body with recorded raw body. A scope-widening step inside `<!-- ... -->` is therefore in the approved plan but not on the page the user read. The lead's audit of the raw file may catch it, but nothing in the command does.\n\nThe security model says: \"Text a worker or a PR chose is escaped before it is shown for an approval (`grant show`, `plugin-export`)\".\n\nListing hiding forms (HTML comments, unused link references, `<details>`, image alt text, zero-width and bidi characters) would leave gaps. Post the plan as literal text instead: a code fence longer than any backtick run it holds, with the `@login` line written outside it by the command, and control, bidi and zero-width characters refused or escaped.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L262-L281>",
+      "suggestion": null
+    },
+    {
+      "file": "AGENTS.md",
+      "line": "17",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "agents-md-github-comment-scope",
+      "description": "Claimed item not fully met: \"The lead skill's Authority section and `AGENTS.md` say which GitHub comments count and for what.\" `AGENTS.md` says which comments count (a listed account's reply that `thread read` prints) but not for what. It also puts that reply in the top precedence level, with no limit to plans, design questions and requested changes on that issue or PR. It does not say that merges, grants, force pushes, settings or hook changes and security or private matters stay in the terminal.",
+      "body": "**`AGENTS.md` does not say what a GitHub reply counts for.**\n\nThe ticket item is: \"The lead skill's Authority section and `AGENTS.md` say which GitHub comments count and for what.\" Line 17 adds only \"and a listed account's reply that `thread read` prints\", at the top precedence level and with no limit. The ticket limits GitHub to \"plans, design questions and requested changes, for that issue or PR only\", and keeps merges, grants, force pushes, settings or hook changes, security details and private matters in the terminal.\n\nThe limit is only in the skill files, and skills rank fourth in that same list. Scope the clause, for example: \"..., and, for the plan, design questions and requested changes of that issue or PR alone, a listed account's reply that `thread read` prints\".\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/AGENTS.md#L17>",
+      "suggestion": null
+    },
+    {
+      "file": "skeleton/AGENTS.md",
+      "line": "17",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "important",
+      "rule": "agents-md-github-comment-scope",
+      "description": "The twin of `AGENTS.md` line 17 puts a listed account's reply in the top precedence level with no limit on what it counts for.",
+      "body": "**The shipped twin has the same unscoped precedence rule.**\n\nThis is the text existing copies receive. It ranks a listed account's reply with the user's word in the session, without limiting it to plans, design questions and requested changes on that issue or PR. Give it the same scoping clause as `AGENTS.md`.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/skeleton/AGENTS.md#L17>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "83",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-author-associations",
+      "description": "Test adequacy: `listed()` accepts OWNER, MEMBER and COLLABORATOR, but every accepted fixture is OWNER (`comment()` hard-codes it). The suite still passes with `[\"OWNER\"].contains(&association)`, which would silently ignore listed members and collaborators.",
+      "body": "**Test adequacy:** only `OWNER` is ever accepted in a test.\n\nRead a listed reply with `authorAssociation` set to `MEMBER` and then `COLLABORATOR` and expect success. Set it to `CONTRIBUTOR` and expect a refusal.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L77-L84>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "105-110",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-mention-matching",
+      "description": "Test adequacy: two arms of `mentions()` are unpinned. Line 105: `let text = text.to_owned();` passes (every mention in the tests is lowercase `@alice`), so a question saying `@Alice` would set no label and a plan saying it would be refused. Line 110: dropping `c.is_ascii_alphanumeric() ||` passes (only the `-` boundary is tested, by `@alice-2`), so `@alicex` would count as a mention of alice.",
+      "body": "**Test adequacy:** neither case folding nor the alphanumeric boundary of `mentions()` is tested.\n\nPoll a bot comment `@alicex: which one?` and expect no label call. Then poll `@Alice: which one?` and expect one.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L104-L113>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "353-390",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-poll-one-label-arms",
+      "description": "Test adequacy: four arms of `poll_one` that decide the label write or the poll result are unpinned. L353: deleting the `Could not resolve` => `return Ok(())` arm passes (no polled thread lacks a fixture). L379: deleting `author[\"__typename\"] == \"Bot\"` passes (the non-bot fixture has another login). L388: `!counted.iter().any` in place of `replies` passes. L390: `&[login.to_owned()]` passes (every answering reply's login is lowercase `alice`).",
+      "body": "**Test adequacy:** four mutants of `poll_one` pass the suite.\n\nAdd tests for:\n- a polled thread that GitHub cannot resolve\n- a `User` comment under the bot's login that mentions `@alice`, which must set no label\n- an answering reply older than the cutoff, which must still remove the label\n- an answer from `Alice` with a capital, which must remove the label\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L353-L390>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "308-310",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-viewer-token",
+      "description": "Test adequacy: (L308-311) passing `None` instead of `Some(&token)` to the viewer query passes, because the fake `gh` serves `viewer.json` whatever the token. On GitHub it would name the user, not the bot, and no question would ever be labelled.",
+      "body": "**Test adequacy:** nothing asserts that the viewer query runs with the bot's token.\n\nAfter a poll, assert that `gh/calls` contains `BOT api graphql -f query={viewer{login}}`.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L308-L310>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "188-229",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-requested-github-fields",
+      "description": "Test adequacy: the fake `gh` returns hand-built rows whatever is asked, so dropped fields go unseen. These pass: removing `isCrossRepository` (or `headRefName`) from the `pr list --json` at L188; removing `id`, `body`, `createdAt` or `author{login}` from `COMMENT_FIELDS` (L21-22); `issue{number}`/`repository{nameWithOwner}` at L229; `labels(first:100){nodes{name}}` at L339; and passing `number` with `-f` (L218), which a real `Int!` variable rejects. `github_is_asked_for_what_the_trust_rule_reads` asserts only five other strings.",
+      "body": "**Test adequacy:** dropping a field the code reads from any query passes the suite, although on GitHub the feature would stop working.\n\nExtend `github_is_asked_for_what_the_trust_rule_reads` to assert these in `gh/calls`: `--json number,headRefName,isCrossRepository`, `id body createdAt`, `author{__typename login}`, `labels(first:100){nodes{name}}`, `issue{number}`, `repository{nameWithOwner}` and `-F number=1`.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L188-L229>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "244-292",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-plan-path-guards",
+      "description": "Test adequacy: in `plan()` these pass. L244: deleting `!worktree.contains('/') &&` (the `x/issue-1` case names no directory, so `is_dir()` refuses it anyway). L250: `let path = PathBuf::from(file);` without canonicalize (no case uses `..`, so `work/../plan.md`, outside the state directory, would be posted). L291: deleting `create_dir_all` (the fixture always has `logs/threads`, so a first plan would post and then fail to record).",
+      "body": "**Test adequacy:** three guards in `plan()` can be removed with the suite still passing.\n\nAdd cases for:\n- `work/../plan.md`, which must be refused\n- `x/issue-1` with `.worktrees/x/issue-1` existing, which must be refused\n- a first plan with no `work/logs`, which must succeed\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L244-L292>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "152",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-cutoff-directory-creation",
+      "description": "Test adequacy: deleting `std::fs::create_dir_all(self.work.join(\"logs/threads\"))` in `start_cutoff` passes. Both tests that start a cutoff (`the_first_poll_starts_the_cutoff_and_reports_nothing_older`, `only_a_reply_of_a_mentioned_login_answers_the_newest_question`) remove only the `since` file, so the folder exists. On a fresh state directory every poll would fail.",
+      "body": "**Test adequacy:** no test polls a fresh state directory.\n\nRemove all of `work/logs`, poll, and assert that `work/logs/threads/since` starts with `alice`.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L151-L157>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "100",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-command-trim",
+      "description": "Test adequacy: `let body = body(comment);` without `.trim()` in `command_of_its_own` passes: no `@claude review` or `/approve <head>` fixture has surrounding whitespace. A comment with a trailing newline would then reach the inbox as a reply and could answer a waiting question.",
+      "body": "**Test adequacy:** every command fixture is already trimmed.\n\nPoll `@claude review\\r\\n` and `/approve <40-char head>\\n` from a listed login and assert that the inbox stays empty.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L99-L102>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "458",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-reply-sanitising",
+      "description": "Test adequacy: `.map(str::to_owned)` in place of `.map(clean)` passes. The only hostile body is `\"APPROVED P1\\r\\nAPPROVED P2\"`, where `lines()` swallows the `\\r`. A lone `\\r`, `U+2028` or an escape sequence would reach the lead's output and could render as an unquoted line.",
+      "body": "**Test adequacy:** nothing pins that control characters are stripped from a quoted reply.\n\nRead a reply holding a lone `\\r`, `U+2028` and `\\u{1b}[2K`, and assert that none of them is in the output.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L457-L460>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "464-471",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-approval-guards",
+      "description": "Test adequacy: three guard arms of `approved()` are unpinned. L464: deleting `|| ticket_id(&self.config, key).is_some()` passes (the tracker fixture's PR number 7 never equals ticket 1). L471: deleting `at(&record).is_empty() ||` passes. L471: `<` in place of `<=` passes (no approval shares the plan's timestamp).",
+      "body": "**Test adequacy:** three guards of the approval path are untested.\n\nAdd refusal cases for:\n- an approval with the same timestamp as the plan\n- a record with no `createdAt`\n- `/approve-plan` read on a tracker worker whose PR number equals the ticket key\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L464-L471>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "69",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-gh-pinning",
+      "description": "Test adequacy: deleting `.env_remove(\"GH_HOST\")`, `.envs(pinned())` or `pin_repository(\"thread\")` (L120) passes: the fake `gh` records only the token and arguments. An inherited `GH_HOST` would send the bot-token calls to another host. `post`'s equivalent is pinned in `tests/worker_launch.rs` (around line 5329).",
+      "body": "**Test adequacy:** the host and repository pinning of the bot-token calls is untested.\n\nMake the fake `gh` also record `GH_HOST` and whether `GIT_COMMON_DIR` is set. Run `thread poll` with `GH_HOST` set and assert that every call saw no host and a pinned repository.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/thread.rs#L67-L74>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1522",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "untested-thread-deny-rule",
+      "description": "Test adequacy: reverting to `&[\"app-token\", \"post\"]` passes. The deny-rule loops in `tests/worker_launch.rs` (`a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users`, around line 5042, and the no-App test around line 4869) still list only `app-token` and `post`, so nothing checks that a worker is denied `claude-hooks thread`.",
+      "body": "**Test adequacy:** removing `\"thread\"` from `bot_verbs` passes the suite.\n\nAdd `\"thread\"` to both deny-rule loops in `tests/worker_launch.rs` (around lines 4869 and 5042).\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/0bc2d15975aa3157fa927a9406994f8cdde27d6b/tools/hooks-rs/src/worker_launch.rs#L1521-L1525>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worktree_remove.rs",
+      "line": "84-87",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "plan-record-kept-with-kept-branch",
+      "description": "`drop_record` runs only when the branch is deleted. When `worktree-remove` removes the worktree but keeps the branch (the fetch failed, or no merged PR shipped it), `logs/threads/<issue>` survives, so a later worker on that issue can be matched by an old `/approve-plan` until a new plan is posted.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/thread.md",
+      "line": "9",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "doc-record-drop-on-removal",
+      "description": "\"A merged branch and a removed worktree's branch drop the plan record.\" Removing a worktree does not drop the record when the branch is kept. `drop_record` is reached from `worktree_remove.rs` only through `unlist_plan` (lines 84-87), which is called only after `delete_branch` (lines 110-111 and 123-124). The keep path at lines 125-128 (\"Kept branch {branch}: no merged PR shipped it...\") leaves the record. A reader would think removing the worktree voids an earlier `/approve-plan` target. Say \"a merged branch, and a branch `worktree-remove` deletes\".",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/thread.md",
+      "line": "7",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "doc-refused-approve-plan",
+      "description": "The `thread read` bullet says `APPROVED` prints when the whole comment is `/approve-plan`, is on the issue, is newer than the plan and the plan still matches its record, and that \"Anything else that counts prints as `REPLY by <login> on #<number>`\". A counted `/approve-plan` that fails one of those conditions is refused, not printed as a reply. `tools/hooks-rs/src/thread.rs:454-455` is `if body(&comment).trim() == \"/approve-plan\" { return self.approved(key, number, &comment); }`, and `approved` returns Err with exit 2 (on the PR, older than the plan, no record, or an edited or deleted plan). `tests/thread.rs` pins this with `fixture.refused(7, &approval, \"the worker's issue only\")`. Say that any other `/approve-plan` is refused and that other counted comments print as `REPLY`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "457-460",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "reply-printed-without-date",
+      "description": "`thread read` prints a reply with no creation time, so an old answer can be replayed as a new one.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "250-262",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "plan-file-hard-link",
+      "description": "The plan file check looks only at the path, so a file moved out of `handoffs/` (rather than copied) can still be writable by the worker through a second hard link; refusing `nlink() > 1` would close that.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "304-306",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-idle-poll",
+      "description": "Test adequacy: deleting `if threads.is_empty() { return Ok(()) }` or the `NotFound` arm of `threads()` passes, because no test polls with no worker; a watch with no worker would then report a failing `thread poll`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "319-321",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-poll-failure",
+      "description": "Test adequacy: no test makes one thread fail, so both stopping at the first failure and swallowing failures with exit 0 pass the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "274-288",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-plan-error-arms",
+      "description": "Test adequacy: in `plan()`, ignoring a failed removal of the old record, or accepting a post answer with no `node_id`, passes the suite.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "371",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-cutoff-boundary",
+      "description": "Test adequacy: the cutoff boundary is unpinned on both sides: `>` for `>=` here and `<=` for `<` at line 451 both pass.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1602",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "untested-tracker-prompt-place",
+      "description": "Test adequacy: `let place = \"issue\";` passes, since only a GitHub issue worker's prompt is tested; a tracker worker could be told to comment on an issue it does not have.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/thread.rs",
+      "line": "382",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "no-end-to-end-thread-test",
+      "description": "No integration test runs `plan`, `poll` and `read` end to end: each is driven alone, `planned()` hand-writes the record, and the watch's `thread poll` step runs only against a stub.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "192-194",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-or-default-helper",
+      "description": "`threads()` hand-rolls the branch prefix fallback that `or_default` (tools/hooks-rs/src/worker_launch.rs:463) already does; `or_default(&self.config, \"WORKTREE_BRANCH_PREFIX\", \"feature\")` saves two lines.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "380-382",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "redundant-bot-suffix-trim",
+      "description": "The second `trim_end_matches(\"[bot]\")` handles a state the code's own comment rules out (an author's login never carries `[bot]`), so `author[\"login\"] == bot` is enough.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 18,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 7.746098000000002,
+  "duration_ms": 469311,
+  "num_turns": 23,
+  "tokens": {
+    "input": 22,
+    "output": 38683,
+    "cache_read": 643745,
+    "cache_creation": 104229,
+    "total": 786679
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 68,
+      "output": 82973,
+      "cache_read": 1415117,
+      "cache_creation": 331006,
+      "cost_usd": 1.9552362
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 100,
+      "output": 78297,
+      "cache_read": 2145909,
+      "cache_creation": 759068,
+      "cost_usd": 5.7908618
+    }
+  ],
+  "permission_denials": []
+}
