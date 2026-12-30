@@ -275,13 +275,16 @@ pub fn run(args: &[String]) {
     pin_repository("post");
     let main =
         Config::main_checkout(Path::new(".")).unwrap_or_else(|| fail("not in a repository".into()));
-    if app_id(&Config::load(&main)).is_none() {
+    let Some(id) = app_id(&Config::load(&main)) else {
         fail("GITHUB_APP_ID is unset, so no App can post: use gh".into())
-    }
+    };
     let work =
         agent_work(&main).unwrap_or_else(|| fail("no state directory: set AGENT_WORK".into()));
-    let token = token(&work, USE_WITHIN)
-        .unwrap_or_else(|| fail(format!("the bot's token is stale or missing; {RENEWER}")));
+    let token = token(&main, &work, &id, USE_WITHIN).unwrap_or_else(|| {
+        fail(format!(
+            "the bot's token is stale, missing or for another App or repository; {RENEWER}"
+        ))
+    });
     // GH_TOKEN outranks the user's login, which `gh` reads from its own configuration.
     let error = Command::new("gh")
         .args(args)

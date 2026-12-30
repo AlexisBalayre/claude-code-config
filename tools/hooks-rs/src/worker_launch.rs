@@ -1101,7 +1101,7 @@ pub fn run(args: &[String]) {
             .unwrap_or_else(|error| refuse(&error));
         app_token::refresh(&main, work, id).unwrap_or_else(|error| {
             let error = format!("the bot's token could not be made: {error}");
-            if app_token::token(work, app_token::USE_WITHIN).is_none() {
+            if app_token::token(&main, work, id, app_token::USE_WITHIN).is_none() {
                 refuse(&error);
             }
             eprintln!("worker-launch: {error}; it goes on with the token of an earlier mint, which may have only minutes left: `.claude/bin/claude-hooks app-token` renews it");

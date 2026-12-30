@@ -24,7 +24,7 @@ Commits and pushes keep your name and key, and a merge you approve uses your log
 ## Turn it on
 
 1. Set `GITHUB_APP_ID` to the App's numeric id in the main checkout's `.claude/project.env`, and empty `WORKER_GH_TOKEN_FILE`.
-2. Close any open `watch` window, then start `.claude/bin/claude-hooks workers`: the new window renews the token, which lasts an hour. With no window open, [`claude-hooks app-token`](../../plugins/guards/docs/commands/app-token.md) renews one 30 minutes old or more; a worker whose `gh` answers 401 holds an expired one.
+2. Close any open `watch` window, then start `.claude/bin/claude-hooks workers`: the new window renews the token, which lasts an hour. With no window open, [`claude-hooks app-token`](../../plugins/guards/docs/commands/app-token.md) renews one 30 minutes old or more, or minted for another App or repository; a worker whose `gh` answers 401 holds an expired one.
 3. Relaunch the running workers.
 
 A worker then gets none of your GitHub tokens: the launch unsets the variables that hold one, and refuses a settings `env` that holds one and an `allowRead` entry that reopens `~/Library/Keychains`, `~/.netrc`, a git credential store or a `hosts.yml` of `gh` holding a token. A token you keep in another file, such as `~/.npmrc`, `~/.docker/config.json` or a shell profile, is not checked, and stays readable where the file is.
