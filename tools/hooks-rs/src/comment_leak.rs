@@ -38,7 +38,10 @@ pub fn refusal(payload: &Value) -> Option<String> {
         return None;
     }
     let joined = command.replace("\\\n", " ");
-    if with_substitutions(&joined).any(posts_through_a_shell) {
+    // A search is exempt only where the read parser takes the whole call: no function or
+    // variable then stands for its words, and its redirects go nowhere.
+    let exempt = worker_reads::parse(&joined).is_some();
+    if with_substitutions(&joined).any(|text| posts_through_a_shell(text, exempt)) {
         return Some(UNREADABLE.to_owned());
     }
     if !reads_as_posting(&joined) {
@@ -236,14 +239,14 @@ fn is_path(text: &str) -> bool {
 /// Whether a call that runs a string as commands, through a shell, `eval` or `trap`, posts a
 /// comment in one: the quoting is read off what reaches it, and that text is read again until it
 /// stops changing.
-fn posts_through_a_shell(command: &str) -> bool {
-    let (mut text, mut as_written) = (command.to_owned(), true);
+fn posts_through_a_shell(command: &str, mut exempt: bool) -> bool {
+    let mut text = command.to_owned();
     loop {
         let plain = text.replace('\n', " ; ").replace("$'", "'");
         let Some(tokens) = shell_tokens(&plain) else {
             return false;
         };
-        let next = reaching_a_shell(&tokens, as_written);
+        let next = reaching_a_shell(&tokens, exempt);
         if next.is_empty() {
             return false;
         }
@@ -253,14 +256,15 @@ fn posts_through_a_shell(command: &str) -> bool {
         if next == text {
             return false;
         }
-        (text, as_written) = (next, false);
+        // Only the first reading is of words as written.
+        (text, exempt) = (next, false);
     }
 }
 
 /// The words of each command from the one that runs a string on, and all that stands before a
 /// command a pipe feeds. A `gh` command runs none of its words, a repository named `fish`
-/// included, and neither does a search of the call as written.
-fn reaching_a_shell(tokens: &[(String, bool)], as_written: bool) -> String {
+/// included, and neither does a search where `exempt` says so.
+fn reaching_a_shell(tokens: &[(String, bool)], exempt: bool) -> String {
     // A word with a blank in it is a quoted text, such as a body ending in `/bin/sh`.
     let runs_text = |(word, operator): &(String, bool)| {
         !operator
@@ -292,7 +296,7 @@ fn reaching_a_shell(tokens: &[(String, bool)], as_written: bool) -> String {
         let target = first
             .and_then(|at| (start + at).checked_sub(1))
             .is_some_and(|before| tokens[before].0.contains(['<', '>']));
-        let runs_nothing = as_written && only_searches(command);
+        let runs_nothing = exempt && only_searches(command);
         if first.is_some_and(|at| target || command[at].0 != "gh" && !runs_nothing) {
             if let Some(at) = command.iter().position(runs_text) {
                 kept[start + at..end].fill(true);
@@ -323,13 +327,13 @@ fn reaching_a_shell(tokens: &[(String, bool)], as_written: bool) -> String {
     words.join(" ")
 }
 
-/// Whether the command is a `grep` or `rg` that runs no program. An operator in it can open or
-/// start another command, and so keeps it from being one.
+/// Whether the command is a `grep` or `rg` that runs no program on the call's text.
 fn only_searches(command: &[(String, bool)]) -> bool {
-    if command.iter().any(|(_, operator)| *operator) {
-        return false;
-    }
-    let words: Vec<&str> = command.iter().map(|(word, _)| word.as_str()).collect();
+    let words: Vec<&str> = command
+        .iter()
+        .filter(|(_, operator)| !operator)
+        .map(|(word, _)| word.as_str())
+        .collect();
     match words.as_slice() {
         ["rg", args @ ..] => !args.iter().any(|arg| arg.starts_with("--pre")),
         ["grep" | "egrep" | "fgrep", ..] => worker_reads::read_only(&words),
