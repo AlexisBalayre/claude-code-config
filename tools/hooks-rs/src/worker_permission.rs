@@ -792,8 +792,8 @@ pub fn run_secrets() {
         );
         return;
     };
-    // One literal `gh issue` or `gh pr` command runs none of its arguments, so `fish` in it
-    // (a repository's name) is no shell.
+    // In one literal `gh issue` or `gh pr` command, `fish` (a repository's name) is no shell.
+    // An alias nested under either that runs one is not seen.
     let gh_ticket = literal_words(command.trim_matches([' ', '\t', '\n'])).is_some_and(|words| {
         matches!(words.as_slice(), [gh, noun, ..] if gh == "gh" && (noun == "issue" || noun == "pr"))
     });
