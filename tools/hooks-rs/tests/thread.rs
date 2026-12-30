@@ -142,6 +142,31 @@ cat "$file"
     }
 }
 
+#[test]
+fn a_token_of_another_app_or_repository_is_not_used() {
+    let fixture = Fixture::new("thread-pair");
+    for record in [
+        "# app 8, repository o/r\n",
+        "# app 9, repository o/r-2\n",
+        "",
+    ] {
+        write(
+            &fixture.path("work/gh-config/hosts.yml"),
+            &format!("{record}github.com:\n    oauth_token: BOT\n"),
+        );
+        let out = fixture.run(&["poll"]);
+        assert_eq!(out.code, 2, "{record:?}: {}", out.stderr);
+        let why = "another App or repository";
+        assert!(out.stderr.contains(why), "{record:?}: {}", out.stderr);
+    }
+    // `pr list` runs first, with no token.
+    let calls = fixture.text("gh/calls");
+    assert!(
+        !calls.lines().any(|call| call.starts_with("BOT ")),
+        "{calls}"
+    );
+}
+
 fn comment(id: &str, login: &str, at: &str, body: &str) -> Value {
     json!({
         "id": id, "body": body, "createdAt": at, "lastEditedAt": null, "editor": null,
