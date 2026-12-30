@@ -123,6 +123,55 @@ fn a_red_gate_stays_red_with_a_list() {
     }
 }
 
+/// In a network of its own, so that only the proxy's answer is left to fail the canary.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_canary_refuses_a_proxy_that_carries_an_unlisted_host() {
+    use std::io::Read;
+    use std::os::unix::net::UnixListener;
+    if held() {
+        return;
+    }
+    let folder = TempDir::new("net-fake");
+    let socket = folder.path().join("proxy");
+    let listener = UnixListener::bind(&socket).expect("bind the fake proxy");
+    std::thread::spawn(move || {
+        for mut caller in listener.incoming().flatten() {
+            let _ = caller.read(&mut [0; 1024]);
+            let _ = caller.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n");
+        }
+    });
+    let exe = env!("CARGO_BIN_EXE_claude-hooks");
+    // `/run` holds the sockets that resolve a name outside the network.
+    let out = std::process::Command::new("bwrap")
+        .args([
+            "--unshare-net",
+            "--dev-bind",
+            "/",
+            "/",
+            "--tmpfs",
+            "/run",
+            "--",
+        ])
+        .args([exe, "sandbox-net", "relay"])
+        .arg(&socket)
+        .args([
+            "47128",
+            "--",
+            exe,
+            "sandbox-net",
+            "probe",
+            "canary",
+            "127.0.0.1:1",
+        ])
+        .env("HTTPS_PROXY", "http://127.0.0.1:47128")
+        .output()
+        .expect("run bwrap");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("answered an unlisted host"), "{out:?}");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn no_unix_or_abstract_socket_of_the_host_is_reached() {
