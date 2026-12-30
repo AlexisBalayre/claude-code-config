@@ -1,0 +1,264 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-30T12:43:51.598Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52750634369",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52750634369",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ecabe0b19f3878df128cfc1545e6950f95c19c92",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 695,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Shell-parsing logic in a worker hook, over 500 changed lines; carried the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The diff loosens a leak check on hostile worker input."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with new parsing branches that tests should pin."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Doc paragraph and comments changed alongside the code."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "About 300 lines of new source, under the opus threshold."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The PR closes #685."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "The findings sit in a trust-boundary hook and include many mutant claims."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "264-296",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "shell-detector-over-refuses",
+      "description": "`reaching_a_shell` treats a shell name, `eval` or `trap` at any position of a non-`gh` command as that command running a string. A plain search that has such a word as an argument is therefore newly refused, for example `rg -t sh 'gh pr comment' plugins` or `rg 'gh pr comment' docs | grep -v bash`. Quoted code: `if let Some(at) = command.iter().position(runs_text) { kept[start + at..end].fill(true); if piped { kept[..start + at].fill(true); } }`. The base code passed both calls, and neither posts anything. This is the class of refusal ticket #685 asks to remove.",
+      "body": "**A search with `sh`, `bash`, `eval` or `trap` as an argument is now refused, though it posts nothing and passed before this PR.**\n\n`reaching_a_shell` uses `command.iter().position(runs_text)`, so the word counts wherever it stands, not only as a command name. Everything after it is then unquoted and read as commands. If a pipe feeds the command, everything before it is read too.\n\n- `rg -t sh 'gh pr comment' plugins` keeps `sh gh pr comment plugins`, which reads as a post.\n- `rg 'gh pr comment' docs | grep -v bash` keeps the whole left side, unquoted.\n\nAt the merge base `'gh pr comment'` stayed one quoted word, so both passed. #685's goal is that the check \"refuses only commands that post\".\n\n**The detector is also outside the ticket.** #685 does not ask for shell, `eval`, `trap` or pipe-to-shell reading, the base passed `bash -c 'gh pr comment ...'`, and neither the PR body nor `worker-secrets.md` mentions it. The early pass returns before the detector runs, so removing it opens nothing against the base.\n\nTwo ways to fix:\n- **Cut it (preferred):** drop `posts_through_a_shell`, `reaching_a_shell` and their call at L41-L43, move the `is_shell` list back inline, and drop the test cases that exist only for it. Keep the parenthesis handling in `runs_comment`, which is separate. The hardening can have its own ticket.\n- **Keep it:** count the word only where a command name stands (after assignments, reserved words and wrappers such as `env` or `sudo`), and document it.\n\n<https://github.com/AlexisBalayre/claude-code-config/blob/ecabe0b19f3878df128cfc1545e6950f95c19c92/tools/hooks-rs/src/comment_leak.rs#L264-L296>",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "125-170",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-fold",
+      "description": "Test adequacy: fold() arms that no test pins. L160 `!early &&` can be dropped. The only early-terminator case (`EOF)\"; ...`) is already refused by pairs_up, on its unmatched `)`. L125 can drop `'\\t'`, L127 and L137 can drop `'_'` (and L127 `'-'`), and L137 `|| !word.chars().all(plain)` can be removed. The suite still passes each. Checked a_call_that_only_names_a_comment_command_passes, a_comment_command_in_any_other_shape_is_read and a_comment_the_check_cannot_read_is_refused.",
+      "body": "**Test adequacy: several arms of `fold` have no failing test.** <https://github.com/AlexisBalayre/claude-code-config/blob/ecabe0b19f3878df128cfc1545e6950f95c19c92/tools/hooks-rs/src/comment_leak.rs#L124-L170>\n\nThese mutants all survive. The first matters most, since it loosens the guard against bash ending the body early:\n- `!early && pairs_up(text)` -> `pairs_up(text)`\n- `trim_start_matches([' ', '\\t'])` -> `trim_start_matches(' ')`\n- dropping `'_'` or `'-'` from `plain`, or `'_'` from the first-character test\n- dropping `|| !word.chars().all(plain)`\n\n```rust\n#[test]\nfn a_heredoc_folds_only_by_a_plain_delimiter_that_no_line_starts_with() {\n    let work = TempDir::new(\"leak-delimiter\");\n    for command in [\n        \"cat <<\\t'EOF'\\ngh pr comment\\nEOF\",\n        \"cat <<_EOF\\ngh pr comment\\n_EOF\",\n        \"cat <<'END_OF-IT'\\ngh pr comment\\nEND_OF-IT\",\n    ] {\n        assert_eq!(bash(&work, command), None, \"{command}\");\n    }\n    for command in [\n        \"git commit -m \\\"$(cat <<'EOF'\\nEOFx `gh pr comment`\\nEOF\\n)\\\"\",\n        \"cat <<'E F'\\n`gh pr comment`\\nE F\",\n    ] {\n        let reason = bash(&work, command).unwrap_or_else(|| panic!(\"passed: {command}\"));\n        assert!(reason.contains(\"cannot read\"), \"{command}: {reason}\");\n    }\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "192-216",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-pairs-up",
+      "description": "Test adequacy: pairs_up arms that no test pins. The whole `#` arm (L205-210) can be deleted: the `a # (\\nb )\"` case stays refused because its lone `\"` leaves a quote open. L198 `(Some('\"'), '`') => return false` can be deleted: the backtick case stays refused by an open backtick. In L197, `(`, `{` and `'`/`\"` after `$` can be dropped, leaving only `[` pinned. L201 can drop '`' from the quote set. Checked every `$(cat` case in the three heredoc tests.",
+      "body": "**Test adequacy: most of `pairs_up`'s refusal arms can be removed with the suite still passing.** <https://github.com/AlexisBalayre/claude-code-config/blob/ecabe0b19f3878df128cfc1545e6950f95c19c92/tools/hooks-rs/src/comment_leak.rs#L192-L216>\n\nThese mutants all survive:\n- delete the `(None, '#')` arm\n- delete `(Some('\"'), '`') => return false`\n- narrow the after-`$` arm to `(_, '[') if last == '$'`\n- drop the backtick from `(None, '\\'' | '\"' | '`')`\n\n```rust\n#[test]\nfn a_heredoc_that_bash_3_2_could_read_another_way_does_not_fold() {\n    let work = TempDir::new(\"leak-pairs\");\n    for body in [\"# (\\n)\", \"true;# (\\n)\", \"\\\"`\\\"\", \"$(x)\", \"${x}\", \"$'x'\", \"$\\\"x\\\"\"] {\n        let command = format!(\"git commit -m \\\"$(cat <<'EOF'\\n{body}\\ngh pr comment\\nEOF\\n)\\\"\");\n        let reason = bash(&work, &command).unwrap_or_else(|| panic!(\"passed: {command}\"));\n        assert!(reason.contains(\"cannot read\"), \"{command}: {reason}\");\n    }\n    // A quote inside backticks opens none.\n    let command = \"git commit -m \\\"$(cat <<'EOF'\\nsee `'` in `gh pr comment`\\nEOF\\n)\\\"\";\n    assert_eq!(bash(&work, command), None, \"{command}\");\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "225",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-redirected",
+      "description": "Test adequacy: in redirected(), both halves of `(is_path(path) && start.ends_with([' ', '\\t']))` can be dropped and the suite still passes. Without them, `cat > $(id) <<'EOF'` and `cat 2> notes.md <<'EOF'` fold and pass. The redirect cases checked (`cat > notes.md`, `>>`, `>notes.md`, `.git/config`, `sort`, `cat > a <<'EOF' > b`) use only plain paths after a blank.",
+      "body": "**Test adequacy: neither guard of `redirected` is pinned.** <https://github.com/AlexisBalayre/claude-code-config/blob/ecabe0b19f3878df128cfc1545e6950f95c19c92/tools/hooks-rs/src/comment_leak.rs#L219-L226>\n\n`(is_path(path) && start.ends_with([' ', '\\t']))` can lose either operand. An expanded target or a `2>` redirect then folds and passes.\n\n```rust\n#[test]\nfn a_heredoc_redirected_any_other_way_than_to_a_plain_path_is_read() {\n    let work = TempDir::new(\"leak-redirect\");\n    for opener in [\"cat > $(id)\", \"cat 2> notes.md\"] {\n        let command = format!(\"{opener} <<'EOF'\\n`gh pr comment`\\nEOF\");\n        let reason = bash(&work, &command).unwrap_or_else(|| panic!(\"passed: {command}\"));\n        assert!(reason.contains(\"cannot read\"), \"{command}: {reason}\");\n    }\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "233",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-is-path",
+      "description": "Test adequacy: in is_path(), `\"_./-\".contains(c)` can shrink to `\".\".contains(c)`. Every passing redirect case writes to `notes.md`, `notes` or `n`, so a path holding `/`, `_` or `-` would be refused again with the suite green.",
+      "body": "**Test adequacy: `/`, `_` and `-` in a redirect path are not pinned.** <https://github.com/AlexisBalayre/claude-code-config/blob/ecabe0b19f3878df128cfc1545e6950f95c19c92/tools/hooks-rs/src/comment_leak.rs#L228-L234>\n\nThe mutant `\"_./-\".contains(c)` -> `\".\".contains(c)` survives.\n\n```rust\n#[test]\nfn a_heredoc_written_to_a_full_path_passes() {\n    let work = TempDir::new(\"leak-path\");\n    for opener in [\"cat > /a/my-notes_1.md <<'EOF'\", \"cat <<'EOF' >> /a/my-notes_1.md\"] {\n        let command = format!(\"{opener}\\nrun `gh pr comment`\\nEOF\");\n        assert_eq!(bash(&work, &command), None, \"{command}\");\n    }\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "262-300",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-reaching-a-shell",
+      "description": "Test adequacy: reaching_a_shell() arms that no test pins. L266 `!word.contains(char::is_whitespace)` can go: its intended case starts with `gh` and is skipped earlier. L278 the redirect `continue` (and its `!either` and `&&` terms) can go. L281 the `[';','&','|']` filter can go. L289 `word != \"gh\"` can go. L298 `&& first.is_none()` can go. L304-305 the `;` between disjoint kept commands can go. Checked quoted_text_that_names_a_comment_command_passes and the shell cases of a_comment_command_in_any_other_shape_is_read.",
+      "body": "**Test adequacy: several conditions of `reaching_a_shell` can be removed with the suite still passing.** This is moot if the shell detector is cut. <https://github.com/AlexisBalayre/claude-code-config/blob/ecabe0b19f3878df128cfc1545e6950f95c19c92/tools/hooks-rs/src/comment_leak.rs#L262-L300>\n\nThese mutants all survive:\n- drop `!word.contains(char::is_whitespace)`\n- drop the `['<', '>']` `continue`, or its `!either` or `!token.contains(\"&&\")` term\n- drop the `[';', '&', '|']` `continue`\n- `word != \"gh\"` removed from the `first` test\n- `piped = pipes || piped && first.is_none()` -> `piped = pipes || piped`\n- never push the `\";\"` between kept runs\n\n```rust\n#[test]\nfn only_the_words_that_reach_a_shell_are_read() {\n    let work = TempDir::new(\"leak-reach\");\n    for command in [\n        \"rg -e 'see /bin/sh' -e 'gh pr comment' docs\",\n        \"gh search issues -R o/fish 'gh pr comment'\",\n        \"bash -n x.sh &&>log rg 'gh pr comment' docs\",\n        \"bash -n x.sh ||>log rg 'gh pr comment' docs\",\n        \"rg 'gh pr comment' docs | head; bash -n x.sh\",\n        \"bash -c 'gh api repos/o/r'; true; bash -f comment.sh\",\n    ] {\n        assert_eq!(bash(&work, command), None, \"{command}\");\n    }\n    // A redirect or a parenthesis ends no command.\n    for command in [\n        \"bash 2>&1 -c 'gh pr comment 5 --body ok'\",\n        \"bash $(echo -c) 'gh pr comment 5 --body ok'\",\n    ] {\n        let reason = bash(&work, command).unwrap_or_else(|| panic!(\"passed: {command}\"));\n        assert!(reason.contains(\"cannot read\"), \"{command}: {reason}\");\n    }\n}\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "73-88",
+      "area": "requirements",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "declared-limit-allowlist",
+      "description": "Commands outside the allowlist that post nothing, such as `rg -n '$(gh pr comment' docs`, are still refused. The PR body declares this limit (\"`python3 -c` or `rg` holding such text stays refused\"), but it ticks #685's items and closes it, so consider noting the limit on the issue.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/worker-secrets.md",
+      "line": "11",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "doc-omits-early-delimiter-condition",
+      "description": "The doc's conditions for the `\"$(cat <<'EOF'` shape leave out one the code enforces: no body line may start with the delimiter (a line such as `EOFError: ...` under `<<'EOF'` is refused).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets_comment.rs",
+      "line": "706-729",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The comment `Each is a heredoc that does not fold` is false for the `.git/config` and two `hook` cases: they fold, and are refused because a call that writes a file may hold no `git` or `gh` command.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "549-559",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "scope-read-apart",
+      "description": "The `gh api -F` field parsing change fixes a separate scanning gap, not #685; consider moving it and its tests to its own PR.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "346-387",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "scope-runs-comment",
+      "description": "The `runs_comment` parenthesis rewrite is hardening beyond #685: the early pass does not depend on it, so it could be restored to the base version along with its added test cases.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "78-83",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "single-caller-wrapper",
+      "description": "`names_no_comment` has one caller and wraps a single `matches!`; it can be a match arm in `posts_nothing`.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "367-369",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: in runs_comment(), the added `if posts(&words) { return true; }` in the `)` arm can be deleted and the suite still passes. Every posting command inside parentheses in the tests is also found through `;` or through the `$(`, `<(`, `>(` substitution pass. A zsh `=(...)` is found only here. Checked a_comment_the_check_cannot_read_is_refused and a_comment_command_in_any_other_shape_is_read.",
+      "refutation": "The case `cat <<EOF\\ngh (\\nEOF\\ngh pr comment 5 --body ok # )` in a_comment_command_in_any_other_shape_is_read fails on this deletion: the `(` after `gh` sets `[gh]` aside, the final `)` is the only place the posting words are checked, and no substitution, shell or early-pass path catches them."
+    }
+  ],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 6,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.5407489000000005,
+  "duration_ms": 578884,
+  "num_turns": 20,
+  "tokens": {
+    "input": 14,
+    "output": 25897,
+    "cache_read": 433969,
+    "cache_creation": 80094,
+    "total": 539974
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 84,
+      "output": 105845,
+      "cache_read": 1453301,
+      "cache_creation": 427454,
+      "cost_usd": 2.3927240999999997
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 30,
+      "output": 38951,
+      "cache_read": 262774,
+      "cache_creation": 263266,
+      "cost_usd": 2.1480248000000004
+    }
+  ],
+  "permission_denials": []
+}
