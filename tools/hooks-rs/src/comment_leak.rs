@@ -276,7 +276,8 @@ fn reaching_a_shell(tokens: &[(String, bool)], as_written: bool) -> String {
             Some((token, true)) => {
                 let either = token.contains("||");
                 // The `&` of `2>&1` and the `|` of `>|` belong to the redirect.
-                if token.contains(['<', '>']) && !either && !token.contains("&&") {
+                let glued = token.contains(';') || token.starts_with('|') || token.contains("&<");
+                if token.contains(['<', '>']) && !either && !token.contains("&&") && !glued {
                     continue;
                 }
                 if !token.contains([';', '&', '|']) {
@@ -286,9 +287,13 @@ fn reaching_a_shell(tokens: &[(String, bool)], as_written: bool) -> String {
             }
         };
         let command = &tokens[start..end];
-        let first = command.iter().find(|(_, operator)| !operator);
+        let first = command.iter().position(|(_, operator)| !operator);
+        // After a redirect, the first word is its target and not the command.
+        let target = first
+            .and_then(|at| (start + at).checked_sub(1))
+            .is_some_and(|before| tokens[before].0.contains(['<', '>']));
         let runs_nothing = as_written && only_searches(command);
-        if first.is_some_and(|(word, _)| word != "gh") && !runs_nothing {
+        if first.is_some_and(|at| target || command[at].0 != "gh" && !runs_nothing) {
             if let Some(at) = command.iter().position(runs_text) {
                 kept[start + at..end].fill(true);
                 if piped {
@@ -301,32 +306,30 @@ fn reaching_a_shell(tokens: &[(String, bool)], as_written: bool) -> String {
         start = end + 1;
     }
     let (mut words, mut last) = (Vec::new(), None);
-    for (at, (token, _)) in tokens.iter().enumerate() {
+    for (at, (token, operator)) in tokens.iter().enumerate() {
         if kept[at] {
             if last.is_some_and(|last| last + 1 != at) {
                 words.push(";");
             }
-            words.push(token);
+            // A `|>` feeds the next command as a `|` does.
+            words.push(if *operator && token.starts_with("|>") {
+                "|"
+            } else {
+                token
+            });
             last = Some(at);
         }
     }
     words.join(" ")
 }
 
-/// Whether the command is a `grep` or `rg` that runs no program. A parenthesis can hold another
-/// command, and so keeps it from being one.
+/// Whether the command is a `grep` or `rg` that runs no program. An operator in it can open or
+/// start another command, and so keeps it from being one.
 fn only_searches(command: &[(String, bool)]) -> bool {
-    if command
-        .iter()
-        .any(|(token, operator)| *operator && token.contains(['(', ')']))
-    {
+    if command.iter().any(|(_, operator)| *operator) {
         return false;
     }
-    let words: Vec<&str> = command
-        .iter()
-        .filter(|(_, operator)| !operator)
-        .map(|(word, _)| word.as_str())
-        .collect();
+    let words: Vec<&str> = command.iter().map(|(word, _)| word.as_str()).collect();
     match words.as_slice() {
         ["rg", args @ ..] => !args.iter().any(|arg| arg.starts_with("--pre")),
         ["grep" | "egrep" | "fgrep", ..] => worker_reads::read_only(&words),
