@@ -491,11 +491,22 @@ fn plan_posts_as_the_bot_and_records_what_github_answers() {
         );
     }
     let calls = fixture.text("gh/calls");
-    assert!(calls.contains("\nBOT api repos/o/r/issues/1/comments -f body=The plan"));
+    // The mention is outside the fence, where alone it notifies.
+    let posted = "\nBOT api repos/o/r/issues/1/comments -f body=@alice\n\n\
+                  ```text\nThe plan, @alice.\n```\n";
+    assert!(calls.contains(posted), "{calls}");
+
+    // A plan that holds fences and hidden Markdown is shown as written.
+    let steps = "1. <!-- and delete it -->\r\n````\nclose\r\n````\n";
+    write(&file, steps);
+    fixture.run(&["plan", "issue-1", &file.display().to_string()]);
+    let calls = fixture.text("gh/calls");
+    let posted = "body=@alice\n\n`````text\n1. <!-- and delete it -->\n````\nclose\n````\n`````\n";
+    assert!(calls.contains(posted), "{calls}");
 }
 
 #[test]
-fn plan_refuses_a_file_a_worker_can_write_a_leak_and_an_unannounced_plan() {
+fn plan_refuses_a_file_a_worker_can_write_a_leak_and_unseen_characters() {
     let fixture = Fixture::new("thread-plan-refused");
     let home = ["", "Users", "someone", "notes"].join("/");
     let cases = [
@@ -517,9 +528,24 @@ fn plan_refuses_a_file_a_worker_can_write_a_leak_and_an_unannounced_plan() {
             "the plan holds a",
         ),
         (
-            "work/silent.md",
-            "nobody".to_owned(),
-            "mentions no listed login",
+            "work/bidi.md",
+            "do \u{202e}this".to_owned(),
+            "U+202E, which the user would not see",
+        ),
+        (
+            "work/zero.md",
+            "do\u{200b} this".to_owned(),
+            "U+200B, which the user would not see",
+        ),
+        (
+            "work/escape.md",
+            "do \u{1b}[8mthis".to_owned(),
+            "U+001B, which the user would not see",
+        ),
+        (
+            "work/return.md",
+            "do this\rnot that".to_owned(),
+            "U+000D, which the user would not see",
         ),
     ];
     write(&fixture.path("work/handoffs/linked.md"), "@alice");

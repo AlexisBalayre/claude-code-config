@@ -121,6 +121,35 @@ fn mentions(text: &str, approvers: &[String]) -> bool {
     })
 }
 
+/// Whether the character shows nothing or reorders the text around it: a control, a line
+/// separator or a default-ignorable.
+fn unseen(c: char) -> bool {
+    (c.is_control() && c != '\n' && c != '\t')
+        || matches!(c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+            | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// The comment that posts `plan`: the mentions, then the plan in a fence it cannot close, so that
+/// GitHub shows every character the user approves.
+fn literal(plan: &str, approvers: &[String]) -> Result<String, String> {
+    let plan = plan.replace("\r\n", "\n");
+    if let Some(found) = plan.chars().find(|c| unseen(*c)) {
+        return Err(format!(
+            "the plan holds U+{:04X}, which the user would not see",
+            u32::from(found)
+        ));
+    }
+    let longest = plan.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    let logins = approvers.join(" @");
+    let plan = plan.trim_end_matches('\n');
+    Ok(format!("@{logins}\n\n{fence}text\n{plan}\n{fence}\n"))
+}
+
 impl Thread {
     fn open() -> Result<Thread, String> {
         if in_worker() {
@@ -276,12 +305,9 @@ impl Thread {
         if let Some(kind) = crate::audit::leak_kind(&text) {
             return Err(format!("the plan holds a {kind}"));
         }
-        if !mentions(&text, &self.approvers) {
-            return Err("the plan mentions no listed login, so nobody is told".into());
-        }
+        let body = format!("body={}", literal(&text, &self.approvers)?);
         let endpoint = format!("repos/{}/issues/{key}/comments", self.slug);
         let token = self.bot_token()?;
-        let body = format!("body={text}");
         // Gone before the post, so that a half failure leaves no older plan approvable.
         let record_file = record_path(&self.work, key);
         match std::fs::remove_file(&record_file) {

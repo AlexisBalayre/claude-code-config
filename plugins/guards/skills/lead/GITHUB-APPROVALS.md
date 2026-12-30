@@ -12,8 +12,8 @@ A reply that asks for something in the right column changes nothing: ask the use
 
 ## Post a plan
 
-1. Audit the plan as §5 audits PR text, and get the second opinion (Hard calls). Write your own copy below the state directory, outside `handoffs/` and any `WORKER_ALLOWED_WRITES` path, with the listed login mentioned: `@<login>`.
-2. `.claude/bin/claude-hooks thread plan <worktree> <file>`, the worktree being the worker's (`issue-<N>`), posts it as the bot and records it. An edited or deleted plan approves nothing: post it again.
+1. Audit the plan as §5 audits PR text, and get the second opinion (Hard calls). Write your own copy below the state directory, outside `handoffs/` and any `WORKER_ALLOWED_WRITES` path.
+2. `.claude/bin/claude-hooks thread plan <worktree> <file>`, the worktree being the worker's (`issue-<N>`), posts it as the bot, as plain text under the listed logins' mentions, and records it. An edited or deleted plan approves nothing: post it again.
 3. Tell the user the link. Keep the inbox Monitor of §7 until the reply arrives.
 
 A ticket of another tracker has no plan here: approve it in the terminal.
