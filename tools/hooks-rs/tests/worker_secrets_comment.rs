@@ -336,6 +336,7 @@ fn quoted_text_that_names_a_comment_command_passes() {
         "rg 'gh pr comment' docs || bash -n x.sh",
         "rg -t sh 'gh pr comment' plugins",
         "rg -t sh 'gh pr comment' plugins 2>/dev/null",
+        "rg -t sh 'gh pr comment' \\\n plugins",
         "grep -e sh -e 'gh pr comment' docs 2>&1 | head",
         "rg 'gh pr comment' docs | grep -v bash",
         "grep -e sh -e 'gh pr comment' docs",
