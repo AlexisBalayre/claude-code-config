@@ -1,0 +1,273 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-30T13:06:51.353Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52755401372",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52755401372",
+  "actor": "AlexisBalayre",
+  "commit_sha": "f89b5c835b9518e86a37cf490e9aa16ed9643fb3",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 694,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Mixed delta of about 350 lines changing trust logic and PR polling."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Plan approval from GitHub comments is a trust boundary."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Tested source changed, with many new tests to check against the earlier gaps."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, skill prose and both AGENTS.md twins changed."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "0bc2d15975aa3157fa927a9406994f8cdde27d6b",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "53-57",
+      "description": "`drop_record` deletes the issue's plan record by issue number alone. Merging or removing one branch of an issue therefore destroys the pending plan recorded for that issue's other worktree, and the user's `/approve-plan` is then refused.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "177-206",
+      "description": "`threads()` lists open PRs only, and it feeds both `poll` and `read`. A counted comment on a worker's PR that merges or closes before the next successful poll is never reported and can no longer be read. The PR also keeps its `needs-answer` label for good.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "338-345",
+      "description": "The poll selects only `comments` (issue comments) on a PR, and `read` resolves only `IssueComment`. A \"Request changes\" review, its summary and inline review replies never reach the inbox and cannot be read, although requested changes on a PR are in scope.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "262-281",
+      "description": "`thread plan` posts worker-authored plan text as raw Markdown, so the user can approve a plan containing text GitHub never displays.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "AGENTS.md",
+      "line": "17",
+      "description": "Claimed item not fully met: \"The lead skill's Authority section and `AGENTS.md` say which GitHub comments count and for what.\" `AGENTS.md` says which comments count (a listed account's reply that `thread read` prints) but not for what. It also puts that reply in the top precedence level, with no limit to plans, design questions and requested changes on that issue or PR. It does not say that merges, grants, force pushes, settings or hook changes and security or private matters stay in the terminal.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "skeleton/AGENTS.md",
+      "line": "17",
+      "description": "The twin of `AGENTS.md` line 17 puts a listed account's reply in the top precedence level with no limit on what it counts for.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "83",
+      "description": "Test adequacy: `listed()` accepts OWNER, MEMBER and COLLABORATOR, but every accepted fixture is OWNER (`comment()` hard-codes it). The suite still passes with `[\"OWNER\"].contains(&association)`, which would silently ignore listed members and collaborators.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "105-110",
+      "description": "Test adequacy: two arms of `mentions()` are unpinned. Line 105: `let text = text.to_owned();` passes (every mention in the tests is lowercase `@alice`), so a question saying `@Alice` would set no label and a plan saying it would be refused. Line 110: dropping `c.is_ascii_alphanumeric() ||` passes (only the `-` boundary is tested, by `@alice-2`), so `@alicex` would count as a mention of alice.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "353-390",
+      "description": "Test adequacy: four arms of `poll_one` that decide the label write or the poll result are unpinned. L353: deleting the `Could not resolve` => `return Ok(())` arm passes (no polled thread lacks a fixture). L379: deleting `author[\"__typename\"] == \"Bot\"` passes (the non-bot fixture has another login). L388: `!counted.iter().any` in place of `replies` passes. L390: `&[login.to_owned()]` passes (every answering reply's login is lowercase `alice`).",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "308-310",
+      "description": "Test adequacy: (L308-311) passing `None` instead of `Some(&token)` to the viewer query passes, because the fake `gh` serves `viewer.json` whatever the token. On GitHub it would name the user, not the bot, and no question would ever be labelled.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "188-229",
+      "description": "Test adequacy: the fake `gh` returns hand-built rows whatever is asked, so dropped fields go unseen. These pass: removing `isCrossRepository` (or `headRefName`) from the `pr list --json` at L188; removing `id`, `body`, `createdAt` or `author{login}` from `COMMENT_FIELDS` (L21-22); `issue{number}`/`repository{nameWithOwner}` at L229; `labels(first:100){nodes{name}}` at L339; and passing `number` with `-f` (L218), which a real `Int!` variable rejects. `github_is_asked_for_what_the_trust_rule_reads` asserts only five other strings.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "244-292",
+      "description": "Test adequacy: in `plan()` these pass. L244: deleting `!worktree.contains('/') &&` (the `x/issue-1` case names no directory, so `is_dir()` refuses it anyway). L250: `let path = PathBuf::from(file);` without canonicalize (no case uses `..`, so `work/../plan.md`, outside the state directory, would be posted). L291: deleting `create_dir_all` (the fixture always has `logs/threads`, so a first plan would post and then fail to record).",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "152",
+      "description": "Test adequacy: deleting `std::fs::create_dir_all(self.work.join(\"logs/threads\"))` in `start_cutoff` passes. Both tests that start a cutoff (`the_first_poll_starts_the_cutoff_and_reports_nothing_older`, `only_a_reply_of_a_mentioned_login_answers_the_newest_question`) remove only the `since` file, so the folder exists. On a fresh state directory every poll would fail.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "100",
+      "description": "Test adequacy: `let body = body(comment);` without `.trim()` in `command_of_its_own` passes: no `@claude review` or `/approve <head>` fixture has surrounding whitespace. A comment with a trailing newline would then reach the inbox as a reply and could answer a waiting question.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "458",
+      "description": "Test adequacy: `.map(str::to_owned)` in place of `.map(clean)` passes. The only hostile body is `\"APPROVED P1\\r\\nAPPROVED P2\"`, where `lines()` swallows the `\\r`. A lone `\\r`, `U+2028` or an escape sequence would reach the lead's output and could render as an unquoted line.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "464-471",
+      "description": "Test adequacy: three guard arms of `approved()` are unpinned. L464: deleting `|| ticket_id(&self.config, key).is_some()` passes (the tracker fixture's PR number 7 never equals ticket 1). L471: deleting `at(&record).is_empty() ||` passes. L471: `<` in place of `<=` passes (no approval shares the plan's timestamp).",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "69",
+      "description": "Test adequacy: deleting `.env_remove(\"GH_HOST\")`, `.envs(pinned())` or `pin_repository(\"thread\")` (L120) passes: the fake `gh` records only the token and arguments. An inherited `GH_HOST` would send the bot-token calls to another host. `post`'s equivalent is pinned in `tests/worker_launch.rs` (around line 5329).",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_launch.rs",
+      "line": "1522",
+      "description": "Test adequacy: reverting to `&[\"app-token\", \"post\"]` passes. The deny-rule loops in `tests/worker_launch.rs` (`a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users`, around line 5042, and the no-App test around line 4869) still list only `app-token` and `post`, so nothing checks that a worker is denied `claude-hooks thread`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "136-154",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "plan-long-lines-scroll-out-of-view",
+      "description": "`literal()` posts the plan in a fenced block, which GitHub does not soft-wrap. A plan paragraph written as one long line, or a space-padded line, runs past the right edge and is read only by scrolling, yet `/approve-plan` approves it; wrapping or refusing over-long lines would close this.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/merge-poll.md",
+      "line": "5",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "doc-record-drop-scope",
+      "description": "`merge-poll.md` still says a reported merge drops that issue's `thread plan` record, but `drop_record` now keeps a record posted for the issue's other worktree.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/thread.rs",
+      "line": "225-244",
+      "area": "security",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "fork-prs-fill-head-list",
+      "description": "`threads()` asks for `gh pr list --state all --head <branch> --limit 100` and drops fork PRs only afterwards. `--head` matches the branch name alone, so 100 closed fork PRs from a branch of the same name would push the worker's own PR out of the list, and its replies would be lost.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/thread.rs",
+      "line": "531-540",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-unseen-character-cases",
+      "description": "The `work/bidi.md` and `work/zero.md` cases repeat what `plan_refuses_each_kind_of_unseen_character_and_an_empty_plan` already checks for U+202E and U+200B, so both can be dropped.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.6752014,
+  "duration_ms": 188642,
+  "num_turns": 20,
+  "tokens": {
+    "input": 16,
+    "output": 15883,
+    "cache_read": 542643,
+    "cache_creation": 85578,
+    "total": 644120
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 48,
+      "output": 32836,
+      "cache_read": 1110759,
+      "cache_creation": 243653,
+      "cost_usd": 1.1770314
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 30,
+      "output": 21144,
+      "cache_read": 324325,
+      "cache_creation": 202061,
+      "cost_usd": 1.4981700000000002
+    }
+  ],
+  "permission_denials": []
+}
