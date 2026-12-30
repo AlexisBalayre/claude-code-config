@@ -1,0 +1,87 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-30T12:00:14.735Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52745141744",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52745141744",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ccce394f1c92841936998b107e04cbde951407cb",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 689,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "A 10-line tests-only delta answering a prior test-adequacy important."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "low",
+      "reason": "A small tests-only delta with one new comment."
+    }
+  ],
+  "diff_type": "tests-only",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "511f96484764e6e20bfc0d9e53586fa8aacfab38",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/check_plugins.rs",
+      "line": "285-286",
+      "description": "Test adequacy: the new `reference` regex `(?:^|[^\\w./-])(?:\\.{1,2}/)*AGENTS\\.md.{0,6}§(\\w+)` has arms no test pins. The suite still passes with `^|` dropped, with `\\w`, `.` or `-` removed from the excluded class, or with `\\.{1,2}/` narrowed to `\\.\\./`. Checked: every AGENTS.md section test in tools/hooks-rs/tests/check_plugins.rs (lines 1161-1294); its references are backtick-quoted, `skeleton/` or `../../`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.5123127,
+  "duration_ms": 38801,
+  "num_turns": 14,
+  "tokens": {
+    "input": 8,
+    "output": 4942,
+    "cache_read": 139040,
+    "cache_creation": 53211,
+    "total": 197201
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 22,
+      "output": 8280,
+      "cache_read": 241722,
+      "cache_creation": 130192,
+      "cost_usd": 0.5123127
+    }
+  ],
+  "permission_denials": []
+}
