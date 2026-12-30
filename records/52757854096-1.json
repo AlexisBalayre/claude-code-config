@@ -1,0 +1,264 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-30T13:22:09.887Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52757854096",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52757854096",
+  "actor": "AlexisBalayre",
+  "commit_sha": "b50f03909d9c3f43b6cfe530c6c0a20e07d2f949",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 693,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Address-filter logic changed; 149 lines over 9 files is above the floor's small-change limit."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Proxy address filtering and the security model are a trust boundary."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Testable source and many tests changed in a fix."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Docs, the security model and test conventions are touched."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "042657f70e613a175726b215cbe1986f6cbf3c04",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "18",
+      "description": "The CONNECT proxy is a new trust boundary, and neither the security model nor its skeleton twin (skeleton/docs/explanation/security-model.md:16) lists it or its guards. The rule is security-model.md:13-14: 'Every boundary where data or control crosses from a less-trusted to a more-trusted side must be listed here, with the check that guards it.' Both rows only gained 'With no [host list] the network is open to it'.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/net.rs",
+      "line": "36-48",
+      "description": "Test adequacy: `host_port`'s arms are unpinned. `_ => after.strip_prefix(':')` (accepts `[::1]x` as port 443), dropping `host.is_empty() ||`, `\".\".contains(c)` (drops `-` and `_`), and `\"\" => return None` all pass `net_test.rs` and `verify_network.rs`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/net.rs",
+      "line": "171-172",
+      "description": "Test adequacy: neither bound of `head` is pinned. `while read.len() < 8192` changed to `loop`, or `.filter(|count| *count > 0)` removed, passes every test.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/net.rs",
+      "line": "242, 254-255",
+      "description": "Test adequacy: `name.eq_ignore_ascii_case(\"proxy-authorization\")` changed to `name == \"Proxy-Authorization\"` passes (the test and curl both send that spelling). So does deleting `client.patience(None)`, which would cut a tunnel that stays idle for 30 s.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/net.rs",
+      "line": "205-207",
+      "description": "Test adequacy: dropping the `/dev/urandom` read, so the password is always 32 zeros, passes. `no_argument_holds_the_proxy_password` checks only the length.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/net.rs",
+      "line": "306",
+      "description": "Test adequacy: `[Some(four), six.ok()]` changed to `[Some(four)]` passes, because no test connects to the proxy over `::1`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/net.rs",
+      "line": "407-413, 422-431",
+      "description": "Test adequacy: deleting `blocked(\"192.0.2.1:9\")?`, the name-resolution check, or the whole proxy check (`Ok(())` after `blocked(listener)?`) passes. `the_network_canary_decides` stops at the first check, and the green runs satisfy all four.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "1365, 1378, 1386-1389",
+      "description": "Test adequacy: `enter` has three unpinned arms. `let listed = false;` leaves `/var` and `/srv` open in a listed run. `let _ = started;` lets a run whose proxy did not start go on with the network open while printing \"only the hosts\". `[Some(scratch)]` leaves the proxy's folder in `/tmp`.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "661",
+      "description": "Test adequacy: `match cfg!(target_os = \"linux\")` (dropping `listed &&`) passes, so a run with no list would lose `/var` and `/srv`, against \"No list: network as before\".",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "1169",
+      "description": "Test adequacy: `environment.trim().is_empty()` changed to `environment.is_empty()` passes. A blank `VERIFY_ALLOWED_DOMAINS=\" \"` in the main checkout would then replace the file's list with an empty one and open the network.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/sandbox.rs",
+      "line": "1071-1074",
+      "description": "Test adequacy: removing the `is_socket()` filter passes. A socket path the kernel still lists but that is now a folder or a plain file would get `/dev/null` bound over it.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": ".github/workflows/template-release.yml",
+      "line": "95",
+      "description": "Test adequacy: removing the `^` anchor from `test(\"^VERIFY_ALLOWED_DOMAINS=\\\"[^\\\"]*\\\"$\")` passes `a_host_list_that_cannot_be_emptied_creates_no_tag`. A single `export VERIFY_ALLOWED_DOMAINS=\"a.example\"` line would then pass the check, miss the `startswith` replacement, and ship in the tag with its hosts.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/verify_network.rs",
+      "line": "146-155",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "test-relay-process-leak",
+      "description": "The new canary test runs `sandbox-net relay` under `bwrap` without `--unshare-pid` or `--die-with-parent`, so each Linux `cargo test` run leaves the relay's forwarder process behind. Add both flags, as the real sandbox does.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify_network.rs",
+      "line": "138-143",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "fake-proxy-partial-read-race",
+      "description": "The fake proxy answers after a single `read` and closes, while the probe sends its request in several writes. A rare stall can reset the connection and turn the test red; make the fake read up to the blank line first.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/verify_network.rs",
+      "line": "146-169",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "docs/conventions/testing.md §Setup and mocks",
+      "description": "The new test starts `bwrap` with `std::process::Command::new`, so it inherits the whole environment; the testing convention says to run programs through `common::isolated`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "18",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "security-model-omits-unenforced-runs",
+      "description": "The row says that with a host list the code reaches the network only through the proxy, but no list is enforced with `VERIFY_SANDBOX=\"off\"` or in a worker's own `verify` on macOS. Name the exception here and in the skeleton twin.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "docs/explanation/security-model.md",
+      "line": "18",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "security-model-omits-reachable-unix-sockets",
+      "description": "\"Only through a proxy\" is too absolute on Linux: `verify.md` says some host unix sockets stay reachable under a list, and a daemon behind one can use the network for the code. Qualify it here and in the skeleton twin.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/verify.md",
+      "line": "75",
+      "area": "quality",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "prose-refused-ranges-incomplete",
+      "description": "The list of refused IPv4 ranges leaves out `0.0.0.0/8`, which `public()` also refuses, such as when a DNS blocker answers `0.0.0.0` for a listed name.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/net.rs",
+      "line": "111-115",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "special-purpose-ipv6-counted-public",
+      "description": "`public()` still accepts non-routed ranges inside `2000::/3`, such as `2001:2::/48`, `2001:db8::/32` and `3fff::/20`, and the new test asserts the documentation address `3fff::1` is public.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.7893607000000005,
+  "duration_ms": 232519,
+  "num_turns": 23,
+  "tokens": {
+    "input": 14,
+    "output": 17970,
+    "cache_read": 402010,
+    "cache_creation": 102100,
+    "total": 522094
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 44,
+      "output": 34390,
+      "cache_read": 955553,
+      "cache_creation": 252302,
+      "cost_usd": 1.2234482999999998
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 30,
+      "output": 24114,
+      "cache_read": 257837,
+      "cache_creation": 206389,
+      "cost_usd": 1.5659124000000002
+    }
+  ],
+  "permission_denials": []
+}
