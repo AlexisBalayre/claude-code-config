@@ -237,13 +237,13 @@ fn is_path(text: &str) -> bool {
 /// comment in one: the quoting is read off what reaches it, and that text is read again until it
 /// stops changing.
 fn posts_through_a_shell(command: &str) -> bool {
-    let mut text = command.to_owned();
+    let (mut text, mut as_written) = (command.to_owned(), true);
     loop {
         let plain = text.replace('\n', " ; ").replace("$'", "'");
         let Some(tokens) = shell_tokens(&plain) else {
             return false;
         };
-        let next = reaching_a_shell(&tokens);
+        let next = reaching_a_shell(&tokens, as_written);
         if next.is_empty() {
             return false;
         }
@@ -253,13 +253,14 @@ fn posts_through_a_shell(command: &str) -> bool {
         if next == text {
             return false;
         }
-        text = next;
+        (text, as_written) = (next, false);
     }
 }
 
 /// The words of each command from the one that runs a string on, and all that stands before a
-/// command a pipe feeds. A `gh` command runs none of its words, a repository named `fish` included.
-fn reaching_a_shell(tokens: &[(String, bool)]) -> String {
+/// command a pipe feeds. A `gh` command runs none of its words, a repository named `fish`
+/// included, and neither does a search of the call as written.
+fn reaching_a_shell(tokens: &[(String, bool)], as_written: bool) -> String {
     // A word with a blank in it is a quoted text, such as a body ending in `/bin/sh`.
     let runs_text = |(word, operator): &(String, bool)| {
         !operator
@@ -286,7 +287,8 @@ fn reaching_a_shell(tokens: &[(String, bool)]) -> String {
         };
         let command = &tokens[start..end];
         let first = command.iter().find(|(_, operator)| !operator);
-        if first.is_some_and(|(word, _)| word != "gh") {
+        let runs_nothing = as_written && only_searches(command);
+        if first.is_some_and(|(word, _)| word != "gh") && !runs_nothing {
             if let Some(at) = command.iter().position(runs_text) {
                 kept[start + at..end].fill(true);
                 if piped {
@@ -309,6 +311,27 @@ fn reaching_a_shell(tokens: &[(String, bool)]) -> String {
         }
     }
     words.join(" ")
+}
+
+/// Whether the command is a `grep` or `rg` that runs no program. A parenthesis can hold another
+/// command, and so keeps it from being one.
+fn only_searches(command: &[(String, bool)]) -> bool {
+    if command
+        .iter()
+        .any(|(token, operator)| *operator && token.contains(['(', ')']))
+    {
+        return false;
+    }
+    let words: Vec<&str> = command
+        .iter()
+        .filter(|(_, operator)| !operator)
+        .map(|(word, _)| word.as_str())
+        .collect();
+    match words.as_slice() {
+        ["rg", args @ ..] => !args.iter().any(|arg| arg.starts_with("--pre")),
+        ["grep" | "egrep" | "fgrep", ..] => worker_reads::read_only(&words),
+        _ => false,
+    }
 }
 
 /// Whether a command of the text, or of a substitution it holds, posts a comment.
