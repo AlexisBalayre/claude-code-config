@@ -1,0 +1,101 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-30T19:56:53.439Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52827480786",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52827480786",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a646148ba6c82983b76776633b845726d0205831",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 707,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "medium",
+      "reason": "Small mixed delta (11 lines, 2 files) in the token record logic."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Changes how a GitHub App token file is matched to its owner."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with a changed test that should pin it."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The delta adds comment prose."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "f40691dc044112ca096fcf08f71af07ed0eede74",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 4,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.9760711999999999,
+  "duration_ms": 58657,
+  "num_turns": 16,
+  "tokens": {
+    "input": 10,
+    "output": 7492,
+    "cache_read": 201644,
+    "cache_creation": 41020,
+    "total": 250166
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 26,
+      "output": 12449,
+      "cache_read": 285881,
+      "cache_creation": 115027,
+      "cost_usd": 0.5022276
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 16,
+      "output": 4991,
+      "cache_read": 112773,
+      "cache_creation": 70281,
+      "cost_usd": 0.47384360000000003
+    }
+  ],
+  "permission_denials": []
+}
