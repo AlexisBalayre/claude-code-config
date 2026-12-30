@@ -1,0 +1,155 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-30T13:57:21.344Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52763891876",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52763891876",
+  "actor": "AlexisBalayre",
+  "commit_sha": "ded6dcbc2eb1fb21c2e18f470b73114d036dd702",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 700,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Guard logic changed, 112 lines over 3 files; carries the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The diff narrows a guard against hostile worker commands."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with new guard tests to check for adequacy."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Hook doc and code comments changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code and tests added on a full review."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Full review with ticket #698 read."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "One test-adequacy important, settled by tracing two mutants."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "797, 843",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-gh-ticket-trim-and-case",
+      "description": "Test adequacy: two parts of the new `gh_ticket` skip in `run_secrets` can be reverted and the suite still passes. (1) Line 797: `command.trim_matches([' ', '\\t', '\\n'])` -> `command.trim_end_matches(['\\n'])`, because the only padded case in `a_repository_named_fish_in_a_gh_issue_or_pr_call_is_no_inline_code` is a single trailing `\\n`. (2) Line 843: `shell == \"fish\"` -> `basename(word) == \"fish\"`, because no case names the repository in another letter case with a tool name in the body. Both mutants wrongly deny a legitimate ticket call. Checked both new tests and the other `fish` cases in tools/hooks-rs/tests/worker_secrets.rs, the only test file that drives these `fish` rules.",
+      "body": "**Test adequacy:** two parts of the `gh_ticket` skip are not pinned by a test ([L797-L799](https://github.com/AlexisBalayre/claude-code-config/blob/ded6dcbc2eb1fb21c2e18f470b73114d036dd702/tools/hooks-rs/src/worker_permission.rs#L797-L799), [L843](https://github.com/AlexisBalayre/claude-code-config/blob/ded6dcbc2eb1fb21c2e18f470b73114d036dd702/tools/hooks-rs/src/worker_permission.rs#L843)). The suite still passes with either of these mutants:\n\n```rust\n// only a trailing newline is exercised; a leading newline, or blanks after the trailing one, are not\nliteral_words(command.trim_end_matches(['\\n']))\n// the lowercased comparison is not exercised\n&& !(gh_ticket && basename(word) == \"fish\")\n```\n\nBoth fail closed: a legitimate ticket call would be denied.\n\nTo close it, add these cases to the list in `a_repository_named_fish_in_a_gh_issue_or_pr_call_is_no_inline_code` (`tools/hooks-rs/tests/worker_secrets.rs`):\n\n```rust\n        // Blanks and newlines around the call are not part of it.\n        \" \\t\\n gh issue comment 5 -R o/fish --body ok\\n \\t\",\n        // The name is matched in any letter case, as the shell list matches it.\n        \"gh issue comment 5 -R o/Fish --body 'the op tool'\",\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "795-799",
+      "area": "correctness",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "gh-nested-alias-claim",
+      "description": "The comment says one literal `gh issue` or `gh pr` command \"runs none of its arguments\", and `plugins/guards/docs/commands/worker-secrets.md` line 19 repeats it. That is not true of every such command: `gh` accepts an alias nested under a built-in group, and a `!` alias hands its arguments to `sh`. With an alias `pr x` set to `!\"$@\"`, `gh pr x fish -c 'op read y'` goes from deny to no decision. A worker cannot plant such an alias, and it already ran `gh pr x op read y` undetected before.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets.rs",
+      "line": "510-511, 525, 528, 531-533",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test-cases",
+      "description": "Several cases in the two new tests repeat a path that another case already covers (-7 +0). Drop these lines:\n- 510 (`view --repo=o/fish`) and 511 (`create --title`). Both are literal `gh issue` calls, like 508.\n- 525 (`/usr/bin/fish -c 'x'`). The existing `/usr/bin/fish --comm 'x'` and `fish -c 'echo hi'` cases in `a_secrets_tool_behind_a_form_the_split_cannot_read_is_denied` cover the path basename and `-c`.\n- 528 (`&&`) and 531 (`; fish -c`). `literal_words` returns None at the separator, exactly as for 527.\n- 532 (`gh x`) and 533 (`gh prx`). They fail the same noun match as 534 (`gh codespace ssh -- fish`).\n\nThe guard is unchanged, so nothing more passes. The remaining cases still pin each condition: 527 and 529 the literal-command requirement, 534 the noun, 536 `words[0] == \"gh\"`, and 538 the fish-only skip.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.4605660000000014,
+  "duration_ms": 205285,
+  "num_turns": 18,
+  "tokens": {
+    "input": 16,
+    "output": 16906,
+    "cache_read": 425508,
+    "cache_creation": 56082,
+    "total": 498512
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 72,
+      "output": 39675,
+      "cache_read": 808373,
+      "cache_creation": 248827,
+      "cost_usd": 1.1839218
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 40,
+      "output": 16075,
+      "cache_read": 424871,
+      "cache_creation": 174002,
+      "cost_usd": 1.2766442000000002
+    }
+  ],
+  "permission_denials": []
+}
