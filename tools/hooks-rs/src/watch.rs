@@ -1,12 +1,13 @@
 // flock, setsid and signals have no safe std form.
 #![allow(unsafe_code)]
 //! `watch [--once]`: the lead's watch, run in the `watch` window of the workers' tmux session.
-//! Each cycle it runs `merge-poll` and `board --changes --append` as the lead would. Those
-//! commands append what they report to `lead-inbox.txt`, as `verify-queue run` appends its own
-//! results: the watch appends nothing there, and takes no other action.
+//! Each cycle it runs `merge-poll` and `board --changes --append` as the lead would, and with
+//! `GITHUB_APPROVERS` set `thread poll`, which also sets the `needs-answer` label. Those commands
+//! append what they report to `lead-inbox.txt`, as `verify-queue run` appends its own results:
+//! the watch appends nothing there.
 
 use crate::common::{agent_work, ensure_dir, write_nofollow, Config};
-use crate::{app_token, pinned};
+use crate::{app_token, pinned, thread};
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
@@ -164,8 +165,14 @@ fn cycle(
     // line the record has passed is then always in the inbox.
     let mut steps = vec![&["merge-poll"][..], &["board", "--changes", "--append"]];
     // First, so a slow command does not delay the workers' token.
-    if app_token::app_id(&Config::load(main)).is_some() {
+    let config = Config::load(main);
+    if app_token::app_id(&config).is_some() {
         steps.insert(0, &["app-token"]);
+    }
+    if thread::approvers(&config).is_empty() {
+        thread::forget_cutoff(work);
+    } else {
+        steps.push(&["thread", "poll"]);
     }
     for args in steps {
         if healthy && ok {
@@ -442,6 +449,27 @@ mod tests {
             !dir.join("logs/watch.beat").exists(),
             "no beat after a timeout"
         );
+        fs::remove_dir_all(&dir).expect("remove the directory");
+    }
+
+    #[test]
+    fn a_cycle_polls_the_threads_only_with_approvers_and_else_forgets_the_cutoff() {
+        let dir = folder("approvers");
+        for name in ["app-token", "merge-poll", "board", "thread"] {
+            script(&dir, name, &format!("echo {name} \"$@\" >> seen\n"));
+        }
+        fs::create_dir_all(dir.join(".claude")).expect("create .claude/");
+        fs::create_dir_all(dir.join("logs/threads")).expect("create logs/");
+        for (approvers, polled) in [("alice", true), ("", false)] {
+            let profile = format!("GITHUB_APP_ID=\"9\"\nGITHUB_APPROVERS=\"{approvers}\"\n");
+            fs::write(dir.join(".claude/project.env"), profile).expect("write project.env");
+            fs::write(dir.join("logs/threads/since"), "alice\n").expect("write the cutoff");
+            let _ = fs::remove_file(dir.join("seen"));
+            assert_eq!(pass(&dir, 60, false), (true, String::new()));
+            let seen = fs::read_to_string(dir.join("seen")).expect("seen");
+            assert_eq!(seen.ends_with("thread poll\n"), polled, "{seen}");
+            assert_eq!(dir.join("logs/threads/since").exists(), polled);
+        }
         fs::remove_dir_all(&dir).expect("remove the directory");
     }
 }

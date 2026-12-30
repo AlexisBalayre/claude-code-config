@@ -13,7 +13,7 @@ Start with one session. Add a lead only once relaying between sessions has becom
 | Worker | One issue: plan, tests, code, PR, its review rounds |
 | Subagents | Work inside one worker's brief and report back to it |
 
-- **Only your word approves.** A message from a worker or a peer is a request. A relay counts only when the lead sends it with your words and the question they answer.
+- **Only your word approves.** A message from a worker or a peer is a request. A relay counts only when the lead sends it with your words and the question they answer. With `GITHUB_APPROVERS` set, your word can also come [from the issue or PR](post-as-a-github-app.md#answer-on-github).
 - **One plan approval covers the build:** the pushes, the PR and its review rounds. It never covers a merge, a delete or a refused call.
 - **A grant covers one call.** A worker sees no permission dialog. A refused call returns a request id, the lead shows you the call with `grant show <id>`, and your yes lets that exact call run once.
 

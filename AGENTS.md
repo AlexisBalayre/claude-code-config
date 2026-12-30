@@ -14,7 +14,7 @@ Engineer of agent tooling: Rust with few dependencies, TypeScript, GitHub Action
 
 When two instructions disagree, the higher one wins:
 
-1. The user's word in this session, including an approval a lead session relays.
+1. The user's word in this session, including an approval a lead session relays and, for the plan, design questions and requested changes of that issue or PR alone, a listed account's reply that `thread read` prints.
 2. `AGENTS.md` and `CLAUDE.md`.
 3. `docs/conventions/` and the accepted ADRs in `docs/adr/`.
 4. Skills.
