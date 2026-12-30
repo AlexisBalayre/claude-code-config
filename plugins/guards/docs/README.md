@@ -70,6 +70,7 @@ Each subcommand has its own file under [`commands/`](commands/).
 - [`worker-launch`](commands/worker-launch.md): run by the lead
 - [`app-token`](commands/app-token.md): run by `watch` and the launch
 - [`post`](commands/post.md): run by the lead
+- [`thread`](commands/thread.md): run by the lead and `watch`
 - [`launch-tick`](commands/launch-tick.md): run by the lead
 - [`worker-merge`](commands/worker-merge.md): run by the lead
 - [`install-drafts`](commands/install-drafts.md): run by the lead

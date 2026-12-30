@@ -4866,7 +4866,7 @@ fn with_no_github_app_the_settings_window_and_prompt_are_unchanged() {
     for word in ["GH_CONFIG_DIR", "GH_TOKEN", "unset"] {
         assert!(!window.contains(word), "{window}");
     }
-    for verb in ["app-token", "post"] {
+    for verb in ["app-token", "post", "thread"] {
         let rule = format!("Bash(claude-hooks {verb} *)");
         assert!(!strings(&settings["permissions"]["deny"]).contains(&rule));
     }
@@ -5039,7 +5039,7 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     let denied = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
     assert!(denied.contains(&config.display().to_string()));
     let rules = strings(&settings["permissions"]["deny"]);
-    for verb in ["app-token", "post"] {
+    for verb in ["app-token", "post", "thread"] {
         let rule = format!("Bash(claude-hooks {verb} *)");
         assert!(rules.contains(&rule), "{rule}");
     }
@@ -5670,6 +5670,27 @@ fn an_mcp_config_leaves_the_bots_gh_folder() {
     let settings = fixture.settings(&["w5-1"]);
     let unset = settings["sandbox"]["credentials"]["envVars"].to_string();
     assert!(!unset.contains("GH_CONFIG_DIR"), "{unset}");
+}
+
+#[test]
+fn a_worker_is_told_whom_to_ask_only_with_approvers_listed() {
+    let fixture = app_fixture("app-approvers");
+    let told = |settings: &str| {
+        fixture.project_env(&format!("{APP}{settings}"));
+        let out = run(&mut fixture.command(&["w5-1"]), "");
+        assert_eq!(out.code, 0, "{}", out.text());
+        fixture.record(&fixture.work.join("launch/w5-1.prompt.md"))
+    };
+    let prompt = told("GITHUB_APPROVERS=\"Alice, @bob\"\n");
+    assert!(
+        prompt.contains("comment on your issue and mention @alice @bob."),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("only what the lead relays counts"),
+        "{prompt}"
+    );
+    assert!(!told("").contains("mention @"));
 }
 
 #[test]
