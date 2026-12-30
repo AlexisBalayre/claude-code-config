@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const RENEW_AFTER: Duration = Duration::from_secs(30 * 60);
 /// One this old is not used, so that it outlives the call that takes it.
 pub(crate) const USE_WITHIN: Duration = Duration::from_secs(55 * 60);
-pub(crate) const RENEWER: &str = "close any `watch` window, then start `.claude/bin/claude-hooks workers`, whose watch renews it";
+pub(crate) const RENEWER: &str = "close any `watch` window, then start `.claude/bin/claude-hooks workers`, whose watch renews it, or run `.claude/bin/claude-hooks app-token`, which renews one 30 minutes old or more";
 const API: &str = "https://api.github.com";
 
 /// The App's id, or None with no App set. From the main checkout's `project.env` alone.

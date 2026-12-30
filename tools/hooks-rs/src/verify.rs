@@ -7,7 +7,7 @@ use crate::pinned;
 use crate::quality_checks::xargs;
 use crate::sandbox;
 use regex_lite::Regex;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::FileExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -110,8 +110,11 @@ pub fn commands(main: Option<&Path>, top: &Path) -> Config {
 /// folder does not hold. git answers the parent of a git directory kept apart and named `.git`,
 /// which is no checkout, for that directory's checkouts and their worktrees alike.
 fn refuse_hidden_commands(main: &Path) {
-    if main.join(".claude/project.env").is_file() {
-        return;
+    match main.join(".claude/project.env").metadata() {
+        Ok(found) if found.is_file() => return,
+        // There or not is unknown: `Config::read` names the error.
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => return,
+        _ => {}
     }
     let unread = |why: &str| -> ! {
         eprintln!(

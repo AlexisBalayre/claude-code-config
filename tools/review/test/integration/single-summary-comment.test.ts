@@ -17,7 +17,7 @@ const finding = (description: string) => ({
   rule: null,
   description,
   body: null,
-  suggestion: null,
+  suggestion: null as string | null,
 });
 
 const verdict = (findings: ReturnType<typeof finding>[]) =>
@@ -37,7 +37,12 @@ const verdict = (findings: ReturnType<typeof finding>[]) =>
  * (the bot's unless `by` says otherwise) through the call's own `--jq` filter as the pull request's,
  * and to refuse the calls that match `refuse`.
  */
-function post(env: Record<string, string> = {}, comments: { id: number; body: string; by?: string }[] = [], refuse = "") {
+function post(
+  env: Record<string, string> = {},
+  comments: { id: number; body: string; by?: string }[] = [],
+  refuse = "",
+  changed = "one\nchanged\n",
+) {
   const dir = mkdtempSync(join(tmpdir(), "review-summary-"));
   const listed = comments.map(({ by, ...comment }) => ({ ...comment, user: { login: by ?? "github-actions[bot]" } }));
   writeFileSync(join(dir, "listed"), JSON.stringify(listed));
@@ -68,7 +73,7 @@ jq -c "$2" "$dir/listed"
   };
   git("init", "-q");
   const base = commit("one\ntwo\n");
-  const head = commit("one\nchanged\n");
+  const head = commit(changed);
   const { GITHUB_STEP_SUMMARY: _summary, ...inherited } = process.env;
   const result = spawnSync(join(PACKAGE_DIR, "node_modules/.bin/tsx"), [join(PACKAGE_DIR, "src/post-review.script.ts")], {
     cwd: PACKAGE_DIR,
@@ -238,6 +243,21 @@ describe("the review's one summary comment", () => {
     const sha = "0".repeat(40);
     const run = post({ REVIEW_COMMIT_SHA: sha, REVIEW_VERDICT_FILE: verdictFile(verdict([finding("breaks")])) });
     expect(run.inline).toMatchObject([{ path: "a.ts", commit_id: sha }]);
+  });
+
+  it("spans a finding's added line range with a committable suggestion", () => {
+    const ranged = { ...finding("breaks"), line: "1-2", suggestion: "fixed" };
+    const partial = { ...finding("leaks"), line: "2-3", suggestion: "fixed" };
+    const single = { ...finding("drops"), line: "1" };
+    const run = post({ REVIEW_VERDICT_FILE: verdictFile(verdict([ranged, partial, single])) }, [], "", "uno\ndos\n");
+    expect(run.inline).toMatchObject([
+      { start_line: 1, start_side: "RIGHT", line: 2, side: "RIGHT", body: expect.stringContaining("```suggestion\n") },
+      { line: 2, body: expect.stringContaining("```\nfixed\n```") },
+      { line: 1 },
+    ]);
+    expect(run.inline[1].body).not.toContain("```suggestion");
+    expect(run.inline[1]).not.toHaveProperty("start_line");
+    expect(run.inline[2]).not.toHaveProperty("start_line");
   });
 
   it("lists a finding whose inline comment GitHub refused", () => {

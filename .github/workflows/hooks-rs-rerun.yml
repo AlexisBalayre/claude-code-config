@@ -41,8 +41,15 @@ jobs:
             exit 0
           }
           [ "$ATTEMPT" -lt "$LIMIT" ] || leave "attempt $ATTEMPT is the last one"
+          # A read that fails is tried once more. The failed reply is dropped, and the second
+          # failure is returned by hand: $(...) does not stop at a failed command.
+          read_api() {
+            local out
+            out=$(gh api "$@") || { sleep 5; out=$(gh api "$@") || return 1; }
+            printf '%s\n' "$out"
+          }
 
-          jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100")
+          jobs=$(read_api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100")
           job=$(jq -r '
             [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
             | if length == 1 then .[0] else empty end
@@ -52,12 +59,12 @@ jobs:
           [ -n "$job" ] || leave "the macOS job is not the one job that failed, or it had a machine"
 
           # A job cancelled by hand while it waits looks the same but for this note.
-          annotations=$(gh api "repos/$GH_REPO/check-runs/$job/annotations")
+          annotations=$(read_api "repos/$GH_REPO/check-runs/$job/annotations")
           jq -e 'any(.[]; .message | contains("was not acquired by Runner of type hosted"))' \
             <<<"$annotations" >/dev/null || leave "GitHub does not say it found no machine"
 
           # A rerun tests the old head on the old base: it is no use beside a newer run of the PR.
-          run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          run=$(read_api "repos/$GH_REPO/actions/runs/$RUN_ID")
           jq -e --argjson attempt "$ATTEMPT" '
             .run_attempt == $attempt and .status == "completed"
             and (.head_sha as $head | any(.pull_requests[]; .head.sha == $head))' \
@@ -66,7 +73,7 @@ jobs:
           # A description edit's run has no conclusion for a few seconds, and nothing would judge
           # this attempt again: a newer run that has none yet is given a minute.
           for _ in 1 2 3 4 5 6; do
-            runs=$(gh api --method GET "repos/$GH_REPO/actions/workflows/hooks-rs.yml/runs" \
+            runs=$(read_api --method GET "repos/$GH_REPO/actions/workflows/hooks-rs.yml/runs" \
               -f branch="$branch" -f per_page=100)
             jq -e --argjson id "$RUN_ID" \
               'any(.workflow_runs[]; .id > $id and .conclusion == null)' \

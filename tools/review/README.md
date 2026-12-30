@@ -34,6 +34,8 @@ the model buys three guarantees a model-posted review cannot make:
 - **Anchoring is arithmetic, not judgment.** [`src/diff-anchor.utils.ts`](src/diff-anchor.utils.ts)
   maps each finding onto a line GitHub will accept, relocating out-of-diff findings to the
   nearest changed line with a `Re: file:line` prefix (suggestions turn inert on relocation).
+  A range of added lines, 20 at most, gets a comment that spans it; a suggestion on any other
+  range is inert.
 
 ## The scripts
 
