@@ -277,10 +277,13 @@ pub fn problems(base: &str, head: &str) -> Result<Vec<String>, i32> {
 
 /// Adds each line of `plugins/` at `head` naming an `AGENTS.md` section that `init` writes no
 /// heading for, or that the search for them failed. Missed: `§X of AGENTS.md`, the second of
-/// `§A and §B`, a reference split over lines and prose without `§`.
+/// `§A and §B`, a reference split over lines, prose without `§`, `_AGENTS.md_ §X` and the root
+/// file written after `/`, `$ROOT/` or a URL.
 fn agents_references(head: &str, found: &mut Vec<String>) {
     let template = include_str!("init/agents-template.md");
-    let reference = Regex::new(r"AGENTS\.md.{0,6}§(\w+)").expect("a pattern");
+    // `./` and `../` lead to the root file; a named folder before it leads to another one.
+    let reference =
+        Regex::new(r"(?:^|[^\w./-])(?:\.{1,2}/)*AGENTS\.md.{0,6}§(\w+)").expect("a pattern");
     let grep = [
         "grep",
         "-z",
