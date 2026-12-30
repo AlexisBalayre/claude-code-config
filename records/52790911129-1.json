@@ -1,0 +1,138 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-30T16:26:31.823Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52790911129",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52790911129",
+  "actor": "AlexisBalayre",
+  "commit_sha": "e796d50b62a5e12c376a048d2a7a401a5a62d6b7",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 705,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Token selection logic changed across four Rust files, 156 lines; one instance also carried the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The change decides when a saved GitHub App token may be used."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with new tests whose adequacy needed checking."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Command docs, a how-to and a plugin version changed."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Code and tests were added on a full review."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The PR closes #691, which was read."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/tests/thread.rs",
+      "line": "150-161",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-record-cases-test",
+      "description": "The three-record loop in the `thread` test repeats the record-matching cases (wrong App, `o/r-2` prefix, no record) that `a_saved_token_is_used_for_its_app_and_repository_alone` already covers through the same `app_token::token`; one unrecorded case with the `calls` assertion would show that `thread` refuses such a token.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_launch.rs",
+      "line": "5338-5344",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-kept-token-assertion",
+      "description": "The second `renew()` and the `curl.args` count check that a fresh token for the same App and repository is kept, which `a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users` already asserts in this file; these 7 lines can be deleted.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "high",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 2.2670095,
+  "duration_ms": 82767,
+  "num_turns": 16,
+  "tokens": {
+    "input": 10,
+    "output": 11886,
+    "cache_read": 233102,
+    "cache_creation": 51769,
+    "total": 296767
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 56,
+      "output": 27311,
+      "cache_read": 699063,
+      "cache_creation": 244255,
+      "cost_usd": 1.0314193
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 26,
+      "output": 9773,
+      "cache_read": 401906,
+      "cache_creation": 191929,
+      "cost_usd": 1.2355901999999999
+    }
+  ],
+  "permission_denials": []
+}
