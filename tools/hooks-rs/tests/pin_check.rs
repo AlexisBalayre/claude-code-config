@@ -228,19 +228,20 @@ fn a_linked_worktree_on_another_release_is_warned() {
     assert_warns(&out, "is v0.0.1");
 }
 
+/// Its `.git` is a file too, as a submodule's is, but it names no linked worktree.
 #[test]
-fn a_submodule_with_no_tag_is_warned() {
+fn a_separate_git_dir_with_no_tag_is_warned() {
     if is_a_copy() {
         return;
     }
-    let dir = TempDir::new("pin-hook-submodule");
-    let (library, main) = (dir.path().join("library"), dir.path().join("main"));
-    repository(&library);
-    repository(&main);
-    let allow = "protocol.file.allow=always";
-    let url = library.to_str().expect("a UTF-8 path");
-    git(&main, &["-c", allow, "submodule", "add", "-q", url, "sub"]);
-    assert_warns(&session_start(&main.join("sub"), None), "no readable tag");
+    let dir = TempDir::new("pin-hook-separate");
+    git(
+        dir.path(),
+        &["init", "-q", "--separate-git-dir", "store.git", "main"],
+    );
+    let main = dir.path().join("main");
+    assert!(main.join(".git").is_file());
+    assert_warns(&session_start(&main, None), "no readable tag");
 }
 
 #[test]
