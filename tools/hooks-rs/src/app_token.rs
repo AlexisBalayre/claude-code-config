@@ -34,9 +34,10 @@ pub(crate) fn config_dir(work: &Path) -> PathBuf {
     work.join("gh-config")
 }
 
-/// The first line of the token file: the App and repository its token was minted for.
+/// The first line of the token file: the App and repository its token was minted for. GitHub
+/// takes no account of case in a repository's name.
 fn record(id: &str, slug: &str) -> String {
-    format!("# app {id}, repository {slug}\n")
+    format!("# app {id}, repository {}\n", slug.to_ascii_lowercase())
 }
 
 /// What starts the second line of the token file: the main checkout that minted the token.

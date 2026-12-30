@@ -5434,6 +5434,12 @@ fn a_checkout_sharing_a_state_directory_is_refused_the_token_of_another() {
 fn two_checkouts_of_one_repository_and_app_share_its_token() {
     let first = app_fixture("app-clone-first");
     let second = app_fixture("app-clone-second");
+    // GitHub takes no account of case in a repository's name.
+    let origin = "git@host.example:Acme/Tool.git";
+    git(
+        &second.repo,
+        &["remote", "set-url", "--push", "origin", origin],
+    );
     let mint = |fixture: &Fixture| {
         let mut command = fixture.verb("app-token", &[]);
         run(command.env("AGENT_WORK", &first.work), "")
