@@ -154,14 +154,22 @@ const FAKE_GH: &str = r#"#!/usr/bin/env bash
 set -euo pipefail
 [ "$1" = api ] || exit 9
 case $2 in
-  */contents/*) path=${2#*/contents/}; git rev-parse --verify -q "${path#*ref=}:${path%\?*}" ;;
+  */contents/*)
+    path=${2#*/contents/}
+    object="${path#*ref=}:${path%\?*}"
+    if [ "${3:-}" = -H ]; then git cat-file blob "$object"; else git rev-parse --verify -q "$object"; fi
+    ;;
   */git/commits/*) git rev-parse --verify "${2##*/}^{tree}" ;;
   */git/trees)
     body=$(cat)
     export GIT_INDEX_FILE=$PWD/.git/fake-index
     git read-tree "$(jq -r .base_tree <<<"$body")"
-    jq -r '.tree[] | [.mode, .sha, .path] | join(",")' <<<"$body" |
-      while read -r entry; do git update-index --add --cacheinfo "$entry"; done
+    for ((i = 0; i < $(jq '.tree | length' <<<"$body"); i++)); do
+      entry=$(jq -c ".tree[$i]" <<<"$body")
+      sha=$(jq -r '.sha // empty' <<<"$entry")
+      [ -n "$sha" ] || sha=$(jq -j .content <<<"$entry" | git hash-object -w --stdin)
+      git update-index --add --cacheinfo "$(jq -r .mode <<<"$entry"),$sha,$(jq -r .path <<<"$entry")"
+    done
     git write-tree
     ;;
   */git/commits)
@@ -173,6 +181,9 @@ case $2 in
   *) exit 9 ;;
 esac
 "#;
+
+/// The profile of the fixture's trunk, which lists a host.
+const PROFILE: &str = "# VERIFY_ALLOWED_DOMAINS lists hosts.\nVERIFY_ALLOWED_DOMAINS=\"own.example\"\nTEST_CMD=\"\"\n";
 
 /// A trunk commit whose six files hold its own text, with a skeleton for each of `skeletons`.
 fn filled(name: &str, skeletons: &[&str]) -> (TempDir, PathBuf, String) {
@@ -188,6 +199,7 @@ fn filled(name: &str, skeletons: &[&str]) -> (TempDir, PathBuf, String) {
             &format!("skeleton of {path}\n"),
         );
     }
+    write(&repo.join(".claude/project.env"), PROFILE);
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "docs: fill"]);
     executable(&tmp.path().join("bin/gh"), FAKE_GH);
@@ -220,7 +232,14 @@ fn the_tag_holds_each_skeleton_at_its_real_path_and_changes_nothing_else() {
 
     assert_eq!(out.code, 0, "{}", out.text());
     let changed = git_stdout(&repo, &["diff", "--name-only", &sha, "template-v1.2.3"]);
-    assert_eq!(changed.lines().collect::<Vec<_>>(), SKELETONS);
+    let expected: Vec<_> = [".claude/project.env"]
+        .into_iter()
+        .chain(SKELETONS)
+        .collect();
+    assert_eq!(changed.lines().collect::<Vec<_>>(), expected);
+    let shipped = git_stdout(&repo, &["show", "template-v1.2.3:.claude/project.env"]);
+    let emptied = PROFILE.replace("\"own.example\"", "\"\"");
+    assert_eq!(shipped, emptied.trim_end());
     for path in SKELETONS {
         let shown = git_stdout(&repo, &["show", &format!("template-v1.2.3:{path}")]);
         assert_eq!(shown, format!("skeleton of {path}"));
@@ -240,6 +259,48 @@ fn a_missing_skeleton_creates_no_tag() {
 
     assert_ne!(out.code, 0, "{}", out.text());
     assert_eq!(git_stdout(&repo, &["tag", "--list"]), "");
+}
+
+#[test]
+fn a_host_list_that_cannot_be_emptied_creates_no_tag() {
+    for (name, profile) in [
+        (
+            "two-lines",
+            "VERIFY_ALLOWED_DOMAINS=\"a.example\nb.example\"\n",
+        ),
+        (
+            "twice",
+            "VERIFY_ALLOWED_DOMAINS=\"\"\nexport VERIFY_ALLOWED_DOMAINS=a.example\n",
+        ),
+        ("exported", "export VERIFY_ALLOWED_DOMAINS=\"a.example\"\n"),
+        ("none", "TEST_CMD=\"\"\n"),
+    ] {
+        let (tmp, repo, _) = filled(&format!("template-release-{name}"), &SKELETONS);
+        change(&repo, ".claude/project.env", profile);
+        let sha = git_stdout(&repo, &["rev-parse", "HEAD"]);
+
+        let out = tag(&tmp, &repo, &sha);
+
+        assert_ne!(out.code, 0, "{name}: {}", out.text());
+        assert_eq!(git_stdout(&repo, &["tag", "--list"]), "", "{name}");
+    }
+}
+
+// The release empties one line of the template's profile.
+#[test]
+fn this_repository_sets_its_host_list_on_one_line() {
+    if !is_the_template() {
+        return;
+    }
+    let profile = repository(".claude/project.env");
+    let set: Vec<_> = profile
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .filter(|line| line.contains("VERIFY_ALLOWED_DOMAINS"))
+        .collect();
+    assert_eq!(set.len(), 1, "{set:?}");
+    assert!(set[0].starts_with("VERIFY_ALLOWED_DOMAINS=\""), "{set:?}");
+    assert!(set[0].ends_with('"'), "{set:?}");
 }
 
 // A copy syncs these tests but keeps skeleton/ and scripts/ under vendor/, or stale at its root.
