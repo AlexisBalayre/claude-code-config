@@ -1,0 +1,273 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-30T16:10:21.034Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52787087179",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52787087179",
+  "actor": "AlexisBalayre",
+  "commit_sha": "0886d6d546758b53c6f80cd5982db0d5977a5139",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 695,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewers_skipped": [
+    "perf"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Over 700 lines of shell-parsing logic in a guard; this instance also carried the depth lens."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Loosens a leak guard that reads hostile worker input."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with many new parser conditions to check against its tests."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A command doc and doc comments changed with the code."
+    },
+    {
+      "area": "simplicity",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "About 600 added lines on a full review, under the opus size gate."
+    },
+    {
+      "area": "requirements",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Ticket #685 was read for this full review."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "Three mutant claims on a trust-boundary parser."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "full",
+  "incremental_from_sha": null,
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "43",
+      "description": "Test adequacy: nothing checks that the search exemption is parsed from `joined` rather than the raw `command`. The mutant `let exempt = worker_reads::parse(command).is_some();` passes the suite, and would refuse a plain search split over two lines with a backslash.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "264-296",
+      "description": "`reaching_a_shell` treats a shell name, `eval` or `trap` at any position of a non-`gh` command as that command running a string. A plain search that has such a word as an argument is therefore newly refused, for example `rg -t sh 'gh pr comment' plugins` or `rg 'gh pr comment' docs | grep -v bash`. Quoted code: `if let Some(at) = command.iter().position(runs_text) { kept[start + at..end].fill(true); if piped { kept[..start + at].fill(true); } }`. The base code passed both calls, and neither posts anything. This is the class of refusal ticket #685 asks to remove. Partly fixed at 4df2bc6: those examples and the `2>/dev/null` form now pass. A search is now exempt only where `worker_reads::parse` reads the whole call, so `rg -t sh 'gh pr comment' plugins/*`, or the same search over a `~` path, is refused. The base code passed these, and `worker-secrets.md` states this limit. Cut to issue #704.",
+      "status": "resolved",
+      "resolution": "cut"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "208-212",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-pairs-up-comment-sets",
+      "description": "Test adequacy: in `pairs_up`, `\";&|<>\".contains(last)` can shrink to `\";\".contains(last)`, and `rest.contains(['\\'', '\"', '`', '(', ')'])` can shrink to `rest.contains(['('])`, with the suite still passing. Either mutant folds heredoc bodies that the guard now refuses. The only comment bodies tested are `# (`, `true;# (` and `a # (`.",
+      "body": "**Test adequacy: most members of the two sets in `pairs_up`'s `#` arm are not pinned.** <https://github.com/AlexisBalayre/claude-code-config/blob/0886d6d546758b53c6f80cd5982db0d5977a5139/tools/hooks-rs/src/comment_leak.rs#L208-L212>\n\nThese mutants pass the suite, and each one loosens the guard:\n- `\";&|<>\".contains(last)` -> `\";\".contains(last)` (`&`, `|`, `<` and `>` are untested)\n- `rest.contains(['\\'', '\"', '`', '(', ')'])` -> `rest.contains(['('])` (`'`, `\"`, the backtick and `)` are untested)\n\nThe existing test pins that the arm exists, but not these members.\n\nAdd these to `bodies` in `a_heredoc_folds_only_by_a_plain_delimiter_and_a_plain_path`:\n\n```rust\n\"a&# (\\n)\",\n\"a|# (\\n)\",\n\"a<# (\\n)\",\n\"a># (\\n)\",\n\"# '\\n'\",\n\"# \\\"\\n\\\"\",\n\"# `\\n`\",\n\"(\\n# )\",\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "339",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-only-searches-egrep-fgrep",
+      "description": "Test adequacy: in `only_searches`, `[\"grep\" | \"egrep\" | \"fgrep\", ..]` can become `[\"grep\", ..]` with the suite still passing. The `egrep` and `fgrep` cases at test lines 343-344 are known reads, so `posts_nothing` returns first and they never reach this arm. Under the mutant, an `egrep` or `fgrep` search with `sh` as an argument, chained with a command that is not a known read, is falsely refused.",
+      "body": "**Test adequacy: the `egrep` and `fgrep` members of `only_searches` are not pinned.** <https://github.com/AlexisBalayre/claude-code-config/blob/0886d6d546758b53c6f80cd5982db0d5977a5139/tools/hooks-rs/src/comment_leak.rs#L339>\n\nThis mutant passes the suite:\n\n```rust\n[\"grep\", ..] => worker_reads::read_only(&words),\n```\n\nThe existing `egrep` and `fgrep` cases are known reads, so they take the early `posts_nothing` pass and never reach this arm. Chaining a command that is not a known read keeps the call off that pass.\n\nAdd these to the list in `quoted_text_that_names_a_comment_command_passes`:\n\n```rust\n\"egrep -e sh -e 'gh pr comment' docs; bash -n x.sh\",\n\"fgrep -e sh -e 'gh pr comment' docs; bash -n x.sh\",\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "44-46",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "quoted-substitution-in-comment-body-refused",
+      "description": "A clean comment whose single-quoted body quotes a substitution that runs a shell, such as `gh pr comment 5 --body 'it missed $(bash -c \"gh pr comment 6\")'`, is now refused as unreadable, though the base passed it; a body file under `handoffs/` works around it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "plugins/guards/docs/commands/worker-secrets.md",
+      "line": "11",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "doc-omits-delimiter-line-condition",
+      "description": "The conditions listed for the `\"$(cat` shape omit that no body line may start with the delimiter, so a commit body with a line such as `EOFx` stays refused although it meets every documented condition.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "239-316",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "undocumented-shell-string-detector",
+      "description": "The new refusal of comment commands run through a shell, `eval`, `trap` or a pipe into a shell is not asked for by #685, and neither the PR body nor `worker-secrets.md` mentions it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "361-364",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The reworded doc on `runs_comment` says a redirect's target does not end a command, but no longer says that the target word is left out of it.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "83-98",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "single-caller-helper",
+      "description": "`names_no_comment` has one caller and only wraps a `matches!`; inline it as an arm of `posts_nothing` (about -6 lines).",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "77-79, 105-122",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "unreachable-option-return",
+      "description": "`fold_heredocs` can never return `None`, so its `Option` and the `let ... else` in `posts_nothing` are unreachable; return `(String, bool)`.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "168-172",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "duplicate-matches",
+      "description": "`takes_text` joins two `matches!` on the same value with `||`; one or-pattern matches the same commands.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets_comment.rs",
+      "line": "301-302",
+      "area": "simplicity",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "duplicate-test-case",
+      "description": "The `cat > notes.md <<'EOF'` and `cat <<'EOF' >> notes.md` cases repeat the two shapes at lines 364-365, which also pin `/`, `-` and `_` in the path.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets_comment.rs",
+      "line": "466-468",
+      "area": "simplicity",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "redundant-wrapper-cases",
+      "description": "The `env`, `timeout 5` and `sudo` cases all take one path, since no wrapper has its own branch; one of the three is enough.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "396-401",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "description": "Test adequacy: in `runs_comment`, deleting `if posts(&words) { return true; }` from the `')' if !outer.is_empty()` arm passes the suite. A comment command inside a closed parenthesis after `gh`, such as zsh's `gh pr view 5 =(gh pr comment 6 --body ok)`, would then pass the guard.",
+      "refutation": "The existing case `cat <<EOF\\ngh (\\nEOF\\ngh pr comment 5 --body ok # )` at worker_secrets_comment.rs:421 fails under the mutant: the comment command is inside the parenthesis opened after `gh`, only the check in the `)` arm sees it, and no other path refuses the call."
+    }
+  ],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [
+    {
+      "component": "simplicity",
+      "description": "Its test-file line references did not match the head file (it cited 642-643, 705-706 and 807-809 in a 668-line file); the orchestrator relocated them by the quoted strings."
+    }
+  ],
+  "comments_posted_actual": 2,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 4.4166159999999985,
+  "duration_ms": 368348,
+  "num_turns": 26,
+  "tokens": {
+    "input": 18,
+    "output": 22805,
+    "cache_read": 495174,
+    "cache_creation": 71184,
+    "total": 589181
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 82,
+      "output": 77329,
+      "cache_read": 1631222,
+      "cache_creation": 434952,
+      "cost_usd": 2.1307322
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 40,
+      "output": 36601,
+      "cache_read": 692919,
+      "cache_creation": 283024,
+      "cost_usd": 2.2858837999999997
+    }
+  ],
+  "permission_denials": []
+}
