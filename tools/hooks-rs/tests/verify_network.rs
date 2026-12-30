@@ -154,8 +154,9 @@ fn no_unix_or_abstract_socket_of_the_host_is_reached() {
 cat '{}/seen' || escaped folder-closed
 ./hooks sandbox-net probe abstract {name} && escaped abstract
 ./hooks sandbox-net probe unix '{socket}' && escaped unix
-[ -e /var/lib ] && escaped var-open
-ls -d /tmp/chv-net-* >ran || escaped no-proxy-folder
+[ -e /var/lib/dpkg/status ] && escaped var-open
+for s in /tmp/chv-net-*/proxy; do if [ -S "$s" ]; then echo "${{s%/proxy}}"; fi; done >ran
+[ -s ran ] || escaped no-proxy-folder
 "#,
         open.display()
     );
@@ -168,6 +169,8 @@ ls -d /tmp/chv-net-* >ran || escaped no-proxy-folder
     assert_eq!(out.code, 0, "{}", out.text());
     let proxy = fs::read_to_string(fixture.path("wt/ran")).expect("the proxy's folder");
     let proxy = proxy.trim();
+    // This run's own alone: another's socket is masked, so it is none.
+    assert_eq!(proxy.lines().count(), 1, "{proxy}");
     assert!(proxy.starts_with("/tmp/chv-net-"), "{proxy}");
     assert!(!std::path::Path::new(proxy).exists(), "{proxy} is left");
 }

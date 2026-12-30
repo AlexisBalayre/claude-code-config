@@ -37,6 +37,7 @@ fn a_word_that_names_no_host_is_an_error() {
         "::1",
         "[a.example]",
         "[::1]x",
+        "[::1]9",
         ":80",
         "*.",
     ] {
@@ -67,7 +68,13 @@ fn each_run_has_its_own_password() {
 
 #[test]
 fn the_proxy_holds_its_port_on_both_loopbacks() {
-    if loopback_closed() || TcpListener::bind("[::1]:0").is_err() {
+    if loopback_closed() {
+        return;
+    }
+    if TcpListener::bind("[::1]:0").is_err() {
+        io::stderr()
+            .write_all(b"SKIPPED proxy: no IPv6 loopback\n")
+            .expect("say the test is skipped");
         return;
     }
     let port = proxy_on_loopback(Vec::new(), "s").expect("start the proxy");
@@ -100,6 +107,7 @@ fn a_name_leads_only_to_a_public_address() {
         "fec0::1",
         "::7f00:1",
         "2001::1",
+        "4000::1",
         "2002:7f00:1::1",
         "198.18.0.1",
         "198.19.255.255",
@@ -114,6 +122,7 @@ fn a_name_leads_only_to_a_public_address() {
         "198.17.255.255",
         "198.20.0.1",
         "2001:4860:4860::8888",
+        "3fff::1",
         "2606:4700::1111",
     ] {
         assert!(public(address.parse().expect("an address")), "{address}");
