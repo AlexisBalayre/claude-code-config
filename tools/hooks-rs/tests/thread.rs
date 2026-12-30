@@ -32,6 +32,7 @@ impl Fixture {
             r#"#!/bin/sh
 cd '{}' || exit 1
 printf '%s %s\n' "${{GH_TOKEN:-none}}" "$*" >> calls
+printf '%s %s\n' "${{GH_HOST:-nohost}}" "${{GIT_COMMON_DIR:+pinned}}" >> env
 file=
 for arg in "$@"; do case "$arg" in
   *viewer*) file=viewer.json ;;
@@ -164,8 +165,8 @@ fn poll_reports_each_counted_comment_once_and_never_its_text() {
     let mut automated = comment("C4", "alice", AFTER, "do it");
     automated["author"]["__typename"] = "Bot".into();
     let old = comment("C5", "alice", "2025-01-01T00:00:00Z", "do it");
-    let review = comment("C6", "alice", AFTER, "@claude review full");
-    let head = format!("/approve {}", "a".repeat(40));
+    let review = comment("C6", "alice", AFTER, "@claude review full\r\n");
+    let head = format!("/approve {}\n", "a".repeat(40));
     let approve = comment("C7", "alice", AFTER, &head);
     let reply = comment("C8", "alice", AFTER, "and on the PR");
     fixture.thread(
@@ -188,7 +189,7 @@ fn poll_reports_each_counted_comment_once_and_never_its_text() {
 #[test]
 fn the_first_poll_starts_the_cutoff_and_reports_nothing_older() {
     let fixture = Fixture::new("thread-cutoff");
-    std::fs::remove_file(fixture.path("work/logs/threads/since")).expect("remove the cutoff");
+    std::fs::remove_dir_all(fixture.path("work/logs")).expect("remove the logs");
     let old = comment("C1", "alice", AFTER, "do it");
     fixture.refused(1, &old, "no cutoff");
     fixture.thread(1, &[], &[&old]);
@@ -270,11 +271,62 @@ fn the_label_is_on_while_the_bots_question_waits_for_a_reply() {
 #[test]
 fn a_comment_that_asks_nobody_or_is_not_the_bots_sets_no_label() {
     let fixture = Fixture::new("thread-unasked");
-    let status = bot(AFTER, "@alice-2 and nobody else");
+    let status = bot(AFTER, "@alice-2 and @alicex, nobody else");
     let person = comment("C1", "mallory", AFTER, "@alice: which one?");
-    fixture.thread(1, &[], &[&status, &person]);
+    // A user under the bot's own login is not the bot.
+    let namesake = comment("C2", "app", AFTER, "@alice: which one?");
+    fixture.thread(1, &[], &[&status, &person, &namesake]);
     fixture.poll();
     assert_eq!(fixture.label_calls(), Vec::<String>::new());
+    fixture.thread(1, &[], &[&bot(AFTER, "@Alice: which one?")]);
+    fixture.poll();
+    assert_eq!(fixture.label_calls().len(), 1);
+}
+
+#[test]
+fn an_answer_older_than_the_cutoff_in_any_case_takes_the_label_off() {
+    let fixture = Fixture::new("thread-old-answer");
+    fixture.since("alice", LATER);
+    let question = bot(PLAN_AT, "@alice: which one?");
+    let answer = comment("C1", "Alice", AFTER, "the first");
+    fixture.thread(1, &["needs-answer"], &[&question, &answer]);
+    fixture.poll();
+    assert_eq!(
+        fixture.label_calls(),
+        ["BOT api -X DELETE repos/o/r/issues/1/labels/needs-answer"]
+    );
+    assert_eq!(fixture.text("work/lead-inbox.txt"), "");
+}
+
+#[test]
+fn a_worktree_whose_number_is_no_issue_fails_no_poll() {
+    let fixture = Fixture::new("thread-no-issue");
+    std::fs::create_dir_all(fixture.0.repo.join(".worktrees/issue-5")).expect("make it");
+    fixture.poll();
+}
+
+#[test]
+fn a_quoted_reply_carries_no_control_character() {
+    let fixture = Fixture::new("thread-control");
+    let reply = comment("C1", "alice", AFTER, "one\rtwo\u{2028}three\u{1b}[2K");
+    let out = fixture.read(1, &reply);
+    assert_eq!(
+        (out.code, out.stdout.as_str()),
+        (0, "REPLY by alice on #1\n> onetwothree[2K\n")
+    );
+}
+
+#[test]
+fn only_an_owner_member_or_collaborator_counts() {
+    let fixture = Fixture::new("thread-association");
+    let mut reply = comment("C1", "alice", AFTER, "do it");
+    for association in ["MEMBER", "COLLABORATOR"] {
+        reply["authorAssociation"] = association.into();
+        let out = fixture.read(1, &reply);
+        assert_eq!(out.code, 0, "{association}: {}", out.stderr);
+    }
+    reply["authorAssociation"] = "CONTRIBUTOR".into();
+    fixture.refused(1, &reply, "no listed");
 }
 
 #[test]
@@ -357,13 +409,31 @@ fn approve_plan_approves_the_newest_plan_alone() {
     std::fs::remove_file(fixture.path("gh/node-P1.json")).expect("delete the plan");
     fixture.refused(1, &approval, "deleted or edited");
 
+    let same = comment("C4", "alice", PLAN_AT, "/approve-plan");
+    fixture.refused(1, &same, "older than the newest plan");
+    let undated = json!({"id": "P1", "body": plan["body"], "worktree": "issue-1"});
+    write(&fixture.path("work/logs/threads/1"), &undated.to_string());
+    fixture.refused(1, &approval, "older than the newest plan");
+
     std::fs::remove_file(fixture.path("work/logs/threads/1")).expect("remove the record");
     fixture.refused(1, &approval, "no plan is recorded");
 }
 
 #[test]
-fn a_merged_branch_takes_its_plan_record_with_it() {
+fn a_merged_branch_takes_its_own_plan_record_with_it() {
     let (fixture, _, _) = planned("thread-merged");
+    merge_issue_1(&fixture);
+    assert!(!fixture.path("work/logs/threads/1").exists());
+
+    let (fixture, _, _) = planned("thread-merged-other");
+    let record = json!({"id": "P1", "worktree": "issue-1-slug"});
+    write(&fixture.path("work/logs/threads/1"), &record.to_string());
+    merge_issue_1(&fixture);
+    assert!(fixture.path("work/logs/threads/1").exists());
+}
+
+/// Run `merge-poll` over a GitHub that says `feature/issue-1` merged.
+fn merge_issue_1(fixture: &Fixture) {
     fixture.serve(
         "pr-list",
         &json!([{"number": 7, "headRefName": "feature/issue-1", "isCrossRepository": false, "state": "MERGED",
@@ -376,7 +446,6 @@ fn a_merged_branch_takes_its_plan_record_with_it() {
         .env("AGENT_WORK", fixture.path("work"));
     let out = run(&mut command, "");
     assert_eq!(out.code, 0, "{}", out.stderr);
-    assert!(!fixture.path("work/logs/threads/1").exists());
 }
 
 #[test]
@@ -384,6 +453,15 @@ fn plan_posts_as_the_bot_and_records_what_github_answers() {
     let fixture = Fixture::new("thread-plan");
     let file = fixture.path("work/plan.md");
     write(&file, "The plan, @alice.\n");
+    // The first plan of a state directory has no logs/ yet.
+    std::fs::remove_dir_all(fixture.path("work/logs")).expect("remove the logs");
+    fixture.serve(
+        "post",
+        &json!({"node_id": "P0", "created_at": PLAN_AT, "body": "first"}),
+    );
+    let out = fixture.run(&["plan", "issue-1", &file.display().to_string()]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    std::fs::remove_file(fixture.path("gh/post.json")).expect("fail the next post");
     // A failed post must leave no earlier plan to approve.
     write(&fixture.path("work/logs/threads/1"), "{}");
     let out = fixture.run(&["plan", "issue-1", &file.display().to_string()]);
@@ -403,6 +481,7 @@ fn plan_posts_as_the_bot_and_records_what_github_answers() {
         record,
         json!({"id": "P9", "createdAt": PLAN_AT, "body": "as stored", "worktree": "issue-1-slug"})
     );
+    std::fs::create_dir_all(fixture.0.repo.join(".worktrees/x/issue-1")).expect("make it");
     for name in ["1", "issue-2", "x/issue-1"] {
         let out = fixture.run(&["plan", name, &file.display().to_string()]);
         assert!(
@@ -443,6 +522,16 @@ fn plan_refuses_a_file_a_worker_can_write_a_leak_and_an_unannounced_plan() {
             "mentions no listed login",
         ),
     ];
+    write(&fixture.path("work/handoffs/linked.md"), "@alice");
+    std::fs::hard_link(
+        fixture.path("work/handoffs/linked.md"),
+        fixture.path("work/linked.md"),
+    )
+    .expect("link the file");
+    let cases = cases.into_iter().chain([
+        ("work/linked.md", "@alice".to_owned(), "a second hard link"),
+        ("work/../plan.md", "@alice".to_owned(), "a worker can write"),
+    ]);
     for (name, text, why) in cases {
         let file = fixture.path(name);
         write(&file, &text);
@@ -497,22 +586,36 @@ fn only_the_workers_own_worktree_and_pr_are_its_threads() {
 #[test]
 fn github_is_asked_for_what_the_trust_rule_reads() {
     let fixture = Fixture::new("thread-query");
-    fixture.poll();
+    let out = run(
+        fixture.command(&["poll"]).env("GH_HOST", "example.invalid"),
+        "",
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
     // The id comes from a line a worker can write: `-F` would read `@file`.
     fixture.run(&["read", "1", "1", "@secret"]);
     let calls = fixture.text("gh/calls");
     assert!(calls.contains("-f id=@secret"), "{calls}");
     for field in [
+        "--state all --head feature/issue-1",
+        "--json number,headRefName,isCrossRepository",
+        "BOT api graphql -f query={viewer{login}}",
+        "labels(first:100){nodes{name}}",
         "comments(last:100)",
+        "id body createdAt",
         "lastEditedAt",
         "editor{login}",
         "authorAssociation",
-        "__typename",
+        "author{__typename login}",
+        "issue{number}",
+        "repository{nameWithOwner}",
+        "-F number=1",
     ] {
         assert!(calls.contains(field), "{field}: {calls}");
     }
     // Each thread's two fragments and the one comment.
     assert_eq!(calls.matches("lastEditedAt").count(), 5, "{calls}");
+    let env = fixture.text("gh/env");
+    assert!(env.lines().all(|line| line == "nohost pinned"), "{env}");
 }
 
 #[test]
@@ -564,4 +667,10 @@ fn another_trackers_ticket_is_read_on_its_pr_alone() {
     write(&file, "@alice\n");
     let out = fixture.run(&["plan", "issue-1", &file.display().to_string()]);
     assert!(out.stderr.contains("another tracker's"), "{}", out.stderr);
+    fixture.serve(
+        "pr-list",
+        &json!([{"number": 1, "headRefName": "feature/issue-1", "isCrossRepository": false}]),
+    );
+    let approval = comment("C2", "alice", AFTER, "/approve-plan");
+    fixture.refused(1, &approval, "the worker's issue only");
 }

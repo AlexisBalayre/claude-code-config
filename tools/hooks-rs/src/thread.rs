@@ -12,6 +12,7 @@ use crate::ready_check::{clean, head_approval, logins, parsed};
 use crate::worker_launch::origin_slug;
 use crate::worker_permission::{leading_issue, ticket_id};
 use serde_json::{json, Value};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
@@ -49,10 +50,18 @@ fn worktree_issue(name: &str) -> Option<&str> {
 }
 
 /// Drop the plan record of the worker branch's issue, so that an old `/approve-plan` approves
-/// nothing for a later worker.
+/// nothing for a later worker. A plan posted for the issue's other worktree stays.
 pub(crate) fn drop_record(work: &Path, branch: &str) {
-    if let Some(issue) = worktree_issue(branch) {
-        let _ = std::fs::remove_file(record_path(work, issue));
+    let Some(issue) = worktree_issue(branch) else {
+        return;
+    };
+    let path = record_path(work, issue);
+    let record = read_nofollow(&path).and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let worktree = record
+        .as_ref()
+        .and_then(|record| record["worktree"].as_str());
+    if worktree.is_none_or(|worktree| Some(worktree) == branch.rsplit('/').next()) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -159,7 +168,7 @@ impl Thread {
     }
 
     /// Each worker's issue key with the number of its GitHub issue, unless a tracker holds the
-    /// ticket, and of its open PR.
+    /// ticket, and of its PRs: a reply may follow the last poll of an open one.
     fn threads(&self) -> Result<Vec<(String, u64)>, String> {
         let entries = match std::fs::read_dir(self.main.join(".worktrees")) {
             Ok(entries) => entries,
@@ -171,24 +180,6 @@ impl Thread {
             .filter(|name| worktree_issue(name).is_some())
             .collect();
         names.sort();
-        if names.is_empty() {
-            return Ok(Vec::new());
-        }
-        let prs = gh(
-            &[
-                "pr",
-                "list",
-                "--state",
-                "open",
-                "-R",
-                &self.slug,
-                "--limit",
-                "100",
-                "--json",
-                "number,headRefName,isCrossRepository",
-            ],
-            None,
-        )?;
         let prefix = self.config.get("WORKTREE_BRANCH_PREFIX");
         let prefix = Some(prefix.as_str()).filter(|p| !p.is_empty());
         let prefix = prefix.unwrap_or("feature");
@@ -199,6 +190,23 @@ impl Thread {
                 threads.extend(key.parse().ok().map(|number| (key.to_owned(), number)));
             }
             let branch = format!("{prefix}/{name}");
+            let prs = gh(
+                &[
+                    "pr",
+                    "list",
+                    "--state",
+                    "all",
+                    "--head",
+                    &branch,
+                    "-R",
+                    &self.slug,
+                    "--limit",
+                    "100",
+                    "--json",
+                    "number,headRefName,isCrossRepository",
+                ],
+                None,
+            )?;
             let own = prs.as_array().into_iter().flatten().filter(|pr| {
                 pr["isCrossRepository"] == false && pr["headRefName"] == branch.as_str()
             });
@@ -257,6 +265,11 @@ impl Thread {
                 "a worker can write that file: post your audited copy from below {}, outside \
                  handoffs/",
                 work.display()
+            ));
+        }
+        if std::fs::metadata(&path).is_ok_and(|found| found.is_file() && found.nlink() > 1) {
+            return Err(format!(
+                "{file} has a second hard link, which a worker may write"
             ));
         }
         let text = read_nofollow(&path).ok_or_else(|| format!("{file}: unreadable"))?;

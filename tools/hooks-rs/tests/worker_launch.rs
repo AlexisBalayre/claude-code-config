@@ -4866,7 +4866,7 @@ fn with_no_github_app_the_settings_window_and_prompt_are_unchanged() {
     for word in ["GH_CONFIG_DIR", "GH_TOKEN", "unset"] {
         assert!(!window.contains(word), "{window}");
     }
-    for verb in ["app-token", "post"] {
+    for verb in ["app-token", "post", "thread"] {
         let rule = format!("Bash(claude-hooks {verb} *)");
         assert!(!strings(&settings["permissions"]["deny"]).contains(&rule));
     }
@@ -5039,7 +5039,7 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     let denied = strings(&settings["sandbox"]["filesystem"]["denyWrite"]);
     assert!(denied.contains(&config.display().to_string()));
     let rules = strings(&settings["permissions"]["deny"]);
-    for verb in ["app-token", "post"] {
+    for verb in ["app-token", "post", "thread"] {
         let rule = format!("Bash(claude-hooks {verb} *)");
         assert!(rules.contains(&rule), "{rule}");
     }

@@ -41,7 +41,7 @@ With the bot on, you can also approve a plan, answer a question or ask for a cha
 2. Set `GITHUB_APPROVERS` to your login, and any other whose word counts, in the main checkout's `.claude/project.env`.
 3. Restart the `watch` window. Only comments posted after its first cycle count.
 
-Reply to the bot's comment in a new comment, without editing it. A comment that is exactly `/approve-plan` approves the newest plan on the issue; any other comment is feedback. A `needs-answer` label marks a thread that waits for you.
+Reply to the bot's comment in a new comment in the conversation, without editing it: a pull request review and its inline comments do not count. A comment that is exactly `/approve-plan` approves the newest plan on the issue; any other comment is feedback. A `needs-answer` label marks a thread that waits for you.
 Merges, grants, force pushes, settings or hook changes and anything private stay in the terminal. [What it leaves open](../explanation/security-model.md).
 
 ## The paid review
