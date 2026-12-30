@@ -147,6 +147,9 @@ fn literal(plan: &str, approvers: &[String]) -> Result<String, String> {
     let fence = "`".repeat(longest.max(2) + 1);
     let logins = approvers.join(" @");
     let plan = plan.trim_end_matches('\n');
+    if plan.trim().is_empty() {
+        return Err("the plan is empty".into());
+    }
     Ok(format!("@{logins}\n\n{fence}text\n{plan}\n{fence}\n"))
 }
 

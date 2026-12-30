@@ -569,6 +569,72 @@ fn plan_refuses_a_file_a_worker_can_write_a_leak_and_unseen_characters() {
 }
 
 #[test]
+fn plan_refuses_each_kind_of_unseen_character_and_an_empty_plan() {
+    let fixture = Fixture::new("thread-plan-unseen");
+    let file = fixture.path("work/plan.md");
+    let plan = |text: &str| {
+        write(&file, text);
+        fixture.run(&["plan", "issue-1", &file.display().to_string()])
+    };
+    for found in [
+        '\u{7f}',
+        '\u{85}',
+        '\u{ad}',
+        '\u{34f}',
+        '\u{61c}',
+        '\u{115f}',
+        '\u{1160}',
+        '\u{17b4}',
+        '\u{17b5}',
+        '\u{180b}',
+        '\u{180f}',
+        '\u{200b}',
+        '\u{200f}',
+        '\u{2028}',
+        '\u{202e}',
+        '\u{2060}',
+        '\u{206f}',
+        '\u{3164}',
+        '\u{fe00}',
+        '\u{fe0f}',
+        '\u{feff}',
+        '\u{ffa0}',
+        '\u{fff0}',
+        '\u{fffb}',
+        '\u{1bca0}',
+        '\u{1bca3}',
+        '\u{1d173}',
+        '\u{1d17a}',
+        '\u{e0000}',
+        '\u{e0fff}',
+    ] {
+        let out = plan(&format!("do{found} this"));
+        let why = format!("U+{:04X}, which", u32::from(found));
+        assert!(out.stderr.contains(&why), "{why}: {}", out.stderr);
+    }
+    let out = plan(" \n\n");
+    assert!(out.stderr.contains("the plan is empty"), "{}", out.stderr);
+    assert_eq!(fixture.text("gh/calls"), "");
+}
+
+#[test]
+fn plan_mentions_every_listed_login_and_keeps_tabs() {
+    let fixture = Fixture::new("thread-plan-two");
+    fixture.profile("GITHUB_APP_ID=\"9\"\nGITHUB_APPROVERS=\"alice bob\"\n");
+    fixture.serve(
+        "post",
+        &json!({"node_id": "P9", "created_at": PLAN_AT, "body": "as stored"}),
+    );
+    let file = fixture.path("work/plan.md");
+    write(&file, "\tstep\n");
+    let out = fixture.run(&["plan", "issue-1", &file.display().to_string()]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let calls = fixture.text("gh/calls");
+    let posted = "body=@alice @bob\n\n```text\n\tstep\n```\n";
+    assert!(calls.contains(posted), "{calls}");
+}
+
+#[test]
 fn an_approval_and_any_other_approve_words_reach_the_inbox() {
     let fixture = Fixture::new("thread-approve-words");
     let approval = comment("C1", "alice", AFTER, "/approve-plan");
