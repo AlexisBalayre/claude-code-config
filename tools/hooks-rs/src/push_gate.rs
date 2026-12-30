@@ -623,50 +623,10 @@ fn inert(command: &str, cd: bool) -> bool {
             match words.as_slice() {
                 ["cd", target] => cd && worker_reads::plain_target(target),
                 ["git", ..] if moves => false,
-                ["git", "add", paths @ ..] => paths
-                    .iter()
-                    .all(|path| *path == "--" || !path.starts_with('-')),
-                ["git", "commit", options @ ..] => commit_listed(options),
-                _ => worker_reads::read_only(&words),
+                words => worker_reads::reads_stages_or_commits(words),
             }
         })
     })
-}
-
-/// A `git commit` whose options are all among `-a`/`--all`, `-q`/`--quiet`, `-s`/`--signoff`,
-/// `--amend`, `--no-edit`, `-m`/`--message` and `-F`/`--file`, with no pathspec, and with a
-/// message source, without which git opens an editor. `-e`, `-t` and `--trailer` run a program.
-fn commit_listed(options: &[&str]) -> bool {
-    let flags = |cluster: &str| cluster.chars().all(|c| "aqs".contains(c));
-    let mut message = false;
-    let mut options = options.iter();
-    while let Some(&option) = options.next() {
-        match option {
-            "--all" | "--quiet" | "--signoff" | "--amend" => {}
-            "--no-edit" => message = true,
-            "--message" | "--file" if options.next().is_some() => message = true,
-            _ if option.starts_with("--message=") || option.starts_with("--file=") => {
-                message = true
-            }
-            _ => {
-                let Some(cluster) = option.strip_prefix('-').filter(|c| !c.is_empty()) else {
-                    return false;
-                };
-                let Some(at) = cluster.find(['m', 'F']) else {
-                    if !flags(cluster) {
-                        return false;
-                    }
-                    continue;
-                };
-                // The value is the rest of the cluster, or the next word.
-                if !flags(&cluster[..at]) || at + 1 == cluster.len() && options.next().is_none() {
-                    return false;
-                }
-                message = true;
-            }
-        }
-    }
-    message
 }
 
 /// Whether `word` stands in the text as a word of its own.

@@ -25,7 +25,7 @@ impl Fixture {
         fixture.profile("GITHUB_APP_ID=\"9\"\nGITHUB_APPROVERS=\"@Alice\"\n");
         write(
             &fixture.path("work/gh-config/hosts.yml"),
-            "github.com:\n    oauth_token: BOT\n",
+            "# app 9, repository o/r\ngithub.com:\n    oauth_token: BOT\n",
         );
         fixture.since("alice", BEFORE);
         let script = format!(
@@ -140,6 +140,31 @@ cat "$file"
         let changes = calls.lines().filter(|call| call.contains("/labels"));
         changes.map(str::to_owned).collect()
     }
+}
+
+#[test]
+fn a_token_of_another_app_or_repository_is_not_used() {
+    let fixture = Fixture::new("thread-pair");
+    for record in [
+        "# app 8, repository o/r\n",
+        "# app 9, repository o/r-2\n",
+        "",
+    ] {
+        write(
+            &fixture.path("work/gh-config/hosts.yml"),
+            &format!("{record}github.com:\n    oauth_token: BOT\n"),
+        );
+        let out = fixture.run(&["poll"]);
+        assert_eq!(out.code, 2, "{record:?}: {}", out.stderr);
+        let why = "another App or repository";
+        assert!(out.stderr.contains(why), "{record:?}: {}", out.stderr);
+    }
+    // `pr list` runs first, with no token.
+    let calls = fixture.text("gh/calls");
+    assert!(
+        !calls.lines().any(|call| call.starts_with("BOT ")),
+        "{calls}"
+    );
 }
 
 fn comment(id: &str, login: &str, at: &str, body: &str) -> Value {

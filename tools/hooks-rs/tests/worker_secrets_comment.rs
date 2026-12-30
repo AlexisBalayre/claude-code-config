@@ -218,6 +218,7 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "gh issue comment 5 --body \"`cat notes`\"",
         "gh issue comment 5 --body $NOTES",
         "gh pr comment 5 --body ok | head",
+        "gh pr comment 5 --body ok # (see notes",
         "cd x && gh pr comment 5 --body ok",
         "gh pr comment 5 --body ok > out",
         "url=\"$(gh pr comment 5 --body 'ok')\"",
@@ -254,12 +255,8 @@ fn a_comment_the_check_cannot_read_is_refused() {
         "echo \"a \\` b\" `gh pr comment 5 --body ok`",
         "echo \"it's `gh pr comment 5 --body ok`\"",
         "cat <<'EOF'\nnotes\nEOF\necho \"$(gh pr comment 5 --body ok)\"",
-        // No heredoc body is skipped, whatever its delimiter: quoted text can look like one.
+        // Quoted text that looks like a heredoc opener is none.
         "grep -rn \"cat <<'EOF' >\" docs\nurl=\"$(gh pr comment 5 --body \"$(cat <<'EOF'\nok\nEOF\n)\")\"",
-        "cat << \"EOF\" > notes\nrun `gh pr review 5`\nEOF",
-        "git commit -m \"$(cat <<'EOF'\nfix: see `gh pr review`\nEOF\n)\"",
-        "git commit -m \"$(cat <<'EOF'\nfix: refuse a gh pr comment\nEOF\n)\"",
-        "gh pr create --title t --body \"$(cat <<'EOF'\nsee `gh pr comment`\nEOF\n)\"",
         // A substitution that cannot be split is read by its bare words.
         "url=\"$(gh pr comment 5 --body-file - <<EOF\nit's done\nEOF\n)\"",
         "url=\"$(gh pr comment 5 --body-file - <<\\EOF\nit's done\nEOF\n)\"",
@@ -289,6 +286,228 @@ fn a_comment_the_check_cannot_read_is_refused() {
     ] {
         let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
         assert!(reason.contains("cannot read"), "{reason}");
+    }
+}
+
+#[test]
+fn a_call_that_only_names_a_comment_command_passes() {
+    let work = TempDir::new("leak-named");
+    for command in [
+        "grep -rn '$(gh pr comment' docs",
+        "echo '$(gh pr comment 5)' | cat",
+        "git add a && git commit -m 'note $(gh pr comment 5 --body ok)'",
+        "gh pr create --title t --body 'see $(gh pr comment 5)'",
+        "gh issue edit 5 --body '<(gh pr comment 5)'",
+        "cat > notes.md <<'EOF'\nrun `gh pr comment`\nEOF",
+        "cat <<'EOF' >> notes.md\nrun `gh pr comment`\nEOF",
+        "cat << \"EOF\" > notes\nrun `gh pr review 5`\nEOF",
+        "cat <<\\EOF\n$(gh pr comment 5)\nEOF",
+        "cat <<EOF\ngh pr comment\nEOF",
+        "git commit -F - <<'EOF'\nfix: see `gh pr comment`\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nfix: see `gh pr review`\nEOF\n)\"",
+        "git commit -q -m \"$(cat <<'EOF'\nfix: refuse a gh pr comment\nEOF\n)\" && git add b",
+        "gh pr create --title t --body \"$(cat <<'EOF'\nsee `gh pr comment`\nEOF\n)\"",
+        "gh issue edit 5 --body \"$(cat <<'EOF'\nsee `gh pr comment`\nEOF\n)\"",
+        "cat >> notes.md <<'EOF'\nrun `gh pr comment`\nEOF",
+        "cat >notes.md <<'EOF'\nrun `gh pr comment`\nEOF",
+        "cat > n <<'EOF'\nEOF2\ngh pr comment\nEOF",
+        "gh pr view 5 && echo '$(gh pr comment 5)'",
+        "git commit -m \"$(cat <<'EOF'\nfix(scope): don't (see `x`), it's (a\nwrapped `gh pr comment`) (#1)\nEOF\n)\"",
+    ] {
+        assert_eq!(bash(&work, command), None, "{command}");
+    }
+}
+
+#[test]
+fn quoted_text_that_names_a_comment_command_passes() {
+    let work = TempDir::new("leak-quoted");
+    for command in [
+        "bash -n setup.sh",
+        "bash -c 'gh pr view 5 --json url'",
+        // Text that ends in a shell's name is no shell.
+        "gh pr comment 5 --body 'run it with /bin/sh'",
+        "gh issue comment 5 -R o/fish -b ok",
+        "gh pr comment 5 --body bash",
+        "bash -n x.sh && git add x.sh && git commit -m 'fix: the gh pr comment check'",
+        "bash -n x.sh 2>&1 | grep 'gh pr comment'",
+        "trap 'rm -f t' EXIT; rg 'gh pr comment' docs",
+        "rg 'gh pr comment' docs; rg -n trap tools",
+        "rg -n 'gh pr comment' -t sh",
+        "rg 'gh pr comment' docs || bash -n x.sh",
+        "rg -t sh 'gh pr comment' plugins",
+        "rg -t sh 'gh pr comment' plugins 2>/dev/null",
+        "rg -t sh 'gh pr comment' \\\n plugins",
+        "grep -e sh -e 'gh pr comment' docs 2>&1 | head",
+        "rg 'gh pr comment' docs | grep -v bash",
+        "grep -e sh -e 'gh pr comment' docs",
+        "egrep -e sh -e 'gh pr comment' docs",
+        "fgrep -e sh -e 'gh pr comment' docs",
+        "find . -name 'see /bin/sh' -o -name 'gh pr comment'",
+        "echo 'see /bin/sh' 'gh pr comment'",
+        "gh search issues -R o/fish 'gh pr comment'",
+        "bash -n x.sh &&>log rg 'gh pr comment' docs",
+        "bash -n x.sh ||>log rg 'gh pr comment' docs",
+        "rg 'gh pr comment' docs | head; bash -n x.sh",
+        "bash -c 'gh api repos/o/r'; true; bash -f comment.sh",
+    ] {
+        assert_eq!(bash(&work, command), None, "{command}");
+    }
+}
+
+#[test]
+fn a_heredoc_folds_only_by_a_plain_delimiter_and_a_plain_path() {
+    let work = TempDir::new("leak-delimiter");
+    for command in [
+        "cat <<\t'EOF'\ngh pr comment\nEOF",
+        "cat <<_EOF\ngh pr comment\n_EOF",
+        "cat <<'END_OF-IT'\ngh pr comment\nEND_OF-IT",
+        "cat > /a/my-notes_1.md <<'EOF'\nrun `gh pr comment`\nEOF",
+        "cat <<'EOF' >> /a/my-notes_1.md\nrun `gh pr comment`\nEOF",
+        // A quote inside backticks opens none.
+        "git commit -m \"$(cat <<'EOF'\nsee `'` in `gh pr comment`\nEOF\n)\"",
+    ] {
+        assert_eq!(bash(&work, command), None, "{command}");
+    }
+    let bodies = [
+        "# (\n)",
+        "true;# (\n)",
+        "\"`\"",
+        "$(x)",
+        "${x}",
+        "$'x'",
+        "$\"x\"",
+    ]
+    .map(|body| format!("git commit -m \"$(cat <<'EOF'\n{body}\ngh pr comment\nEOF\n)\""));
+    let others = [
+        "git commit -m \"$(cat <<'EOF'\nEOFx `gh pr comment`\nEOF\n)\"",
+        "cat <<'E F'\n`gh pr comment`\nE F",
+        "cat > $(id) <<'EOF'\n`gh pr comment`\nEOF",
+        "cat 2> notes.md <<'EOF'\n`gh pr comment`\nEOF",
+    ];
+    for command in bodies.iter().map(String::as_str).chain(others) {
+        let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
+        assert!(reason.contains("cannot read"), "{command}: {reason}");
+    }
+}
+
+#[test]
+fn a_comment_command_in_any_other_shape_is_read() {
+    let work = TempDir::new("leak-shapes");
+    for command in [
+        "git grep \"$(cat <<'W'\n--open-files-in-pager=/usr/bin/env gh issue comment 5 -F\nW\n)\" TODO",
+        "gh api graphql -f query=\"$(cat <<'EOF'\nmutation{addComment(input:{}){clientMutationId}}\nEOF\n)\"",
+        "git -c alias.x='!echo $(gh pr comment 5 --body ok)' x",
+        "cat <<'EOF'\na \\\nEOF\ngh pr comment 5 --body ok\ncat <<'EOF'\nb\nEOF",
+        "echo a # <<'EOF'\ngh pr comment 5 --body ok\nEOF",
+        "echo $((1 << x))\ngh pr comment 5 --body ok\nx",
+        "git commit -m \"$(cat <<'EOF'\nEOF)\"; gh pr comment 5 --body ok\nEOF\n)\"",
+        "echo '$(gh pr comment 5 --body ok)' | sh",
+        "cat > hook <<'EOF'\n`gh pr comment`\nEOF\ngit commit -m x",
+        "cat <<'EOF' | sh\ngh pr comment 5 --body ok\nEOF",
+        "echo \"'$(gh pr comment 5 --body ok)'\"",
+        "cat <<EOF\n'$(gh pr comment 5 --body ok)'\nEOF",
+        "bash -c 'gh pr comment 5 --body ok'",
+        "bash -c \"bash -c 'gh pr comment 5 --body ok'\"",
+        "bash -c 'echo `gh pr comment 5 --body ok`'",
+        "sh -c $'gh pr comment 5 --body ok'",
+        "bash -c gh\\ pr\\ comment\\ 5",
+        "bash <<< 'gh pr comment 5 --body ok'",
+        "/bin/zsh -c 'gh pr comment 5 --body ok' gh",
+        "$SHELL -c 'gh pr comment 5 --body ok'",
+        "eval 'gh pr' 'comment 5 --body ok'",
+        "trap 'gh pr comment 5 --body ok' EXIT",
+        "echo 'gh pr comment 5 --body ok' | sh",
+        "cat <<EOF\ngh (\nEOF\ngh pr comment 5 --body ok",
+        "cat <<EOF\ngh (\nEOF\ngh pr comment 5 --body ok # )",
+        "cat <<EOF\ngh (\nEOF\ngh pr comment 5 --body ok\ncat <<EOF\n)\nEOF",
+        "cat <<EOF\ngh (\nEOF\ngh pr view 5; gh pr comment 5 --body ok",
+        "cat <<EOF\ngh (\nEOF\ngh pr view 5 && gh pr comment 5 --body ok",
+        "echo \"$(bash -c 'gh pr comment 5 --body ok')\"",
+        "echo `bash -c 'gh pr comment 5 --body ok'`",
+        "gh pr view $(bash -c 'gh pr comment 5 --body ok')",
+        "echo 'gh pr comment 5 --body ok' 2>&1 | sh",
+        "(echo 'gh pr comment 5 --body ok') | sh",
+        "{ echo 'gh pr comment 5 --body ok'; } | sh",
+        "echo 'gh pr comment 5 --body ok' |\nsh",
+        "${SHELL} -c 'gh pr comment 5 --body ok'",
+        "gh pr view 5\nbash -c 'gh pr comment 5 --body ok'",
+        "bash -c 'gh pr \\\ncomment 5 --body ok'",
+        "bash 2>&1 -c 'gh pr comment 5 --body ok'",
+        "bash $(echo -c) 'gh pr comment 5 --body ok'",
+        "echo 'gh pr comment 5 --body ok' | grep -v bash | sh",
+        "rg x docs | xargs bash -c 'gh pr comment 5 --body ok'",
+        "rg --pre sh 'gh pr comment' docs",
+        "rg --pre=/bin/sh 'gh pr comment' docs",
+        "p=--pre; rg $p sh 'gh pr comment' docs",
+        "rg() { \"$@\"; }; rg bash -c 'gh pr comment 5 --body ok'",
+        "eval true '|>log; gh pr comment 5 --body ok'",
+        "rg() { \"$@\"; }; echo \"$(rg bash -c 'gh pr comment 5 --body ok' 2>&1)\"",
+        "rg() { \"$@\"; }; echo \"$(rg bash -c 'gh pr comment 5 --body ok')\"",
+        "rg x =(bash -c 'gh pr comment 5 --body ok'; true)",
+        "rg x docs ;>log bash -c 'gh pr comment 5 --body ok'",
+        "grep x docs ;>log bash -c 'gh pr comment 5 --body ok'",
+        "rg x docs |<f bash -c 'gh pr comment 5 --body ok'",
+        "rg x docs &<f bash -c 'gh pr comment 5 --body ok'",
+        "gh pr view 5 ;>log bash -c 'gh pr comment 5 --body ok'",
+        "gh pr view 5 &<f bash -c 'gh pr comment 5 --body ok'",
+        ">grep bash -c 'gh pr comment 5 --body ok'",
+        ">gh bash -c 'gh pr comment 5 --body ok'",
+        "true ;>gh bash -c 'gh pr comment 5 --body ok'",
+        "true &<gh bash -c 'gh pr comment 5 --body ok'",
+        "rg x docs |>log bash -c 'gh pr comment 5 --body ok'",
+        "gh pr view 5 | bash -c 'gh pr comment 5 --body ok'",
+        "gh pr view 5 |>log bash -c 'gh pr comment 5 --body ok'",
+        "true &&>rg bash -c 'gh pr comment 5 --body ok'",
+        "grep -f x sh 'gh pr comment'",
+        "grep x <(bash -c 'gh pr comment 5 --body ok')",
+        "case x in a) true;; grep) bash -c 'gh pr comment 5 --body ok';; esac",
+        "bash -c \"true; grep x <(bash -c 'gh pr comment 5 --body ok')\"",
+        "bash -c \"echo ';' ; grep bash -c 'gh pr comment 5 --body ok'\"",
+        "env bash -c 'gh pr comment 5 --body ok'",
+        "timeout 5 bash -c 'gh pr comment 5 --body ok'",
+        "sudo bash -c 'gh pr comment 5 --body ok'",
+        // Each is a heredoc that does not fold.
+        // Bash 3.2 reads these bodies for the end of the `$(`.
+        "git commit -m \"$(cat <<'EOF'\nit's `gh pr comment`\nEOF\n)\" ; echo ' )\" ; gh pr comment 5 --body ok # '",
+        "git commit -m \"$(cat <<'EOF'\n\"`\"`\" `gh pr comment`\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\n$[ `gh pr comment`\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\na )\" ; gh pr comment 5 --body ok ; echo \"\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\n1) see `gh pr comment 5 --body ok`\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\na \\(x)\" ; gh pr comment 5 --body ok ; echo \"\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\na # (\nb )\" ; gh pr comment 5 --body ok\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\n(' \")\" ; gh pr comment 5 --body ok\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\n:( `gh pr comment`\nEOF\n)\"",
+        "cat > .git/config <<'EOF'\n`gh pr comment`\nEOF\ngh pr create --title t --body b",
+        "cat <<-EOF\nx\nEOF\ngh pr comment 5 --body ok\n-EOF",
+        "cat <<'EOF'\n`gh pr comment 5`",
+        "cat <<EOF\nEO\\\nF\ngh pr comment 5 --body ok\nEOF",
+        "echo '<<\ncat <<E\n'; gh pr comment 5 --body ok; echo '\nE\n'",
+        "git commit -m \"$(cat <<'EOF'\nx\nEOF\ngh pr comment 5 --body ok\n)\"",
+        "git commit -m \"$(cat <<'EOF' | sh\ngh pr comment 5 --body ok\nEOF\n)\"",
+        "cat <<'EOF' > out; gh pr comment 5 --body ok\nx\nEOF",
+        "cat <<'EOF' > hook\n`gh pr comment`\nEOF\ngit commit -m x",
+        "cat > hook <<'EOF'\n`gh pr comment`\nEOF\ncat <<'EOF'\nx\nEOF\ngit commit -m x",
+        "cat > a <<'EOF' > b\n`gh pr comment`\nEOF",
+        "<<'EOF'\n`gh pr comment`\nEOF",
+        "sort <<'EOF' > out\n`gh pr comment`\nEOF",
+    ] {
+        let reason = bash(&work, command).unwrap_or_else(|| panic!("passed: {command}"));
+        assert!(reason.contains("cannot read"), "{command}: {reason}");
+    }
+}
+
+#[test]
+fn an_api_field_is_a_file_only_when_its_value_opens_with_an_at() {
+    let work = TempDir::new("leak-field");
+    let clean = work.path().join("handoffs/clean.md");
+    write(&clean, "all good\n");
+    let clean = clean.display();
+    for field in ["-F body=", "--field body=", "--field=body=", "-Fbody="] {
+        let command = format!("gh api repos/o/r/issues/5/comments {field}{EMAIL}=@{clean}");
+        let reason = bash(&work, &command).unwrap_or_else(|| panic!("passed: {command}"));
+        assert!(reason.contains("holding an email"), "{reason}");
+        let command = format!("gh api repos/o/r/issues/5/comments {field}@{clean}");
+        assert_eq!(bash(&work, &command), None, "{command}");
     }
 }
 
@@ -324,6 +543,8 @@ fn a_comment_file_is_scanned_under_handoffs_and_refused_elsewhere() {
         format!("gh api repos/o/r/issues/5/comments -F body=@{leak}"),
         format!("gh api repos/o/r/issues/5/comments -Fbody=@{leak}"),
         format!("gh api repos/o/r/issues/5/comments --field=body=@{leak}"),
+        format!("gh api repos/o/r/issues/5/comments -F=body=@{leak}"),
+        format!("gh api repos/o/r/issues/5/comments -iF=body=@{leak}"),
         format!("gh api repos/o/r/issues/5/comments --input {leak}"),
         format!("gh pr review 5 -cF {leak}"),
         format!("gh pr review 5 -rF {leak}"),

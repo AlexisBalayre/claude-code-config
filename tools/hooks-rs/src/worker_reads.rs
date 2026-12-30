@@ -1,5 +1,5 @@
 //! The calls the permission hook knows to change no file, and the one write it knows to be the
-//! worker's own: its status line.
+//! worker's own: its status line. Also the test for a command that only reads, stages or commits.
 
 use crate::common::{git_command, neutral_config, refuse_worktree_config, Config};
 use crate::unreviewed_script::main_checkout;
@@ -569,6 +569,54 @@ pub(crate) fn read_only(command: &[&str]) -> bool {
         "set" => set_read(args),
         _ => false,
     }
+}
+
+/// Whether the command only reads, stages or commits: a known read, a `git add` of plain paths
+/// or a listed `git commit`.
+pub(crate) fn reads_stages_or_commits(command: &[&str]) -> bool {
+    match command {
+        ["git", "add", paths @ ..] => paths
+            .iter()
+            .all(|path| *path == "--" || !path.starts_with('-')),
+        ["git", "commit", options @ ..] => commit_listed(options),
+        _ => read_only(command),
+    }
+}
+
+/// A `git commit` whose options are all among `-a`/`--all`, `-q`/`--quiet`, `-s`/`--signoff`,
+/// `--amend`, `--no-edit`, `-m`/`--message` and `-F`/`--file`, with no pathspec, and with a
+/// message source, without which git opens an editor. `-e`, `-t` and `--trailer` run a program.
+fn commit_listed(options: &[&str]) -> bool {
+    let flags = |cluster: &str| cluster.chars().all(|c| "aqs".contains(c));
+    let mut message = false;
+    let mut options = options.iter();
+    while let Some(&option) = options.next() {
+        match option {
+            "--all" | "--quiet" | "--signoff" | "--amend" => {}
+            "--no-edit" => message = true,
+            "--message" | "--file" if options.next().is_some() => message = true,
+            _ if option.starts_with("--message=") || option.starts_with("--file=") => {
+                message = true
+            }
+            _ => {
+                let Some(cluster) = option.strip_prefix('-').filter(|c| !c.is_empty()) else {
+                    return false;
+                };
+                let Some(at) = cluster.find(['m', 'F']) else {
+                    if !flags(cluster) {
+                        return false;
+                    }
+                    continue;
+                };
+                // The value is the rest of the cluster, or the next word.
+                if !flags(&cluster[..at]) || at + 1 == cluster.len() && options.next().is_none() {
+                    return false;
+                }
+                message = true;
+            }
+        }
+    }
+    message
 }
 
 /// Whether every option of `args` is listed: short flags in `flags`, then perhaps one in

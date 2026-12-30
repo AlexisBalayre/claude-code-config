@@ -275,8 +275,13 @@ impl Thread {
     }
 
     fn bot_token(&self) -> Result<String, String> {
-        token(&self.work, USE_WITHIN)
-            .ok_or_else(|| format!("the bot's token is stale or missing; {RENEWER}"))
+        app_id(&self.config)
+            .and_then(|id| token(&self.main, &self.work, &id, USE_WITHIN))
+            .ok_or_else(|| {
+                format!(
+                    "the bot's token is stale, missing or for another App or repository; {RENEWER}"
+                )
+            })
     }
 
     fn plan(&self, worktree: &str, file: &str) -> Result<(), String> {
