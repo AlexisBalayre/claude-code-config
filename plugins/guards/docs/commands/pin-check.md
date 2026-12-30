@@ -1,6 +1,6 @@
 # `pin-check`
 
-Fires on: not wired yet; the guards plugin names it under `SessionStart` once its pin moves to a release that ships it
+Fires on: `SessionStart`. With no `.claude/bin/claude-hooks.tag`, the hook skips it in a linked worktree, which gets the binary without its tag, and in a project that holds `tools/hooks-rs`, where `setup.sh` writes none. So a worktree whose binary lags the main checkout's is not told: the warning comes from the main checkout.
 
 Usage: `claude-hooks pin-check <PIN file>`
 

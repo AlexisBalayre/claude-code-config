@@ -28,7 +28,7 @@ Every copy holds a second installer for the same binary, `setup.sh`, and `tools/
 | `setup.sh` | the plugin's setup script |
 | `tools/hooks-rs/` | the pinned release the plugin's setup script installs |
 
-Keeping `setup.sh` has costs. It overwrites the plugin's git hooks with ones that do not check the binary's hash, with no warning. Where the binary is missing, as in a fresh clone, it fetches the latest release, not the plugin's pinned one (or the release `.claude/template.lock` names, in a copy that runs `template-sync`). A copy that took `tools/` also gets the `source-check` warning at every session start when the binary and `tools/hooks-rs` differ, and running `setup.sh` as it says replaces the binary and leaves `.claude/bin/claude-hooks.tag` naming the old pin. A project that develops the hooks crate itself keeps both, and does not run the plugin's setup script.
+Keeping `setup.sh` has costs. It overwrites the plugin's git hooks with ones that do not check the binary's hash, with no warning. Where the binary is missing, as in a fresh clone, it fetches the latest release, not the plugin's pinned one (or the release `.claude/template.lock` names, in a copy that runs `template-sync`). A copy that took `tools/` also gets the `source-check` warning at every session start when the binary and `tools/hooks-rs` differ, and running `setup.sh` as it says replaces the binary and leaves `.claude/bin/claude-hooks.tag` naming the old pin, which the plugin's [`pin-check`](../../plugins/guards/docs/commands/pin-check.md) takes for the binary's release. A copy without `tools/` whose binary `setup.sh` alone fetched has no tag, so `pin-check` warns at every session start. A project that develops the hooks crate itself keeps both, and does not run the plugin's setup script.
 
 `setup.sh` also did two things the plugin's setup script does not. `bash setup.sh --shortcuts` wrote the `lead` and `workers` shell functions, and from the main checkout it printed the `claudeMdExcludes` line for `.claude/settings.local.json`. Shortcuts you already installed keep working. For a new clone, write the functions by hand (`<repo>/.claude/bin/claude-hooks lead "$@"`, and the same for `workers`) and add `"claudeMdExcludes": ["**/.worktrees/**"]` to `settings.local.json`.
 
@@ -107,7 +107,10 @@ Remove these commands from the `hooks` object of `.claude/settings.json`, where 
 | PreToolUse | `Write` | `validate-file-naming` |
 | PostToolUse | none | `tool-result-size` |
 | SessionStart | none | `source-check` |
+| SessionStart | none | `pin-check` |
 | SessionStart | `compact` | `post-compact-state` |
+
+No project's settings held `pin-check`: the plugin alone runs it.
 
 A copy made before the Rust binary wires each hook as `"$CLAUDE_PROJECT_DIR"/.claude/hooks/<name>.sh`. Drop those entries by the same names, and delete the `.sh` script of each from `.claude/hooks/`.
 

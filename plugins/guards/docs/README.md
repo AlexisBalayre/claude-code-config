@@ -25,6 +25,7 @@ Each hook has its own file under [`commands/`](commands/), holding its descripti
 - [`validate-file-naming`](commands/validate-file-naming.md): `PreToolUse(Write)`
 - [`post-compact-state`](commands/post-compact-state.md): `SessionStart(compact)`
 - [`source-check`](commands/source-check.md): `SessionStart`
+- [`pin-check`](commands/pin-check.md): `SessionStart`
 
 **Configure / disable:** an empty value in `project.env` turns its check off, and
 `"guards@claude-code-config": false` under `enabledPlugins` in `.claude/settings.json` turns every hook off,
