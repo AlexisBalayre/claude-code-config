@@ -70,7 +70,7 @@ fn unheld(main: &Path, work: &Path, record: &str) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "{} holds the token of the checkout {owner}, which shares this state directory: give this checkout its own AGENT_WORK, with the App's key in its private/, or, if that checkout no longer uses this state directory, stop its workers and delete the file",
+        "{} holds the token of the checkout {owner}, which shares this state directory: give this checkout its own AGENT_WORK, a folder directly under ~/.agent-work/ with the App's key in its private/, or, if that checkout no longer uses this state directory, close its `watch` window, stop its workers and delete the file",
         file.display()
     ))
 }

@@ -5406,7 +5406,10 @@ fn a_checkout_sharing_a_state_directory_is_refused_the_token_of_another() {
     };
     for out in [mint(&second), launch(&second)] {
         assert_eq!(out.code, 2, "{}", out.text());
-        for part in [&first.repo.display().to_string(), "stop its workers"] {
+        for part in [
+            &first.repo.display().to_string(),
+            "close its `watch` window",
+        ] {
             assert!(out.text().contains(part), "{part}: {}", out.text());
         }
         assert_eq!(first.record(&hosts), saved);
