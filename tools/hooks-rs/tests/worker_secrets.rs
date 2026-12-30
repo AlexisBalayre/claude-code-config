@@ -511,6 +511,9 @@ fn a_repository_named_fish_in_a_gh_issue_or_pr_call_is_no_inline_code() {
         "gh issue create --title 'a title' -R o/fish --body ok",
         // The `#`, `$` and backtick send the call to the word scan.
         "gh issue comment 5 -R o/fish --body 'see #5, $HOME and `ls`'",
+        // The unreadable-shell list skips `fish` too, so a tool's name in the body stays text.
+        "gh issue comment 5 -R o/fish --body 'the op tool'",
+        "gh issue comment 5 -R o/fish --body ok\n",
     ] {
         assert_eq!(decision(command), "none", "{command:?}");
     }
@@ -530,6 +533,9 @@ fn a_repository_named_fish_does_not_open_a_call_that_can_run_fish() {
         "gh prx fish -c 'x'",
         "gh codespace ssh -- fish -c 'x'",
         "X=1 gh issue view 5 -R o/fish --comments",
+        "env pr fish -c 'x'",
+        // Only `fish` is skipped: another shell's name still sends the call to the word scan.
+        "gh issue comment 5 -R o/bash --body 'the op tool'",
     ] {
         assert_eq!(decision(command), "deny", "{command:?}");
     }
