@@ -502,6 +502,48 @@ fn a_benign_call_near_an_unreadable_form_is_left_alone() {
     }
 }
 
+#[test]
+fn a_repository_named_fish_in_a_gh_issue_or_pr_call_is_no_inline_code() {
+    for command in [
+        "gh issue comment 5 -R o/fish --body ok",
+        "gh pr comment 5 --repo o/fish --body ok",
+        "gh issue view 5 --repo=o/fish --comments",
+        "gh issue create --title 'a title' -R o/fish --body ok",
+        // The `#`, `$` and backtick send the call to the word scan.
+        "gh issue comment 5 -R o/fish --body 'see #5, $HOME and `ls`'",
+        // The unreadable-shell list skips `fish` too, so a tool's name in the body stays text.
+        "gh issue comment 5 -R o/fish --body 'the op tool'",
+        // Blanks and newlines around the call are not part of it.
+        " \t\n gh issue comment 5 -R o/fish --body ok\n \t",
+        // The name is matched in any letter case, as the shell list matches it.
+        "gh issue comment 5 -R o/Fish --body 'the op tool'",
+    ] {
+        assert_eq!(decision(command), "none", "{command:?}");
+    }
+}
+
+#[test]
+fn a_repository_named_fish_does_not_open_a_call_that_can_run_fish() {
+    for command in [
+        "/usr/bin/fish -c 'x'",
+        // `$_` reads the repository name back.
+        "gh issue view 5 -R o/fish; env ${_##*/} -c 'echo hi'",
+        "gh issue view 5 -R o/fish && env ${_##*/} -c 'echo hi'",
+        "gh issue view 5 -R o/fish\nenv ${_##*/} -c 'echo hi'",
+        "gh issue view 5 -R o/fish # '\nenv ${_##*/} -c x #'",
+        "gh issue view 5 -R o/fish; fish -c 'x'",
+        "gh x -R bin/fish -c 'x'",
+        "gh prx fish -c 'x'",
+        "gh codespace ssh -- fish -c 'x'",
+        "X=1 gh issue view 5 -R o/fish --comments",
+        "env pr fish -c 'x'",
+        // Only `fish` is skipped: another shell's name still sends the call to the word scan.
+        "gh issue comment 5 -R o/bash --body 'the op tool'",
+    ] {
+        assert_eq!(decision(command), "deny", "{command:?}");
+    }
+}
+
 /// The reason text of the deny on a Bash call.
 fn reason(command: &str) -> String {
     let payload = json!({"cwd": "/", "tool_name": "Bash", "tool_input": {"command": command}});
