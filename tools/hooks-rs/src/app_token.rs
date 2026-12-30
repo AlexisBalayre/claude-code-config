@@ -2,7 +2,9 @@
 //! configuration of the state directory. It alone reads the App's private key, and runs outside
 //! any sandbox, from `watch` and `worker-launch`.
 
-use crate::common::{agent_work, ensure_dir, in_worker, pin_repository, read_nofollow, Config};
+use crate::common::{
+    agent_work, ensure_dir, in_worker, pin_repository, read_nofollow, same_place, Config,
+};
 use crate::worker_reads::names_no_path;
 use crate::worker_sign::{listed, real, settings_files};
 use crate::{pinned, worker_launch};
@@ -18,7 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const RENEW_AFTER: Duration = Duration::from_secs(30 * 60);
 /// One this old is not used, so that it outlives the call that takes it.
 pub(crate) const USE_WITHIN: Duration = Duration::from_secs(55 * 60);
-pub(crate) const RENEWER: &str = "close any `watch` window, then start `.claude/bin/claude-hooks workers`, whose watch renews it, or run `.claude/bin/claude-hooks app-token`, which renews one 30 minutes old or more, or minted for another App or repository";
+pub(crate) const RENEWER: &str = "close any `watch` window, then start `.claude/bin/claude-hooks workers`, whose watch renews it, or run `.claude/bin/claude-hooks app-token`, which renews one 30 minutes old or more, or minted for another App or repository that no other checkout holds";
 const API: &str = "https://api.github.com";
 
 /// The App's id, or None with no App set. From the main checkout's `project.env` alone.
@@ -35,6 +37,42 @@ pub(crate) fn config_dir(work: &Path) -> PathBuf {
 /// The first line of the token file: the App and repository its token was minted for.
 fn record(id: &str, slug: &str) -> String {
     format!("# app {id}, repository {slug}\n")
+}
+
+/// What starts the second line of the token file: the main checkout that minted the token.
+const OWNER: &str = "# checkout ";
+
+/// The line naming `main` as the checkout that holds the token. Empty for a path that would not
+/// stay on its line.
+fn owner_line(main: &Path) -> String {
+    let path = main.canonicalize().ok();
+    path.as_deref()
+        .and_then(Path::to_str)
+        .filter(|path| !path.contains(char::is_control))
+        .map_or_else(String::new, |path| format!("{OWNER}{path}\n"))
+}
+
+/// An error when the token in `work` is another checkout's: one saved under another record than
+/// `record`, by a checkout that still sets an App, or whose `project.env` cannot be read.
+fn unheld(main: &Path, work: &Path, record: &str) -> Result<(), String> {
+    let file = config_dir(work).join("hosts.yml");
+    let saved = read_nofollow(&file).unwrap_or_default();
+    let owner = saved
+        .lines()
+        .nth(1)
+        .and_then(|line| line.strip_prefix(OWNER));
+    let Some(owner) = owner.filter(|_| !saved.starts_with(record)) else {
+        return Ok(());
+    };
+    if same_place(Path::new(owner), main)
+        || Config::read(owner).is_ok_and(|config| app_id(&config).is_none())
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "{} holds the token of the checkout {owner}, which shares this state directory: give this checkout its own AGENT_WORK, with the App's key in its private/, or, if that checkout no longer uses this state directory, stop its workers and delete the file",
+        file.display()
+    ))
 }
 
 /// The token in `work`, when it was written less than `age` ago, for the App `id` and the
@@ -152,8 +190,8 @@ fn store(dir: &Path, record: &str, token: &str) -> std::io::Result<()> {
 }
 
 /// Mint a new token unless the one in `work` is under half an hour old and was minted for this
-/// App and repository. `main` is the main checkout, whose origin names the one repository the
-/// token reaches.
+/// App and repository, or is another checkout's (`unheld`). `main` is the main checkout, whose
+/// origin names the one repository the token reaches.
 pub(crate) fn refresh(main: &Path, work: &Path, id: &str) -> Result<(), String> {
     if token(main, work, id, RENEW_AFTER).is_some() {
         return Ok(());
@@ -161,11 +199,13 @@ pub(crate) fn refresh(main: &Path, work: &Path, id: &str) -> Result<(), String> 
     if !id.bytes().all(|c| c.is_ascii_digit()) {
         return Err("GITHUB_APP_ID must be the App's numeric id".into());
     }
+    let slug = worker_launch::origin_slug(main)?;
+    let record = record(id, &slug);
+    unheld(main, work, &record)?;
     let key = work.join("private/github-app.pem");
     if !key.is_file() {
         return Err(format!("no private key of the App at {}", key.display()));
     }
-    let slug = worker_launch::origin_slug(main)?;
     let (_, name) = slug.split_once('/').unwrap_or_default();
     let jwt = jwt(id, &key)?;
     let installation = call(&jwt, &format!("/repos/{slug}/installation"), None, "id")?;
@@ -180,7 +220,8 @@ pub(crate) fn refresh(main: &Path, work: &Path, id: &str) -> Result<(), String> 
         return Err("GitHub gave a token that is not one word".into());
     }
     let dir = config_dir(work);
-    store(&dir, &record(id, &slug), &token).map_err(|error| format!("{}: {error}", dir.display()))
+    store(&dir, &(record + &owner_line(main)), &token)
+        .map_err(|error| format!("{}: {error}", dir.display()))
 }
 
 /// How GitHub's tokens start.
@@ -311,4 +352,21 @@ pub fn run(args: &[String]) {
     let work =
         agent_work(main).unwrap_or_else(|| fail("no state directory: set AGENT_WORK".into()));
     refresh(main, &work, &id).unwrap_or_else(|error| fail(error));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_checkout_path_with_a_control_character_goes_unrecorded() {
+        let root = std::env::temp_dir().join(format!("owner-line-{}", std::process::id()));
+        let (plain, broken) = (root.join("repo"), root.join("re\npo"));
+        std::fs::create_dir_all(&plain).unwrap();
+        std::fs::create_dir_all(&broken).unwrap();
+        let line = format!("{OWNER}{}\n", plain.canonicalize().unwrap().display());
+        assert_eq!(owner_line(&plain), line);
+        assert_eq!(owner_line(&broken), "");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

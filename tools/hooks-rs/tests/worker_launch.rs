@@ -4944,7 +4944,10 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     let hosts = config.join("hosts.yml");
     assert_eq!(
         fixture.record(&hosts),
-        format!("# app 123456, repository acme/tool\ngithub.com:\n    oauth_token: {BOT_TOKEN}\n")
+        format!(
+            "# app 123456, repository acme/tool\n# checkout {}\ngithub.com:\n    oauth_token: {BOT_TOKEN}\n",
+            fixture.repo.display()
+        )
     );
     let mode = std::fs::metadata(&hosts).expect("the token file").mode();
     assert_eq!(mode & 0o777, 0o600);
@@ -5378,6 +5381,64 @@ fn a_saved_token_is_used_for_its_app_and_repository_alone() {
         assert!(fixture.record(&hosts).starts_with(&record), "{record}");
         assert_eq!(post().code, 0, "{app} {repository}");
     }
+}
+
+#[test]
+fn a_checkout_sharing_a_state_directory_is_refused_the_token_of_another() {
+    let first = app_fixture("app-first");
+    let second = app_fixture("app-second");
+    let origin = "git@host.example:acme/other.git";
+    git(
+        &second.repo,
+        &["remote", "set-url", "--push", "origin", origin],
+    );
+    let mint = |fixture: &Fixture| {
+        let mut command = fixture.verb("app-token", &[]);
+        run(command.env("AGENT_WORK", &first.work), "")
+    };
+    assert_eq!(mint(&first).code, 0);
+    let hosts = first.work.join("gh-config/hosts.yml");
+    let saved = first.record(&hosts);
+
+    let launch = |fixture: &Fixture| {
+        let mut command = fixture.command(&["w5-1"]);
+        run(command.env("AGENT_WORK", &first.work), "")
+    };
+    for out in [mint(&second), launch(&second)] {
+        assert_eq!(out.code, 2, "{}", out.text());
+        for part in [&first.repo.display().to_string(), "stop its workers"] {
+            assert!(out.text().contains(part), "{part}: {}", out.text());
+        }
+        assert_eq!(first.record(&hosts), saved);
+    }
+
+    // A project.env that cannot be read may still set the App.
+    let profile = first.repo.join(".claude/project.env");
+    std::fs::remove_file(&profile).expect("remove the profile");
+    std::fs::create_dir(&profile).expect("make it a directory");
+    assert_eq!(mint(&second).code, 2);
+    std::fs::remove_dir(&profile).expect("remove the directory");
+
+    // Its owner now sets no App: the other checkout takes the token over.
+    first.project_env("GITHUB_APP_ID=\"\"\n");
+    let out = mint(&second);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let owner = format!("# checkout {}\n", second.repo.display());
+    assert!(first.record(&hosts).contains(&owner));
+}
+
+#[test]
+fn two_checkouts_of_one_repository_and_app_share_its_token() {
+    let first = app_fixture("app-clone-first");
+    let second = app_fixture("app-clone-second");
+    let mint = |fixture: &Fixture| {
+        let mut command = fixture.verb("app-token", &[]);
+        run(command.env("AGENT_WORK", &first.work), "")
+    };
+    assert_eq!(mint(&first).code, 0);
+    age(&first.work.join("gh-config/hosts.yml"), 40);
+    let out = mint(&second);
+    assert_eq!(out.code, 0, "{}", out.text());
 }
 
 #[test]
