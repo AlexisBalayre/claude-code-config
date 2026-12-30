@@ -502,6 +502,39 @@ fn a_benign_call_near_an_unreadable_form_is_left_alone() {
     }
 }
 
+#[test]
+fn a_repository_named_fish_in_a_gh_issue_or_pr_call_is_no_inline_code() {
+    for command in [
+        "gh issue comment 5 -R o/fish --body ok",
+        "gh pr comment 5 --repo o/fish --body ok",
+        "gh issue view 5 --repo=o/fish --comments",
+        "gh issue create --title 'a title' -R o/fish --body ok",
+        // The `#`, `$` and backtick send the call to the word scan.
+        "gh issue comment 5 -R o/fish --body 'see #5, $HOME and `ls`'",
+    ] {
+        assert_eq!(decision(command), "none", "{command:?}");
+    }
+}
+
+#[test]
+fn a_repository_named_fish_does_not_open_a_call_that_can_run_fish() {
+    for command in [
+        "/usr/bin/fish -c 'x'",
+        // `$_` reads the repository name back.
+        "gh issue view 5 -R o/fish; env ${_##*/} -c 'echo hi'",
+        "gh issue view 5 -R o/fish && env ${_##*/} -c 'echo hi'",
+        "gh issue view 5 -R o/fish\nenv ${_##*/} -c 'echo hi'",
+        "gh issue view 5 -R o/fish # '\nenv ${_##*/} -c x #'",
+        "gh issue view 5 -R o/fish; fish -c 'x'",
+        "gh x -R bin/fish -c 'x'",
+        "gh prx fish -c 'x'",
+        "gh codespace ssh -- fish -c 'x'",
+        "X=1 gh issue view 5 -R o/fish --comments",
+    ] {
+        assert_eq!(decision(command), "deny", "{command:?}");
+    }
+}
+
 /// The reason text of the deny on a Bash call.
 fn reason(command: &str) -> String {
     let payload = json!({"cwd": "/", "tool_name": "Bash", "tool_input": {"command": command}});

@@ -792,18 +792,24 @@ pub fn run_secrets() {
         );
         return;
     };
-    let fish_inline = split.iter().enumerate().any(|(at, word)| {
-        basename(word).eq_ignore_ascii_case("fish")
-            && split[at + 1..].iter().any(|arg| {
-                arg.starts_with("--")
-                    || arg.strip_prefix('-').is_some_and(|flags| {
-                        flags
-                            .chars()
-                            .take_while(char::is_ascii_alphabetic)
-                            .any(|c| matches!(c, 'c' | 'C'))
-                    })
-            })
+    // One literal `gh issue` or `gh pr` command runs none of its arguments, so `fish` in it
+    // (a repository's name) is no shell.
+    let gh_ticket = literal_words(command.trim_matches([' ', '\t', '\n'])).is_some_and(|words| {
+        matches!(words.as_slice(), [gh, noun, ..] if gh == "gh" && (noun == "issue" || noun == "pr"))
     });
+    let fish_inline = !gh_ticket
+        && split.iter().enumerate().any(|(at, word)| {
+            basename(word).eq_ignore_ascii_case("fish")
+                && split[at + 1..].iter().any(|arg| {
+                    arg.starts_with("--")
+                        || arg.strip_prefix('-').is_some_and(|flags| {
+                            flags
+                                .chars()
+                                .take_while(char::is_ascii_alphabetic)
+                                .any(|c| matches!(c, 'c' | 'C'))
+                        })
+                })
+        });
     if fish_inline {
         secrets_deny("fish with inline code, which no text match reads", true);
         return;
@@ -820,8 +826,9 @@ pub fn run_secrets() {
         || words.as_ref().is_some_and(|words| {
             // Any option may stand before the `-c`, and macOS finds `BASH` as `bash`.
             words.iter().enumerate().any(|(at, word)| {
+                let shell = basename(word).to_ascii_lowercase();
                 matches!(
-                    basename(word).to_ascii_lowercase().as_str(),
+                    shell.as_str(),
                     "bash"
                         | "sh"
                         | "zsh"
@@ -833,13 +840,14 @@ pub fn run_secrets() {
                         | "rbash"
                         | "ash"
                         | "mksh"
-                ) && words[at + 1..].iter().any(|arg| {
-                    // fish takes any prefix of `--command` and `-c'code'` or `-C`.
-                    inline_code("sh", arg)
-                        || arg.starts_with("--")
-                        || arg.starts_with("-c")
-                        || arg.strip_prefix('-').is_some_and(|f| f.contains('C'))
-                })
+                ) && !(gh_ticket && shell == "fish")
+                    && words[at + 1..].iter().any(|arg| {
+                        // fish takes any prefix of `--command` and `-c'code'` or `-C`.
+                        inline_code("sh", arg)
+                            || arg.starts_with("--")
+                            || arg.starts_with("-c")
+                            || arg.strip_prefix('-').is_some_and(|f| f.contains('C'))
+                    })
             })
         });
     let plain = !command.contains('#') && !unreadable && words.is_some();
@@ -902,18 +910,19 @@ pub fn run_secrets() {
                     .collect();
                 // The scan decodes `fi$'s'h` to `fish`: a later `--` word or a short cluster
                 // holding `c` (`C` is lowered) may carry its code.
-                let fish = words.iter().enumerate().any(|(at, word)| {
-                    *word == "fish"
-                        && words[at + 1..].iter().any(|arg| {
-                            arg.starts_with("--")
-                                || arg.strip_prefix('-').is_some_and(|flags| {
-                                    flags
-                                        .chars()
-                                        .take_while(char::is_ascii_alphabetic)
-                                        .any(|c| c == 'c')
-                                })
-                        })
-                });
+                let fish = !gh_ticket
+                    && words.iter().enumerate().any(|(at, word)| {
+                        *word == "fish"
+                            && words[at + 1..].iter().any(|arg| {
+                                arg.starts_with("--")
+                                    || arg.strip_prefix('-').is_some_and(|flags| {
+                                        flags
+                                            .chars()
+                                            .take_while(char::is_ascii_alphabetic)
+                                            .any(|c| c == 'c')
+                                    })
+                            })
+                    });
                 fish_hit.set(fish_hit.get() || fish);
                 let tool = SECRET_TOOLS.iter().any(|(tool, needs)| {
                     words.contains(tool)
