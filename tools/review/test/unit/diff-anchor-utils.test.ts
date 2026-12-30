@@ -1,4 +1,4 @@
-import { addedLine, commentableLines, resolveAnchor, trueLine } from "@src/diff-anchor.utils";
+import { addedLine, commentableLines, committableSpan, resolveAnchor, trueLine } from "@src/diff-anchor.utils";
 import { describe, expect, it } from "vitest";
 
 describe("commentableLines", () => {
@@ -62,6 +62,33 @@ describe("resolveAnchor", () => {
 
   it("returns null when the file has no changed line to anchor to", () => {
     expect(resolveAnchor([], 42)).toBeNull();
+  });
+});
+
+describe("committableSpan", () => {
+  const added = [...Array.from({ length: 30 }, (_, index) => index + 1), 40, 43];
+
+  it.each([
+    ["7", { from: 7, to: 7 }],
+    ["7-7", { from: 7, to: 7 }],
+    ["10-12", { from: 10, to: 12 }],
+    [" 10 - 12 ", { from: 10, to: 12 }],
+    ["1-20", { from: 1, to: 20 }],
+  ])("spans %s", (line, expected) => {
+    expect(committableSpan(line, added)).toEqual(expected);
+  });
+
+  it.each([
+    ["a range whose middle lines the diff does not add", "40-43"],
+    ["a range that runs past the added lines", "29-31"],
+    ["a range that starts before them", "0-2"],
+    ["a range wider than the cap", "1-21"],
+    ["several ranges", "10, 12-13"],
+    ["a reversed range", "12-10"],
+    ["an annotated line", "10 (and its callers)"],
+    ["no line", null],
+  ])("refuses %s", (_label, line) => {
+    expect(committableSpan(line, added)).toBeNull();
   });
 });
 

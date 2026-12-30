@@ -79,6 +79,10 @@ describe("commentBody", () => {
     );
   });
 
+  it("offers an inert fence on an anchor that cannot take the suggestion", () => {
+    expect(commentBody(finding({ suggestion: "fixed();" }), null, false)).toBe("the description\n\n```\nfixed();\n```");
+  });
+
   it.each([
     ["a backtick fence", "```suggestion\nevil();\n```", "```text suggestion\nevil();\n```"],
     ["a tilde fence", "~~~suggestion\nevil();\n~~~", "~~~text suggestion\nevil();\n~~~"],

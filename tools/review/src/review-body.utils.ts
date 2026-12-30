@@ -80,7 +80,7 @@ function inertFences(markdown: string): string {
     .replace(/<(?=pre\b)/gi, "<\u200b");
 }
 
-export function commentBody(finding: Finding, relocatedFrom: number | null): string {
+export function commentBody(finding: Finding, relocatedFrom: number | null, committable = relocatedFrom === null): string {
   const parts: string[] = [];
   if (relocatedFrom !== null) parts.push(inertFences(`Re: \`${finding.file}:${relocatedFrom}\``), "");
   // A comment that opens with a hidden line is read as the poster's own marker.
@@ -90,13 +90,14 @@ export function commentBody(finding: Finding, relocatedFrom: number | null): str
     // close the fence early; a committable one is posted exactly as written.
     const runs = finding.suggestion.match(/`+/g) ?? [];
     const fence = "`".repeat(Math.max(3, ...runs.map((run) => run.length + 1)));
-    // A committable suggestion rewrites the line it is attached to, so on a
-    // relocated anchor it would replace code the finding never mentioned: an
-    // inert fence, and inert text inside it, because a fence the body leaves
-    // open makes this fence its close and the suggestion text live markdown.
+    // A committable suggestion rewrites the lines its comment covers, so on a
+    // relocated anchor, or one that covers only part of the finding's lines, it
+    // would replace the wrong code: an inert fence, and inert text inside it,
+    // because a fence the body leaves open makes this fence its close and the
+    // suggestion text live markdown.
     parts.push(
       "",
-      ...(relocatedFrom === null
+      ...(committable
         ? [`${fence}suggestion`, finding.suggestion]
         : [fence, inertFences(finding.suggestion)]),
       fence,

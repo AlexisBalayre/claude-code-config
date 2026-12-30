@@ -34,6 +34,8 @@ struct Run {
     later: Option<Vec<Value>>,
     /// The reply the API refuses, or "" for none.
     fails: &'static str,
+    /// Whether it serves that reply from the second call on.
+    once: bool,
 }
 
 impl Run {
@@ -51,6 +53,7 @@ impl Run {
             newer: vec![],
             later: None,
             fails: "",
+            once: false,
         }
     }
 
@@ -96,13 +99,18 @@ case "$*" in
   "run rerun --job 11") exit 0 ;;
   *) echo "unexpected: gh $*" >&2; exit 1 ;;
 esac
-[ "$file" != '{}' ] || exit 1
+if [ "$file" = '{}' ] && {{ [ '{}' = false ] || [ ! -f refused ]; }}; then
+  : > refused
+  echo '{{"message":"Server Error"}}'
+  exit 1
+fi
 cat "$file"
 [ "$file" != runs ] || [ ! -f later ] || mv later runs
 "#,
             dir.display(),
             self.attempt,
-            self.fails
+            self.fails,
+            self.once
         );
         executable(&tmp.path().join("bin/gh"), &script);
         let out = run(
@@ -230,16 +238,35 @@ fn an_unfinished_newer_run_is_waited_for() {
     assert_eq!(sleeps(&run), 1);
 }
 
+#[test]
+fn a_read_that_fails_once_is_tried_again() {
+    for reply in ["jobs", "annotations", "run", "runs"] {
+        let mut run = Run::no_machine();
+        run.fails = reply;
+        run.once = true;
+        assert!(run.reruns(), "{reply}");
+    }
+}
+
 /// An unread reply must not pass for an empty one: with no list of runs, the rerun could cancel a
 /// newer one.
 #[test]
-fn a_failed_call_reruns_nothing_and_is_red() {
+fn a_read_that_fails_twice_reruns_nothing_and_is_red() {
     for reply in ["jobs", "annotations", "run", "runs"] {
         let mut run = Run::no_machine();
         run.fails = reply;
         let (out, calls) = run.answer();
         assert_ne!(out.code, 0, "{reply}: {}{calls}", out.text());
         assert!(!calls.contains("run rerun"), "{reply}: {calls}");
+        // The last call is the refused one: made twice, with a pause between.
+        let lines: Vec<_> = calls.lines().collect();
+        let last = lines[lines.len() - 1];
+        assert_eq!(lines[lines.len() - 3..], [last, "sleep 5", last], "{reply}");
+        assert_eq!(
+            lines.iter().filter(|call| **call == last).count(),
+            2,
+            "{reply}"
+        );
     }
 }
 

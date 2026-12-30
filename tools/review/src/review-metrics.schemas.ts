@@ -88,7 +88,7 @@ const findingSchema = z.object({
     .string()
     .nullable()
     .describe(
-      "Replacement code for the flagged lines, posted as a committable suggestion block. Only for a small self-contained fix that resolves the finding entirely; null otherwise.",
+      "Replacement code for the flagged lines, posted as a committable suggestion block that replaces every line of `line`. Only for a small self-contained fix that resolves the finding entirely; null otherwise.",
     ),
 });
 

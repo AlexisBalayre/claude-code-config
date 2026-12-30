@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { movedBaseDescription } from "./base-moved.utils";
-import { addedLine, commentableLines, resolveAnchor, trueLine } from "./diff-anchor.utils";
+import { addedLine, commentableLines, committableSpan, resolveAnchor, trueLine } from "./diff-anchor.utils";
 import {
   countedLine,
   findingId,
@@ -104,6 +104,9 @@ interface AnchoredComment {
   path: string;
   line: number;
   side: "RIGHT";
+  /** Set with `start_side` when the comment spans several lines, ending at `line`. */
+  start_line?: number;
+  start_side?: "RIGHT";
   body: string;
   finding: Finding;
   /** The finding's line as the head has it, "" when the comment sits on another. */
@@ -271,16 +274,19 @@ function prepare(summary: ReviewSummary, mergeBase: string) {
   for (const finding of summary.findings.filter((candidate) => candidate.tag === "important")) {
     const target = trueLine(finding.line);
     const diff = finding.file && target !== null ? fileDiff(mergeBase, finding.file) : "";
-    const anchor = target !== null ? resolveAnchor(commentableLines(diff), target) : null;
+    const commentable = commentableLines(diff);
+    const anchor = target !== null ? resolveAnchor(commentable, target) : null;
     if (finding.file === null || target === null || anchor === null) {
       unanchored.push(finding);
       continue;
     }
+    const span = committableSpan(finding.line, commentable);
     anchored.push({
       path: finding.file,
-      line: anchor,
+      line: span?.to ?? anchor,
       side: "RIGHT",
-      body: commentBody(finding, anchor === target ? null : target),
+      ...(span && span.to > span.from ? { start_line: span.from, start_side: "RIGHT" as const } : {}),
+      body: commentBody(finding, anchor === target ? null : target, span !== null),
       finding,
       text: anchor === target ? addedLine(diff, anchor) : "",
     });
@@ -398,6 +404,8 @@ function postEach(repository: string, prNumber: number, commitSha: string, comme
           path: comment.path,
           line: comment.line,
           side: comment.side,
+          start_line: comment.start_line,
+          start_side: comment.start_side,
           body: comment.body,
         }),
       );
