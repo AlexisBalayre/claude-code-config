@@ -4944,7 +4944,7 @@ fn a_worker_of_an_app_gets_the_bots_token_and_none_of_the_users() {
     let hosts = config.join("hosts.yml");
     assert_eq!(
         fixture.record(&hosts),
-        format!("github.com:\n    oauth_token: {BOT_TOKEN}\n")
+        format!("# app 123456, repository acme/tool\ngithub.com:\n    oauth_token: {BOT_TOKEN}\n")
     );
     let mode = std::fs::metadata(&hosts).expect("the token file").mode();
     assert_eq!(mode & 0o777, 0o600);
@@ -5318,6 +5318,65 @@ fn a_failed_mint_stops_a_launch_only_with_no_usable_token() {
     assert_eq!(out.code, 0, "{}", out.text());
     for part in ["could not be made", "Not Found", "earlier mint"] {
         assert!(out.text().contains(part), "{part}: {}", out.text());
+    }
+}
+
+#[test]
+fn a_saved_token_is_used_for_its_app_and_repository_alone() {
+    let fixture = app_fixture("app-pair");
+    executable(&fixture.root.join("bin/gh"), "#!/bin/sh\n");
+    let renew = || run(&mut fixture.verb("app-token", &[]), "");
+    let post = || run(&mut fixture.verb("post", &["issue", "list"]), "");
+    let origin = |name: &str| {
+        let url = format!("git@github.com:acme/{name}.git");
+        git(
+            &fixture.repo,
+            &["remote", "set-url", "--push", "origin", &url],
+        );
+    };
+    assert_eq!(renew().code, 0);
+    assert_eq!(renew().code, 0);
+    let requests = fixture.record(&fixture.root.join("curl.args"));
+    assert_eq!(
+        requests.lines().count(),
+        2,
+        "the second call keeps the token"
+    );
+    let hosts = fixture.work.join("gh-config/hosts.yml");
+    let saved = fixture.record(&hosts);
+    let unrecorded = saved.split_once('\n').expect("a record").1;
+
+    // Each leaves a fresh token that is not this pair's: `tool-2` only starts like `tool`.
+    for (app, repository, file) in [
+        ("654321", "tool", saved.clone()),
+        ("123456", "other", saved.clone()),
+        (
+            "123456",
+            "tool",
+            saved.replace("acme/tool\n", "acme/tool-2\n"),
+        ),
+        ("123456", "tool", unrecorded.to_owned()),
+    ] {
+        fixture.project_env(&format!("GITHUB_APP_ID=\"{app}\"\n"));
+        origin(repository);
+        write(&hosts, &file);
+        write(
+            &fixture.root.join("curl.answer"),
+            r#"{"message":"Not Found"}"#,
+        );
+        let out = post();
+        assert_eq!(out.code, 2, "{app} {repository}: {}", out.text());
+        let out = fixture.launch(&["w5-1"]);
+        assert_eq!(out.code, 2, "{app} {repository}: {}", out.text());
+        assert!(out.text().contains("could not be made"), "{}", out.text());
+        assert_eq!(fixture.record(&hosts), file);
+
+        std::fs::remove_file(fixture.root.join("curl.answer")).expect("remove the answer");
+        let out = renew();
+        assert_eq!(out.code, 0, "{app} {repository}: {}", out.text());
+        let record = format!("# app {app}, repository acme/{repository}\n");
+        assert!(fixture.record(&hosts).starts_with(&record), "{record}");
+        assert_eq!(post().code, 0, "{app} {repository}");
     }
 }
 

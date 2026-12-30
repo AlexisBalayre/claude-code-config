@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const RENEW_AFTER: Duration = Duration::from_secs(30 * 60);
 /// One this old is not used, so that it outlives the call that takes it.
 pub(crate) const USE_WITHIN: Duration = Duration::from_secs(55 * 60);
-pub(crate) const RENEWER: &str = "close any `watch` window, then start `.claude/bin/claude-hooks workers`, whose watch renews it, or run `.claude/bin/claude-hooks app-token`, which renews one 30 minutes old or more";
+pub(crate) const RENEWER: &str = "close any `watch` window, then start `.claude/bin/claude-hooks workers`, whose watch renews it, or run `.claude/bin/claude-hooks app-token`, which renews one 30 minutes old or more, or minted for another App or repository";
 const API: &str = "https://api.github.com";
 
 /// The App's id, or None with no App set. From the main checkout's `project.env` alone.
@@ -32,15 +32,23 @@ pub(crate) fn config_dir(work: &Path) -> PathBuf {
     work.join("gh-config")
 }
 
-/// The token in `work`, when it was written less than `age` ago.
-pub(crate) fn token(work: &Path, age: Duration) -> Option<String> {
+/// The first line of the token file: the App and repository its token was minted for.
+fn record(id: &str, slug: &str) -> String {
+    format!("# app {id}, repository {slug}\n")
+}
+
+/// The token in `work`, when it was written less than `age` ago, for the App `id` and the
+/// repository that origin names in the main checkout `main`.
+pub(crate) fn token(main: &Path, work: &Path, id: &str, age: Duration) -> Option<String> {
     let file = config_dir(work).join("hosts.yml");
     let written = file.symlink_metadata().ok()?.modified().ok()?;
     // A time ahead of the clock tells no age.
     if !written.elapsed().is_ok_and(|elapsed| elapsed < age) {
         return None;
     }
-    read_nofollow(&file)?.lines().find_map(|line| {
+    let record = record(id, &worker_launch::origin_slug(main).ok()?);
+    let saved = read_nofollow(&file)?;
+    saved.strip_prefix(&record)?.lines().find_map(|line| {
         let token = line.trim().strip_prefix("oauth_token:")?.trim();
         (!token.is_empty()).then(|| token.to_owned())
     })
@@ -124,9 +132,9 @@ fn call(jwt: &str, path: &str, body: Option<&Value>, field: &str) -> Result<Stri
         })
 }
 
-/// Write the token, for its owner alone, into the folder `dir`. Renamed over the old one, so a
-/// running worker's `gh` reads a whole file.
-fn store(dir: &Path, token: &str) -> std::io::Result<()> {
+/// Write the token under its `record`, for its owner alone, into the folder `dir`. Renamed over
+/// the old one, so a running worker's `gh` reads a whole file.
+fn store(dir: &Path, record: &str, token: &str) -> std::io::Result<()> {
     ensure_dir(dir)?;
     let next = dir.join(format!("hosts.yml.{}", std::process::id()));
     let _ = std::fs::remove_file(&next);
@@ -135,7 +143,7 @@ fn store(dir: &Path, token: &str) -> std::io::Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(&next)
-        .and_then(|mut file| write!(file, "github.com:\n    oauth_token: {token}\n"))
+        .and_then(|mut file| write!(file, "{record}github.com:\n    oauth_token: {token}\n"))
         .and_then(|()| std::fs::rename(&next, dir.join("hosts.yml")));
     if written.is_err() {
         let _ = std::fs::remove_file(&next);
@@ -143,10 +151,11 @@ fn store(dir: &Path, token: &str) -> std::io::Result<()> {
     written
 }
 
-/// Mint a new token unless the one in `work` is under half an hour old. `main` is the main
-/// checkout, whose origin names the one repository the token reaches.
+/// Mint a new token unless the one in `work` is under half an hour old and was minted for this
+/// App and repository. `main` is the main checkout, whose origin names the one repository the
+/// token reaches.
 pub(crate) fn refresh(main: &Path, work: &Path, id: &str) -> Result<(), String> {
-    if token(work, RENEW_AFTER).is_some() {
+    if token(main, work, id, RENEW_AFTER).is_some() {
         return Ok(());
     }
     if !id.bytes().all(|c| c.is_ascii_digit()) {
@@ -171,7 +180,7 @@ pub(crate) fn refresh(main: &Path, work: &Path, id: &str) -> Result<(), String> 
         return Err("GitHub gave a token that is not one word".into());
     }
     let dir = config_dir(work);
-    store(&dir, &token).map_err(|error| format!("{}: {error}", dir.display()))
+    store(&dir, &record(id, &slug), &token).map_err(|error| format!("{}: {error}", dir.display()))
 }
 
 /// How GitHub's tokens start.
