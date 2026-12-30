@@ -5408,7 +5408,7 @@ fn a_checkout_sharing_a_state_directory_is_refused_the_token_of_another() {
         assert_eq!(out.code, 2, "{}", out.text());
         for part in [
             &first.repo.display().to_string(),
-            "close its `watch` window",
+            "close its `watch` window, stop its workers",
         ] {
             assert!(out.text().contains(part), "{part}: {}", out.text());
         }
