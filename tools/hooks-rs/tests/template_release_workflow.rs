@@ -272,6 +272,7 @@ fn a_host_list_that_cannot_be_emptied_creates_no_tag() {
             "twice",
             "VERIFY_ALLOWED_DOMAINS=\"\"\nexport VERIFY_ALLOWED_DOMAINS=a.example\n",
         ),
+        ("exported", "export VERIFY_ALLOWED_DOMAINS=\"a.example\"\n"),
         ("none", "TEST_CMD=\"\"\n"),
     ] {
         let (tmp, repo, _) = filled(&format!("template-release-{name}"), &SKELETONS);

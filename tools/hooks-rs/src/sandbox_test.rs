@@ -96,7 +96,9 @@ fn a_listed_run_closes_where_daemons_keep_sockets() {
     git_in(&dir.0, &["init", "-q", "main"]);
     let main = super::real(dir.0.join("main"));
     let mut rules = rules(&main, &[], Some(&main), false, &[], "", "", true).expect("rules");
+    let open = super::rules(&main, &[], Some(&main), false, &[], "", "", false).expect("rules");
     for daemons in ["/var", "/srv"] {
+        assert!(!open.closed.contains(&super::real(daemons)), "{daemons}");
         let closed = super::real(daemons);
         assert!(rules.closed.contains(&closed), "{:?}", rules.closed);
     }

@@ -36,10 +36,42 @@ fn a_word_that_names_no_host_is_an_error() {
         "a.example:x",
         "::1",
         "[a.example]",
+        "[::1]x",
+        ":80",
+        "*.",
     ] {
         let said = parse(&format!("ok.example {word}")).expect_err(word);
         assert!(said.contains(word), "{said}");
     }
+}
+
+#[test]
+fn a_hyphen_and_any_spelling_of_an_address_are_read() {
+    let list = "my-host_1.example [0:0:0:0:0:0:0:2]";
+    assert!(holds(list, "my-host_1.example", 443));
+    assert!(holds(list, "::2", 443));
+}
+
+#[test]
+fn a_head_that_never_ends_is_given_up() {
+    assert!(head(&mut io::empty()).is_none());
+    let mut endless = io::repeat(b'a').take(1 << 20);
+    assert!(head(&mut endless).is_none());
+    assert!(endless.limit() > 0, "it read it all");
+}
+
+#[test]
+fn each_run_has_its_own_password() {
+    assert_ne!(secret().expect("one"), secret().expect("another"));
+}
+
+#[test]
+fn the_proxy_holds_its_port_on_both_loopbacks() {
+    if loopback_closed() || TcpListener::bind("[::1]:0").is_err() {
+        return;
+    }
+    let port = proxy_on_loopback(Vec::new(), "s").expect("start the proxy");
+    assert!(TcpStream::connect(("::1", port)).is_ok());
 }
 
 #[test]
@@ -64,6 +96,10 @@ fn a_name_leads_only_to_a_public_address() {
         "::ffff:8.8.8.8",
         "::ffff:127.0.0.1",
         "64:ff9b::7f00:1",
+        "64:ff9b:1::1",
+        "fec0::1",
+        "::7f00:1",
+        "2001::1",
         "2002:7f00:1::1",
         "198.18.0.1",
         "198.19.255.255",
@@ -77,7 +113,7 @@ fn a_name_leads_only_to_a_public_address() {
         "100.128.0.1",
         "198.17.255.255",
         "198.20.0.1",
-        "64:ff9c::1",
+        "2001:4860:4860::8888",
         "2606:4700::1111",
     ] {
         assert!(public(address.parse().expect("an address")), "{address}");
@@ -172,6 +208,11 @@ fn the_proxy_carries_a_listed_host_and_refuses_the_rest() {
     let knowing = |request: &str| held(request, b"verify:s3cret");
     let connect = format!("CONNECT {at} HTTP/1.1");
 
+    let auth = base64(b"verify:s3cret");
+    let low = format!("{connect}\r\nproxy-authorization: Basic {auth}");
+    let low = asked(port, &low);
+    assert!(low.starts_with("HTTP/1.1 200 "), "{low}");
+
     let carried = knowing(&connect);
     assert!(carried.starts_with("HTTP/1.1 200 "), "{carried}");
     assert!(carried.ends_with("\r\n\r\nlisted"), "{carried}");
@@ -219,4 +260,9 @@ fn the_canary_tells_a_reached_host_from_a_refused_one() {
     assert_eq!(blocked(&at), Err(format!("it connected to {at}")));
     drop(listener);
     assert_eq!(blocked(&at), Ok(()));
+    // Elsewhere than the loopback, a refused connection says the network was reached.
+    let elsewhere = at.replace("127.0.0.1", "0.0.0.0");
+    let refused = TcpStream::connect(&elsewhere)
+        .is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused);
+    assert!(!refused || blocked(&elsewhere).is_err(), "{elsewhere}");
 }

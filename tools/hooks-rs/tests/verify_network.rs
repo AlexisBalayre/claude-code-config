@@ -142,6 +142,11 @@ fn no_unix_or_abstract_socket_of_the_host_is_reached() {
     write(&open.join("seen"), "seen\n");
     let socket = open.join("s");
     let _unix = UnixListener::bind(&socket).expect("bind the socket");
+    // The host still lists a socket whose path is a folder now: it is none to mask.
+    let stale = open.join("stale");
+    let _stale = UnixListener::bind(&stale).expect("bind the stale socket");
+    fs::remove_file(&stale).expect("unlink it");
+    fs::create_dir(&stale).expect("a folder in its place");
 
     let socket = socket.display();
     let probe = format!(
@@ -149,7 +154,8 @@ fn no_unix_or_abstract_socket_of_the_host_is_reached() {
 cat '{}/seen' || escaped folder-closed
 ./hooks sandbox-net probe abstract {name} && escaped abstract
 ./hooks sandbox-net probe unix '{socket}' && escaped unix
-: >ran
+[ -e /var/lib ] && escaped var-open
+ls -d /tmp/chv-net-* >ran || escaped no-proxy-folder
 "#,
         open.display()
     );
@@ -160,5 +166,8 @@ cat '{}/seen' || escaped folder-closed
     let fixture = Fixture::new("net-sockets", &env, &probe);
     let out = fixture.verify();
     assert_eq!(out.code, 0, "{}", out.text());
-    assert!(fixture.path("wt/ran").is_file(), "{}", out.text());
+    let proxy = fs::read_to_string(fixture.path("wt/ran")).expect("the proxy's folder");
+    let proxy = proxy.trim();
+    assert!(proxy.starts_with("/tmp/chv-net-"), "{proxy}");
+    assert!(!std::path::Path::new(proxy).exists(), "{proxy} is left");
 }

@@ -1886,6 +1886,7 @@ fn the_list_is_read_from_where_the_profile_is_trusted() {
     git(&fixture.path("r"), &["worktree", "add", "-q", "../wt"]);
     for (tree, set, source) in [
         ("r", "", "project.env"),
+        ("r", " ", "project.env"),
         ("r", "b.example", "the environment"),
         ("wt", "b.example", "project.env"),
     ] {

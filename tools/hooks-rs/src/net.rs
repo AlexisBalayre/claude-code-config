@@ -108,15 +108,10 @@ fn public(ip: IpAddr) -> bool {
                 // Carrier-grade NAT.
                 || first == 100 && (64..128).contains(&second))
         }
+        // Global unicast, less Teredo and 6to4, which carry an IPv4 address of any kind.
         IpAddr::V6(ip) => {
-            !(ip.is_loopback()
-                || ip.is_unspecified()
-                || ip.is_multicast()
-                || ip.to_ipv4_mapped().is_some()
-                || ip.is_unique_local()
-                || ip.is_unicast_link_local()
-                // NAT64 and 6to4, which carry an IPv4 address of any kind.
-                || matches!(ip.segments(), [0x2002, ..] | [0x64, 0xff9b, 0, 0, 0, 0, _, _]))
+            ip.segments()[0] & 0xe000 == 0x2000
+                && !matches!(ip.segments(), [0x2001, 0, ..] | [0x2002, ..])
         }
     }
 }
