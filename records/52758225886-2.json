@@ -1,0 +1,206 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-30T13:46:03.340Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52758225886",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52758225886",
+  "actor": "AlexisBalayre",
+  "commit_sha": "a0008e2986500d70f0e4a5d554a1492bc84577e3",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 695,
+  "action": "review",
+  "reviewers_spawned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "correctness",
+    "security",
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "correctness",
+      "model": "opus",
+      "effort": "high",
+      "reason": "Shell-parsing logic in a worker hook, 123 changed lines, above the small-change threshold."
+    },
+    {
+      "area": "security",
+      "model": "opus",
+      "effort": "high",
+      "reason": "The delta changes which calls a leak check on hostile worker input lets through."
+    },
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "A fix with new conditions and new tests to check against the earlier mutants."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "Doc comments changed alongside the code."
+    },
+    {
+      "area": "validator",
+      "model": "sonnet",
+      "effort": "high",
+      "reason": "The important finding is a mutant claim on a trust-boundary hook."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 1,
+  "review_mode": "incremental",
+  "incremental_from_sha": "ecabe0b19f3878df128cfc1545e6950f95c19c92",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "264-296",
+      "description": "`reaching_a_shell` treats a shell name, `eval` or `trap` at any position of a non-`gh` command as that command running a string. A plain search that has such a word as an argument is therefore newly refused, for example `rg -t sh 'gh pr comment' plugins` or `rg 'gh pr comment' docs | grep -v bash`. Quoted code: `if let Some(at) = command.iter().position(runs_text) { kept[start + at..end].fill(true); if piped { kept[..start + at].fill(true); } }`. The base code passed both calls, and neither posts anything. This is the class of refusal ticket #685 asks to remove. Partly fixed at a0008e2: both examples now pass, but `only_searches` gives up on any operator, so a redirected search such as `rg -t sh 'gh pr comment' plugins 2>/dev/null` is still refused.",
+      "status": "unresolved",
+      "resolution": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "125-170",
+      "description": "Test adequacy: fold() arms that no test pins. L160 `!early &&` can be dropped. The only early-terminator case (`EOF)\"; ...`) is already refused by pairs_up, on its unmatched `)`. L125 can drop `'\\t'`, L127 and L137 can drop `'_'` (and L127 `'-'`), and L137 `|| !word.chars().all(plain)` can be removed. The suite still passes each.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "192-216",
+      "description": "Test adequacy: pairs_up arms that no test pins. The whole `#` arm can be deleted, `(Some('\"'), '`') => return false` can be deleted, `(`, `{` and quotes after `$` can be dropped, and the backtick can be dropped from the quote set.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "225",
+      "description": "Test adequacy: in redirected(), both halves of `(is_path(path) && start.ends_with([' ', '\\t']))` can be dropped and the suite still passes.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "233",
+      "description": "Test adequacy: in is_path(), `\"_./-\".contains(c)` can shrink to `\".\".contains(c)`.",
+      "status": "resolved",
+      "resolution": "fixed"
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "262-300",
+      "description": "Test adequacy: reaching_a_shell() arms that no test pins: the whitespace test, the redirect `continue` and its terms, the separator filter, `word != \"gh\"`, `&& first.is_none()` and the `;` between disjoint kept commands.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "315-319",
+      "area": "qa",
+      "confidence": "high",
+      "tag": "important",
+      "rule": "test-adequacy-pipe-rewrite",
+      "description": "Test adequacy: the `*operator &&` half of the new `|>` to `|` rewrite has no failing test. The mutant `words.push(if token.starts_with(\"|>\") { \"|\" } else { token });` passes the suite. It would replace a quoted script that opens with `|>` by a bare `|`, so `eval true '|>log; gh pr comment 5 --body ok'` would pass unchecked.",
+      "body": "**Test adequacy: nothing checks that only an operator `|>` is rewritten to `|`.** <https://github.com/AlexisBalayre/claude-code-config/blob/a0008e2986500d70f0e4a5d554a1492bc84577e3/tools/hooks-rs/src/comment_leak.rs#L315-L319>\n\nThis mutant passes the suite:\n\n```rust\nwords.push(if token.starts_with(\"|>\") { \"|\" } else { token });\n```\n\nIn `eval true '|>log; gh pr comment 5 --body ok'`, the last word is a quoted script, not an operator. The call posts, and the current code refuses it. With the mutant the whole word becomes `|`, the text read is `eval true |`, and the call passes.\n\nThe suite's only `|>` inputs are unquoted operators.\n\nAdd this to the refused list in `a_comment_command_in_any_other_shape_is_read`:\n\n```rust\n\"eval true '|>log; gh pr comment 5 --body ok'\",\n```",
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "279, 315, 385",
+      "area": "correctness",
+      "confidence": "high",
+      "tag": "pre-existing",
+      "rule": "glued-separator-redirect",
+      "description": "A separator glued to a redirect is recognised only in some spellings, so `gh pr view 5 |<f bash -c 'gh pr comment 5 --body ok'`, `(gh pr view 5)|>log bash -c '...'` and `gh pr view 5 |>log gh pr comment 5 --body ok` post without being checked, as they did before this PR.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "328-338",
+      "area": "security",
+      "confidence": "high",
+      "tag": "nit",
+      "rule": "search-exemption-trusts-spelling",
+      "description": "`only_searches` trusts the literal word `rg` or `grep` and the literal `--pre`, so `rg() { \"$@\"; }; rg bash -c 'gh pr comment 5 --body ok'` or a `--pre` spelt through a variable now passes, where the previous head refused it (the merge base passed it too); granting the exemption only when `worker_reads::parse` reads the whole call would close these.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/src/comment_leak.rs",
+      "line": "326-327",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/core.md §Comments",
+      "description": "The doc comment says `only_searches` matches a `grep` or `rg` that runs no program, but only `--pre` is excluded for `rg`, while `--hostname-bin` and `-z` also run programs; narrow the claim to running no program on the call's text.",
+      "body": null,
+      "suggestion": null
+    },
+    {
+      "file": "tools/hooks-rs/tests/worker_secrets_comment.rs",
+      "line": "354-388",
+      "area": "quality",
+      "confidence": "medium",
+      "tag": "nit",
+      "rule": "docs/conventions/testing.md §Principles",
+      "description": "`a_heredoc_folds_only_by_a_plain_delimiter_and_a_plain_path` also pins the bash 3.2 quote and parenthesis refusals, which concern neither a delimiter nor a path; give those cases their own test.",
+      "body": null,
+      "suggestion": null
+    }
+  ],
+  "refuted_findings": [],
+  "confidence_score": 3,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 1,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 3.002862800000001,
+  "duration_ms": 316395,
+  "num_turns": 19,
+  "tokens": {
+    "input": 18,
+    "output": 17792,
+    "cache_read": 543133,
+    "cache_creation": 76713,
+    "total": 637656
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 54,
+      "output": 39084,
+      "cache_read": 949784,
+      "cache_creation": 244667,
+      "cost_usd": 1.2126634000000003
+    },
+    {
+      "model": "claude-opus-5-6",
+      "input": 28,
+      "output": 34847,
+      "cache_read": 261337,
+      "cache_creation": 208176,
+      "cost_usd": 1.7901994000000003
+    }
+  ],
+  "permission_denials": []
+}
