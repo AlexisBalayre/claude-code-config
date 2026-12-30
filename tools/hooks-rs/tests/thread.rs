@@ -25,7 +25,7 @@ impl Fixture {
         fixture.profile("GITHUB_APP_ID=\"9\"\nGITHUB_APPROVERS=\"@Alice\"\n");
         write(
             &fixture.path("work/gh-config/hosts.yml"),
-            "github.com:\n    oauth_token: BOT\n",
+            "# app 9, repository o/r\ngithub.com:\n    oauth_token: BOT\n",
         );
         fixture.since("alice", BEFORE);
         let script = format!(
