@@ -1,0 +1,87 @@
+{
+  "schema_version": 19,
+  "timestamp": "2026-12-30T14:34:58.926Z",
+  "repository": "AlexisBalayre/claude-code-config",
+  "run_id": "52770836980",
+  "run_url": "https://github.com/AlexisBalayre/claude-code-config/actions/runs/52770836980",
+  "actor": "AlexisBalayre",
+  "commit_sha": "2aa6ae2adfc79c0faba563446c48aa1ebc7355ef",
+  "base_ref": "main",
+  "source": "pr",
+  "pr_number": 700,
+  "action": "review",
+  "reviewers_spawned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_returned": [
+    "qa",
+    "quality"
+  ],
+  "reviewers_skipped": [
+    "correctness",
+    "security",
+    "perf",
+    "simplicity",
+    "requirements"
+  ],
+  "reviewer_tiers": [
+    {
+      "area": "qa",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The delta adds test cases that answer a prior test-adequacy finding."
+    },
+    {
+      "area": "quality",
+      "model": "sonnet",
+      "effort": "medium",
+      "reason": "The delta rewords a hook doc and a code comment."
+    }
+  ],
+  "diff_type": "mixed",
+  "adjudicator_calls": 0,
+  "review_mode": "incremental",
+  "incremental_from_sha": "ded6dcbc2eb1fb21c2e18f470b73114d036dd702",
+  "review_depth": "standard",
+  "review_areas": [],
+  "prior_importants": [
+    {
+      "file": "tools/hooks-rs/src/worker_permission.rs",
+      "line": "797, 843",
+      "description": "Test adequacy: two parts of the new `gh_ticket` skip in `run_secrets` can be reverted and the suite still passes. (1) Line 797: `command.trim_matches([' ', '\\t', '\\n'])` -> `command.trim_end_matches(['\\n'])`, because the only padded case in `a_repository_named_fish_in_a_gh_issue_or_pr_call_is_no_inline_code` is a single trailing `\\n`. (2) Line 843: `shell == \"fish\"` -> `basename(word) == \"fish\"`, because no case names the repository in another letter case with a tool name in the body. Both mutants wrongly deny a legitimate ticket call. Checked both new tests and the other `fish` cases in tools/hooks-rs/tests/worker_secrets.rs, the only test file that drives these `fish` rules.",
+      "status": "resolved",
+      "resolution": "fixed"
+    }
+  ],
+  "findings": [],
+  "refuted_findings": [],
+  "confidence_score": 5,
+  "impact": "medium",
+  "suppressed_findings": null,
+  "process_issues": [],
+  "comments_posted_actual": 0,
+  "is_error": false,
+  "incomplete_reason": null,
+  "cost_usd": 0.43785089999999993,
+  "duration_ms": 51512,
+  "num_turns": 14,
+  "tokens": {
+    "input": 8,
+    "output": 5749,
+    "cache_read": 164504,
+    "cache_creation": 39541,
+    "total": 209802
+  },
+  "model_usage": [
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 22,
+      "output": 10922,
+      "cache_read": 251654,
+      "cache_creation": 97644,
+      "cost_usd": 0.43785089999999993
+    }
+  ],
+  "permission_denials": []
+}
